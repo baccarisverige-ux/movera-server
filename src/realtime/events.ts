@@ -2,6 +2,7 @@ import type { Selectable } from "kysely";
 import type { TripEventsTable } from "../db/schema.js";
 import { contract } from "../contract/contract.js";
 import { hideDriverMoney, hidePinFromDriver, type Viewer } from "../trips/projection.js";
+import { forLongRideViewer } from "../trips/longRideState.js";
 import { aliasAppMethod } from "../payments/appMethods.js";
 
 /** The realtime envelope (contract §4, RealtimeEvent) for one stored event, as one viewer may see it. */
@@ -14,7 +15,16 @@ const DRIVER_ONLY_LINES = new Set(["pickup_pay", "driver_bonus"]);
 // v0.18.209 (contract.json#moveraCredit.taximeter.field): the taximeter split is the driver's only; the stored event has it.
 const DRIVER_ONLY = "taximeter";
 
-export function redactProjection(projection: Record<string, unknown>, viewer: Viewer): Record<string, unknown> {
+/** v0.18.236 (contract.json#longRide.projection): the stored event has the admin's longRide; the driver sees it only after an accept. */
+function withLongRide(projection: Record<string, unknown>, viewer: Viewer): Record<string, unknown> {
+  if (viewer === "admin" || !("longRide" in projection)) return projection;
+  const { longRide, ...rest } = projection;
+  const shown = forLongRideViewer(longRide as Record<string, unknown>, viewer);
+  return shown ? { ...rest, longRide: shown } : rest;
+}
+
+export function redactProjection(stored: Record<string, unknown>, viewer: Viewer): Record<string, unknown> {
+  const projection = withLongRide(stored, viewer);
   if (viewer === "admin") {
     if (!(DRIVER_ONLY in projection)) return projection;
     const { [DRIVER_ONLY]: _t, ...admin } = projection;

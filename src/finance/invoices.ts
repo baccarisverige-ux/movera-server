@@ -1,5 +1,6 @@
 import { sql } from "kysely";
 import { audit } from "../admin/audit.js";
+import { checkDelayRuleKept } from "../config/longRideGuard.js";
 import { contract } from "../contract/contract.js";
 import type { Executor, Trx } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
@@ -179,6 +180,7 @@ export async function saveInvoiceSettings(trx: Trx, adminId: string, country: st
   await sql`SELECT pg_advisory_xact_lock(hashtext(${`invoice_settings:${country}`}))`.execute(trx);
   const now0 = await readInvoiceSettings(trx, country);
   if (now0.version !== body.expectedVersion) throw new ApiError("version_mismatch", "The settings changed since you last saw them.", { projection: now0 });
+  await checkDelayRuleKept(trx, country, now0, body);
   const changed = SETTING_KEYS.filter((k) => JSON.stringify(now0[k]) !== JSON.stringify(body[k]));
   const values = {
     vat_rate_pct: body.vatRatePct, line_rules: JSON.stringify(body.lineRules), exempt_text: body.exemptText === null ? null : JSON.stringify(body.exemptText),

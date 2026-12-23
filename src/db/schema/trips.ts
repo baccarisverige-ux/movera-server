@@ -121,6 +121,10 @@ export interface TripsTable {
   google_route_calls: Generated<number>;
   /** v0.18.194 round 4 (migration 0151): re-routes used, for the whole trip (never reset by boarding or a driver change). */
   route_reroutes: Generated<number>;
+  /** v0.18.236 (migration 0229, contract.json#longRide): the one question of a much longer ride (trips/longRideState.ts). */
+  long_ride: ColumnType<unknown, string | null | undefined, string | null>;
+  /** v0.18.236: the car was first seen off its route with the rider on board (admin only). */
+  left_route_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   /** v0.18.13 (G5-8): the latest heading-to-pickup check. */
   heading_check: ColumnType<unknown, string | null | undefined, string | null>;
   /** v0.18.17 (contract.json#bookLater): the booked ride's plan (reservations/service.ts ReservationState). */
@@ -314,6 +318,8 @@ export interface RouteQuotesTable {
   driver_earnings_minor: ColumnType<string, number | string, number | string>;
   /** v0.18.9 owner rule 16: the trip had a fixed price and the zone's fixedPriceTrips was switch_to_normal. */
   leaves_fixed_price: ColumnType<boolean, boolean | undefined, boolean>;
+  /** v0.18.236 (migration 0229): where the road came from (google / osrm / estimate); null = priced before. */
+  route_source: ColumnType<string | null, string | null | undefined, string | null>;
   expires_at: Timestamp;
   used_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   created_at: Timestamp;

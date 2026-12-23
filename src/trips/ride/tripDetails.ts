@@ -38,6 +38,7 @@ export const LINE_GROUPS: Readonly<Record<string, "base" | "extras" | "discount"
   fixed_route: "base",
   rounding: "base",
   rider_raise: "base",
+  delay: "base",
   stops: "extras",
   waiting: "extras",
   stop_waiting: "extras",

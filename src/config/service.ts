@@ -28,6 +28,7 @@ import { arrivedDistanceProblem } from "../trips/ride/settings.js";
 import { geofenceProblem } from "../trips/ride/geofence.js";
 import { checkEmergencyNumbers } from "./emergencyNumbers.js";
 import { checkSosContactsSms } from "../safety/sosContactsSms.js";
+import { checkLongRideAdmin, liveOf, longRideOnInStandard, withStandardLongRide } from "./longRideGuard.js";
 import { checkSmsSignIn, checkSmsSignInOther, otherSettingIn } from "../auth/smsSignIn.js";
 import { biometricSettingOf, checkBiometricSignIn, revokeKeptBiometricOfCountry } from "../auth/biometric.js";
 import { registerApprovalHandler } from "../admin/approvals.js";
@@ -35,7 +36,6 @@ import { audit } from "../admin/audit.js";
 import { contract } from "../contract/contract.js";
 import { cleaningFeeProblem, pricingProblems, sameCleaningFee } from "./pricingRules.js";
 import { KEPT_KEYS, checkRemoveKeys, withKeptKeys } from "./keptKeys.js";
-import { refuseLongRide } from "./longRideNotBuilt.js";
 import { refuseAwayPush } from "./awayPushNotBuilt.js";
 import { checkPayRequestSetting } from "../drivers/payRequestSetting.js";
 import { checkRiderFeeStripeSetting } from "./riderFeeStripeSetting.js";
@@ -127,6 +127,8 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
     const fence = geofenceProblem(document);
     if (fence !== null) throw badRequest(`The auto arrive distance is not valid: ${fence}.`, "invalid_auto_arrive_distance");
   }
+  // v0.18.236 (longRideGuard.ts): a much longer ride is switched on per zone, never for a whole country.
+  if (longRideOnInStandard(doc, zone.kind, document)) throw badRequest("The question for a much longer ride is switched on per zone, not in a country's standard.", "invalid_document");
   // v0.18.57 §79: CountryRules.emergencyNumbers (country standard only; 1-6 valid rows).
   if (doc === "country_rules") checkEmergencyNumbers(zone.kind, document);
   // v0.18.101 §92: CountryRules.sosContactsSms (country standard only; true / false).
@@ -363,7 +365,6 @@ export async function putDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: string
     input = { ...input, document: whole };
     checkDocument(input.doc, zone, input.document);
   }
-  refuseLongRide(input.doc, input.document); // Job 21 takes this out.
   refuseAwayPush(input.doc, input.document); // The build of chat.awayPush takes this out.
   // v0.18.157 (contract.json#smsSignIn.otherCountries.setting): only a super admin changes the other-countries switch
   // or limit (a save that leaves it as stored, or out, is fine for every admin with settings.edit).
@@ -373,6 +374,12 @@ export async function putDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: string
     if (otherSettingIn(input.document) !== stored) {
       throw new ApiError("forbidden", "Only a super admin can change SMS sign-in for numbers from other countries.", { reason: "super_admin_only" });
     }
+  }
+  // v0.18.236 (longRideGuard.ts): only a super admin changes the longRide setting.
+  if (input.doc === "driver_app_config") {
+    const before = current.document ?? (await liveOf(trx, input.doc, input.zoneId, standardKey(zone.country)));
+    if (current.document === null) input = { ...input, document: withStandardLongRide(input.doc, before, input.document, input.removeKeys ?? []) };
+    checkLongRideAdmin(input.doc, before, input.document, input.role);
   }
   // v0.8.1 §6.5: tips, raise steps and driver bonus limits come from the scope's rules (its own, else the standard).
   const rules = await liveRules(trx, input.zoneId);
@@ -418,7 +425,7 @@ async function notifyPublished(trx: Trx, doc: ConfigDoc, key: string, version: n
  * a zone's first own document continues above its country standard's version), history row, and a
  * config_published notification sent on commit. v0.8.0: never waits for a second admin.
  */
-export async function publishDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: string; expectedVersion: number; note?: string | undefined; publishedBy: string; approvedBy: string | null; restoredFrom?: number }, now: Date): Promise<Publication> {
+export async function publishDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: string; expectedVersion: number; note?: string | undefined; publishedBy: string; approvedBy: string | null; restoredFrom?: number; role?: string }, now: Date): Promise<Publication> {
   const zone = await getScope(trx, input.zoneId);
   const current = await lockDraftVersion(trx, input.doc, input.zoneId);
   if (current.version !== input.expectedVersion) {
@@ -431,11 +438,12 @@ export async function publishDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: st
   const document: Doc = { ...(current.document as Doc), version, publishedAt };
   delete document["usesStandard"];
   checkDocument(input.doc, zone, document);
-  refuseLongRide(input.doc, document); // Job 21 takes this out.
   refuseAwayPush(input.doc, document); // The build of chat.awayPush takes this out.
   await checkCleaningFee(trx, input.doc, input.zoneId, document);
   // v0.18.226 P1 step 8 (contract.json#cardPayments.cardNeedsTwoFactor, Fable A1-A4): card ON publishes (and restores) only while two-step sign-in is required for every admin.
   if ((input.doc === "rider_app_config" || input.doc === "driver_app_config") && cardOnIn(document) && !(await totpRequiredLocked(trx))) throw badRequest(CARD_NEEDS_TWO_FACTOR, "card_needs_two_factor");
+  // v0.18.236 (longRideGuard.ts): a super admin's waiting draft also goes live only by a super admin.
+  if (input.doc === "driver_app_config") checkLongRideAdmin(input.doc, await liveOf(trx, input.doc, input.zoneId, standardKey(zone.country)), document, input.role);
   const json = JSON.stringify(document);
   // Fable round 1 (v0.18.199, P1): the Face ID keepAfterSignOut switch as it was live before this publish.
   const keptBefore = input.doc === "country_rules" && zone.kind === "standard" ? biometricSettingOf((await trx.selectFrom("config_live").select("document").where("doc", "=", "country_rules").where("zone_id", "=", input.zoneId).executeTakeFirst())?.document).keepAfterSignOut : false;
@@ -617,7 +625,7 @@ const CANCEL_AFTER_ARRIVED_DEFAULT = (contract as unknown as { configDefaults: {
  * history keeps every version); the standard is re-stamped above the zone's last own version so the zone's apps
  * never see a lower number, and every zone using it is told.
  */
-export async function useStandard(trx: Trx, input: { doc: ConfigDoc; zoneId: string; expectedVersion: number; adminId: string }, now: Date): Promise<Publication> {
+export async function useStandard(trx: Trx, input: { doc: ConfigDoc; zoneId: string; expectedVersion: number; adminId: string; role?: string }, now: Date): Promise<Publication> {
   const zone = await getZone(trx, input.zoneId);
   const key = standardKey(zone.country);
   const current = await lockDraftVersion(trx, input.doc, input.zoneId);
@@ -627,6 +635,7 @@ export async function useStandard(trx: Trx, input: { doc: ConfigDoc; zoneId: str
   if (current.version !== input.expectedVersion) throw new ApiError("version_mismatch", "The settings changed since you last saw them.", { reason: "draft_changed" });
   const standard = await trx.selectFrom("config_live").select(["version", "document"]).where("doc", "=", input.doc).where("zone_id", "=", key).executeTakeFirst();
   if (standard === undefined) throw new ApiError("conflict", "No standard is published for this country.", { reason: "standard_not_published" });
+  if (input.doc === "driver_app_config") checkLongRideAdmin(input.doc, await liveOf(trx, input.doc, input.zoneId, key), standard.document, input.role);
   await trx.deleteFrom("config_live").where("doc", "=", input.doc).where("zone_id", "=", input.zoneId).execute();
   await trx.deleteFrom("config_drafts").where("doc", "=", input.doc).where("zone_id", "=", input.zoneId).execute();
   const version = Math.max(standard.version, own.version) + 1;
@@ -797,7 +806,7 @@ function keepOnRestore(doc: ConfigDoc, old: Record<string, unknown>, live: { doc
  * POST /admin/config/{doc}/restore: an earlier published version becomes live again as the next version, with every
  * effect of a publish. expectedVersion is the live version the admin saw. Undo last publish = the version before it.
  */
-export async function restoreVersion(trx: Trx, input: { doc: ConfigDoc; zoneId: string; version: number; expectedVersion: number; note?: string | undefined; by: string }, now: Date): Promise<Publication> {
+export async function restoreVersion(trx: Trx, input: { doc: ConfigDoc; zoneId: string; version: number; expectedVersion: number; note?: string | undefined; by: string; role?: string }, now: Date): Promise<Publication> {
   await lockDraftVersion(trx, input.doc, input.zoneId);
   const live = await liveVersion(trx, input.doc, input.zoneId);
   if (live !== input.expectedVersion) throw new ApiError("version_mismatch", "The settings changed since you last saw them.", { reason: "live_changed" });
@@ -810,8 +819,8 @@ export async function restoreVersion(trx: Trx, input: { doc: ConfigDoc; zoneId: 
   const kept = KEPT_KEYS[input.doc] ?? [];
   const removedKept = [...removed.filter((key) => kept.includes(key)), ...restoredAbsent(input.doc, old.document)];
   const draft = await trx.selectFrom("config_drafts").select("version").where("doc", "=", input.doc).where("zone_id", "=", input.zoneId).executeTakeFirst();
-  const saved = await putDraft(trx, { doc: input.doc, zoneId: input.zoneId, expectedVersion: draft?.version ?? 1, document, adminId: input.by, ...(removedKept.length > 0 ? { removeKeys: removedKept } : {}) }, now);
-  return publishDraft(trx, { doc: input.doc, zoneId: input.zoneId, expectedVersion: saved.version, note: input.note ?? `Restore version ${input.version}`, publishedBy: input.by, approvedBy: null, restoredFrom: input.version }, now);
+  const saved = await putDraft(trx, { doc: input.doc, zoneId: input.zoneId, expectedVersion: draft?.version ?? 1, document, adminId: input.by, ...(input.role ? { role: input.role } : {}), ...(removedKept.length > 0 ? { removeKeys: removedKept } : {}) }, now);
+  return publishDraft(trx, { doc: input.doc, zoneId: input.zoneId, expectedVersion: saved.version, note: input.note ?? `Restore version ${input.version}`, publishedBy: input.by, approvedBy: null, restoredFrom: input.version, ...(input.role ? { role: input.role } : {}) }, now);
 }
 
 /**
@@ -843,9 +852,11 @@ export async function rewriteLive(trx: Trx, doc: ConfigDoc, zoneId: string, chan
 
 export const PUBLISH_ACTION = "config.publish";
 
-registerApprovalHandler(PUBLISH_ACTION, async (trx, payload, approvedBy, requestedBy, now) =>
-  typeof payload["restoreVersion"] === "number"
-    ? restoreVersion(trx, { doc: payload["doc"] as ConfigDoc, zoneId: payload["zoneId"] as string, version: payload["restoreVersion"], expectedVersion: payload["expectedVersion"] as number, note: payload["note"] as string | undefined, by: requestedBy }, now)
+registerApprovalHandler(PUBLISH_ACTION, async (trx, payload, approvedBy, requestedBy, now) => {
+  // The role of the admin who asked, as it is now (longRideGuard.ts, smsSignInOtherCountries).
+  const role = (await trx.selectFrom("admins").select("role").where("admin_id", "=", requestedBy).executeTakeFirst())?.role;
+  return typeof payload["restoreVersion"] === "number"
+    ? restoreVersion(trx, { ...(role ? { role } : {}), doc: payload["doc"] as ConfigDoc, zoneId: payload["zoneId"] as string, version: payload["restoreVersion"], expectedVersion: payload["expectedVersion"] as number, note: payload["note"] as string | undefined, by: requestedBy }, now)
     : publishDraft(
     trx,
     {
@@ -855,10 +866,11 @@ registerApprovalHandler(PUBLISH_ACTION, async (trx, payload, approvedBy, request
       note: payload["note"] as string | undefined,
       publishedBy: requestedBy,
       approvedBy,
+      ...(role ? { role } : {}),
     },
     now,
-  ),
-);
+  );
+});
 
 export type LiveDocument<T> = { version: number; document: T; usesStandard: boolean; scope: string };
 

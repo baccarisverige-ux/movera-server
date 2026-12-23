@@ -14,6 +14,7 @@ import { takeBackLateBooked } from "./ride.js";
 import { statusTarget, TRIP_ETA } from "./etaNow.js";
 import { maybePushArriving } from "../notifications/tripPush.js";
 import { asRoute, etaRouteBasis, followRoute, nextStopEta, isEtaRoutePrepared, prepareEtaRoute, routeHash, storeCountedRoute, type EtaRoutePrepared } from "./etaRoute.js";
+import { longRideTick } from "./longRide.js";
 import { liveTrafficSettings } from "../maps/liveTraffic.js";
 import { nextStopIndex, visitsOf } from "./ride/stopClock.js";
 
@@ -155,6 +156,8 @@ export function etaHandler(router: Router, traffic?: Router): TimerHandler {
     await appendTripEvent(trx, { tripId: trip.trip_id, kind: "location", version: trip.version, occurredAt: now, location: fixView(fix), etaSeconds: eta.etaSeconds, eta: legRoute ? { ...withVersion, legRoute } : withVersion });
     // v0.18.13 (contract.json#riderTripPush): "your driver is almost there", once per driver.
     if (target === "pickup" && leg !== null) await maybePushArriving(trx, trip, eta.etaSeconds, now);
+    // v0.18.236 (contract.json#longRide): with the rider on board, is this ride much longer than planned? Off by default.
+    if (target === "dropoff" && leg !== null) await longRideTick(trx, trip.trip_id, { distanceMeters: leg.distanceMeters, durationSeconds: leg.durationSeconds, source: eta.source, offRoute: followedRoute?.offSince != null }, now);
   };
   // Outside the transaction, no lock: the same trip and fix read plainly, the route asked from the real router.
   handler.prepare = async (db, timer) => {

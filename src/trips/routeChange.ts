@@ -288,6 +288,7 @@ export async function quoteRouteChange(trx: Trx, routed: RoutedQuote | null, rid
       fare_lines: JSON.stringify(lines),
       driver_earnings_minor: earnings,
       leaves_fixed_price: leavesFixedPrice,
+      route_source: leg.source,
       expires_at: expiresAt,
       created_at: now,
     })

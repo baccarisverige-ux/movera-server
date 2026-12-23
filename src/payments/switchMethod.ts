@@ -6,6 +6,7 @@ import { expectVersion, lockOwnTrip, readOwnTrip, touchTrip } from "../trips/com
 import { checkPaymentMethod } from "../trips/finish.js";
 import { holdAmountOf, isCardMethod } from "./cardZone.js";
 import { isPaidInApp } from "./appMethods.js";
+import { longRideRoom } from "../trips/longRideState.js";
 import { cardPays } from "./cardPays.js";
 import { cancelHoldQuietly, holdChanged, placeCardHold, recordCardHold, renewalRefusals, shownHoldPercentOf, type PlacedHold } from "./rideCard.js";
 import { chargeable } from "./stripe.js";
@@ -82,7 +83,9 @@ export async function prepareSwitchHold(db: Db, riderId: string, tripId: string,
   // As at booking (holdShown): never more than she saw, and asked before the bank is.
   const shown = body.cardHoldShown;
   const percent = shown ? await shownHoldPercentOf(db, trip.zone_id) : null;
-  const need = percent === null ? 0 : holdFor(trip, percent);
+  // Long ride (plan job 21): an accepted longer ride's room is held too, in what she was shown and in the hold.
+  const withRoom = { ...trip, fare_minor: String(Number(trip.fare_minor) + longRideRoom(trip)) };
+  const need = percent === null ? 0 : holdFor(withRoom, percent);
   const above = (minor: number) => shown !== undefined && percent !== null && (minor > shown.amountMinor || shown.currency !== trip.currency);
   if (above(need)) throw holdChanged(need);
   const base = reconfirm ? `ride_reconfirm:${trip.trip_id}:${trip.hold_expires_at!.getTime()}` : switchKey(trip, body);
@@ -91,7 +94,7 @@ export async function prepareSwitchHold(db: Db, riderId: string, tripId: string,
   const tries = await db.selectFrom("card_ops").select("op_key").where("kind", "=", "switch_hold").where("ref_id", "=", trip.trip_id).where("status", "=", "declined").where((eb) => eb.or([eb("op_key", "=", base), eb(sql<string>`starts_with(op_key, ${`${base}:`})`, "=", sql<string>`true`)])).execute();
   const key = tries.length > 0 ? `${base}:${tries.length}` : base;
   try {
-    const placed = await placeCardHold(db, { tripId: trip.trip_id, riderId, zoneId: trip.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, walletAgreement: body.walletAgreement, currency: trip.currency, amountMinor: cardPays(trip), idempotencyKey: key, bindToTrip: true, attempt: reconfirm ? "reconfirm" : "switch" }, now, db);
+    const placed = await placeCardHold(db, { tripId: trip.trip_id, riderId, zoneId: trip.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, walletAgreement: body.walletAgreement, currency: trip.currency, amountMinor: cardPays(withRoom), idempotencyKey: key, bindToTrip: true, attempt: reconfirm ? "reconfirm" : "switch" }, now, db);
     // The hold of a finished bank check (pi_) may be an older, higher one.
     if (placed && above(placed.holdMinor)) {
       await cancelHoldQuietly(placed.intentId);
