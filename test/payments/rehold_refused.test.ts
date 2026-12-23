@@ -396,5 +396,16 @@ describe("decision 122: a refused new hold before pickup", () => {
       await methods(["cash", "card"]);
     }
   });
+
+  it("decision 122 repair (L): a bank that wants a check shows confirm_needed on the list rows too (rider and admin)", async () => {
+    const { id, pickup } = await booked(72);
+    refuse("authentication_required");
+    await sweep(at(pickup, 23));
+    const mine = ((await rider.get("/rider/trips?kind=scheduled&limit=50")).body["items"] as Json[]).find((t) => t["tripId"] === id);
+    const admin = ((await sim.request("GET", "/admin/trips?kind=scheduled&limit=50", owner.token)).body["items"] as Json[]).find((t) => t["tripId"] === id);
+    const want = { state: "confirm_needed", payInCarAt: at(pickup, 2).toISOString() };
+    expect([mine?.["cardRenewal"], admin?.["cardRenewal"]]).toEqual([want, want]);
+    expect((await rider.trip(id))["cardRenewal"], "the same as the trip read").toEqual(want);
+  });
 });
 
