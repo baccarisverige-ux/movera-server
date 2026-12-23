@@ -973,3 +973,134 @@ describe("the bank", () => {
     expect(await alerts()).toHaveLength(1);
   });
 });
+
+describe("second supervisor NO on #482: decided by the payout's own earnings, with the real weekly job", () => {
+  const DAY = 86_400_000;
+  const HOUR = 3_600_000;
+  const leave = async () => expect((await member.post("/driver/fleet/leave", {})).status).toBe(200);
+  const release = async () => expect((await admin.post(`/admin/drivers/${member.id}/payout-hold`, { held: false, reason: "The rest is the driver's" })).status).toBe(200);
+  const earn = async (amountMinor: number, at: Date) => {
+    const id = newId("ern", sim.clock.now.getTime() + ++n);
+    await db().insertInto("earnings_entries").values({ entry_id: id, driver_id: member.id, trip_id: null, kind: "bonus", currency: "SEK", amount_minor: amountMinor, gross_minor: null, commission_minor: null, cash_minor: null, payout_id: null, at }).execute();
+    return id;
+  };
+  /** The moment the weekly job and the card jobs run: weeks later; the server clock itself moves at most 2 hours. */
+  let jobAt = new Date(0);
+  const weekly = () => db().transaction().execute((trx) => closePeriods(trx, jobAt));
+  const waiting = () => db().selectFrom("payouts").select(["payout_id", "amount_minor", "source"]).where("driver_id", "=", member.id).where("status", "=", "pending").orderBy("created_at").execute();
+  const amounts = async () => (await waiting()).map((p) => Number(p.amount_minor));
+  const create = async (from: Date, to: Date) => {
+    const res = await admin.post("/admin/payouts", { driverId: member.id, from: from.toISOString(), to: to.toISOString() });
+    return { ...res, status: res.status === 201 ? 200 : res.status };
+  };
+  const markCompany = async (payoutId: string) => admin.post(`/admin/payouts/${payoutId}/paid`, { reason: "Paid the company by bank transfer" });
+  const jobs = async (from: number) => {
+    for (const m of [from, from + 1, from + 2]) {
+      const at = new Date(Math.max(jobAt.getTime(), sim.clock.now.getTime()) + m * MIN);
+      await cardJobRun(db(), at);
+      await transferRun(db(), at);
+    }
+  };
+  const leavingAlert = async () => (await alerts()).find((a) => /left the company/.test(a.detail ?? ""));
+  let left: Date;
+
+  beforeEach(async () => {
+    await db().deleteFrom("earnings_entries").where("driver_id", "=", member.id).where("payout_id", "is", null).execute();
+    await account(member);
+    left = sim.clock.now;
+    jobAt = new Date(0);
+  });
+
+  it("(1) after the leaving the weekly payout holds only his own 12,00 kr: it is sent", async () => {
+    await earn(7000, new Date(left.getTime() - HOUR));
+    await leave();
+    const made = await create(new Date(left.getTime() - DAY), left);
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    expect((await markCompany(made.body["payoutId"] as string)).status).toBe(200);
+    await release();
+    await earn(1200, new Date(left.getTime() + HOUR));
+    jobAt = new Date(left.getTime() + 15 * DAY);
+    await weekly();
+    const [own] = await waiting();
+    expect(Number(own!.amount_minor)).toBe(1200);
+    await jobs(0);
+    expect(sent(own!.payout_id)).toHaveLength(1);
+  });
+
+  it("(2) leaves midweek, released at once: the alert stays open while this week's company money is in no payout; the week's payout is all the company's and can be marked", async () => {
+    await earn(7000, new Date(left.getTime() - HOUR));
+    await leave();
+    await release();
+    await jobs(0);
+    expect((await leavingAlert())?.solved_at, "open while the company's earnings wait").toBeNull();
+    jobAt = new Date(left.getTime() + 15 * DAY);
+    await weekly();
+    const [week] = await waiting();
+    expect(Number(week!.amount_minor)).toBe(7000);
+    await jobs(0);
+    expect(sent(week!.payout_id)).toEqual([]);
+    expect((await leavingAlert())?.solved_at).toBeNull();
+    const res = await markCompany(week!.payout_id);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    await jobs(5);
+    expect((await leavingAlert())?.solved_at, "nothing of the company waits").not.toBeNull();
+  });
+
+  it("(3) a held share of the company stay keeps the alert open after the release", async () => {
+    await earn(2400, new Date(left.getTime() - HOUR));
+    const made = await create(new Date(left.getTime() - DAY), left);
+    const payoutId = made.body["payoutId"] as string;
+    await db().updateTable("payouts").set({ status: "paid" }).where("payout_id", "=", payoutId).execute();
+    const tripId = (await db().selectFrom("trips").select("trip_id").limit(1).executeTakeFirst())?.trip_id ?? (await (await sim.rider(0)).book()).tripId;
+    await db().insertInto("card_transfer_items").values({ payout_id: payoutId, trip_id: tripId, driver_id: member.id, currency: "SEK", amount_minor: 2400, held: true, hold_reason: "unsettled", created_at: sim.clock.now }).execute();
+    await leave();
+    await release();
+    await jobs(0);
+    expect((await leavingAlert())?.solved_at).toBeNull();
+  });
+
+  it("(4) after the release Create payout is still cut to the company time: 70,00 kr, not 82,00 kr", async () => {
+    await earn(7000, new Date(left.getTime() - HOUR));
+    await leave();
+    await release();
+    await earn(1200, new Date(left.getTime() + HOUR));
+    sim.clock.now = new Date(left.getTime() + 2 * HOUR);
+    const made = await create(new Date(left.getTime() - DAY), sim.clock.now);
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    expect(await amounts()).toEqual([7000]);
+    expect((await markCompany(made.body["payoutId"] as string)).status).toBe(200);
+  });
+
+  it("the full way: leaves midweek, released at once, Create payout for the company, marked; the week closes; his own money is sent", async () => {
+    await earn(7000, new Date(left.getTime() - HOUR));
+    await leave();
+    await release();
+    await earn(1200, new Date(left.getTime() + HOUR));
+    sim.clock.now = new Date(left.getTime() + 2 * HOUR);
+    const made = await create(new Date(left.getTime() - 7 * DAY), sim.clock.now);
+    expect((await markCompany(made.body["payoutId"] as string)).status).toBe(200);
+    jobAt = new Date(left.getTime() + 15 * DAY);
+    await weekly();
+    const [own] = await waiting();
+    expect(Number(own!.amount_minor)).toBe(1200);
+    await jobs(0);
+    expect(sent(own!.payout_id)).toHaveLength(1);
+    expect((await leavingAlert())?.solved_at).not.toBeNull();
+  });
+
+  it("a payout of the week with company AND own money waits as a whole; Mark as paid refuses it", async () => {
+    await earn(7000, new Date(left.getTime() - HOUR));
+    await leave();
+    await release();
+    await earn(1200, new Date(left.getTime() + HOUR));
+    jobAt = new Date(left.getTime() + 15 * DAY);
+    await weekly();
+    const [both] = await waiting();
+    expect(Number(both!.amount_minor)).toBe(8200);
+    await jobs(0);
+    expect(sent(both!.payout_id)).toEqual([]);
+    const res = await markCompany(both!.payout_id);
+    expect([res.status, res.body["reason"]]).toEqual([409, "holds_own_money"]);
+    expect((await leavingAlert())?.solved_at).toBeNull();
+  });
+});
