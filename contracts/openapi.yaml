@@ -1,11 +1,11 @@
-# Movera API v0.18.258 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.263 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.258
+  version: 0.18.263
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.258 in this folder; this file must agree with them.
+    v0.18.263 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.258
+  version: 0.18.263
   source: contract.json
 paths:
   /auth/otp/request:
@@ -571,17 +571,19 @@ paths:
         the server sends a push for every bell notice (Notification) to the subject''s registered fcm devices through Firebase
         Cloud Messaging HTTP v1, after the notice is stored (never inside its transaction), with one retry. Title and body
         are the notice''s, already in the account''s language. A token FCM reports UNREGISTERED or INVALID_ARGUMENT (invalid
-        token) is removed. Without the server''s Firebase service account sending is off and nothing else changes. A rider
-        with consents.rideUpdates false gets no OPTIONAL push (driver found, almost there); the bell notice is always stored.
-        v0.18.53 §75 (owner Q36-Q39): arrived, a new driver, cancelled, no driver found, trip failed, the booked-ride no-driver
-        kinds and support answers are always pushed (riderTripPush.consent, support.answerPush). Drivers have no push consent:
-        the operating system''s permission is the switch. v0.18.156: every FCM message to an ios device carries an apns block,
-        so an iPhone shows it as an Android phone does: headers apns-push-type alert and apns-priority 10 (Android is always
-        priority HIGH), apns-expiration from the offer''s time to live as before; payload aps.alert { title, body } (the notice''s,
-        the same as notification), aps.sound (a loud driver offer: driverOffers.push.native.iosSound with interruption-level
-        time-sensitive, a quiet Radar offer none, every other push default), aps.thread-id = data.kind (iOS groups the notices
-        by kind). The server never sets aps.badge and never sends content-available (no silent background push); Android sets
-        no collapse key, so no apns-collapse-id either. data stays the same on every platform.'
+        token) is removed. Without the server''s Firebase service account sending is off and nothing else changes. v0.18.260
+        (L-MOVERA-MSG-EMOJI): a notice body may already be cut (for example a long Movera message, driverNoticeGroups.moveraSend.single);
+        the push carries the notice''s body as stored, never more and never cut again. A rider with consents.rideUpdates false
+        gets no OPTIONAL push (driver found, almost there); the bell notice is always stored. v0.18.53 §75 (owner Q36-Q39):
+        arrived, a new driver, cancelled, no driver found, trip failed, the booked-ride no-driver kinds and support answers
+        are always pushed (riderTripPush.consent, support.answerPush). Drivers have no push consent: the operating system''s
+        permission is the switch. v0.18.156: every FCM message to an ios device carries an apns block, so an iPhone shows
+        it as an Android phone does: headers apns-push-type alert and apns-priority 10 (Android is always priority HIGH),
+        apns-expiration from the offer''s time to live as before; payload aps.alert { title, body } (the notice''s, the same
+        as notification), aps.sound (a loud driver offer: driverOffers.push.native.iosSound with interruption-level time-sensitive,
+        a quiet Radar offer none, every other push default), aps.thread-id = data.kind (iOS groups the notices by kind). The
+        server never sets aps.badge and never sends content-available (no silent background push); Android sets no collapse
+        key, so no apns-collapse-id either. data stays the same on every platform.'
       tags:
       - Auth
       x-actor:
@@ -722,9 +724,10 @@ paths:
         lie within 30 m (haversine) of it, else 400 invalid_request reason airport_point_invalid. A place without airportPointId
         is unchanged (today exactly). v0.18.245: the same on POST /trips/{tripId}/route-quote. A place sent again exactly
         where the trip has it keeps the trip''s terminal, also without airportPointId and also when the airport was changed
-        since the booking. A stop is never a terminal. v0.18.247: R14: the server gives the discount on a card, Apple Pay
-        or Google Pay price only to an app that sends X-Contract-Version 0.18.247 or later. An older app keeps the behaviour
-        before: no discount on a card price, the discount for pay in the car. An app never books at a price it did not show.'
+        since the booking. A stop is never a terminal. v0.18.263: the same on PATCH /trips/{tripId} { pickup } (a moved pickup;
+        pickupWaiting.pickupMove.terminal). v0.18.247: R14: the server gives the discount on a card, Apple Pay or Google Pay
+        price only to an app that sends X-Contract-Version 0.18.247 or later. An older app keeps the behaviour before: no
+        discount on a card price, the discount for pay in the car. An app never books at a price it did not show.'
       tags:
       - Rider · Booking
       x-actor:
@@ -987,35 +990,36 @@ paths:
         or drop-off with airportPointId must name a point of an enabled airport and lie within 30 m (haversine) of it, else
         400 invalid_request reason airport_point_invalid. A place without airportPointId is unchanged (today exactly). v0.18.245:
         the same on POST /trips/{tripId}/route-quote. A place sent again exactly where the trip has it keeps the trip''s terminal,
-        also without airportPointId and also when the airport was changed since the booking. A stop is never a terminal. v0.18.226
-        (contract.json#cardPayments): While blocked, these answer HTTP 429 rate_limited reason card_attempts_blocked with
-        the Retry-After header = the seconds until the block ends, BEFORE any Stripe call and with nothing held or saved:
-        POST /rider/cards/setup-intent, POST /rider/cards, POST /trips with paymentMethod card / apple_pay / google_pay, PATCH
-        /trips/{tripId} (payment switch) to card / apple_pay / google_pay. What counts as one refused attempt (for the rider,
-        whatever method or card): a Stripe setup_intent.setup_failed event of a SetupIntent whose metadata names the rider
-        (once per Stripe event id, a repeated event counts once); POST /rider/cards naming a payment method that is not on
-        her Stripe customer (400 card_not_found); a card hold refused by the bank (402 payment_declined) at POST /trips, at
-        a payment switch (PATCH /trips/{tripId}), at a route change or raised offer extra hold when the ride has no hold on
-        its card yet and at a same-card re-confirm; an adopted 3-D Secure hold (pi_, the hold named after the bank check)
-        that does not match (402 payment_declined), also on a route change; and a refusal by the server''s own wallet check
-        (400 payment_method_not_available, walletBinding). A blocked rider books with pay in car (paymentMethod cash) and
-        the wallet exactly as before; the block never touches a ride already booked. v0.18.226 (contract.json#cardPayments):
-        Fable security H2 (0.18.226): a ride paid by apple_pay or google_pay sends the one-time pm_ of the wallet sheet; before
-        any hold the server reads that payment method from Stripe: its card.wallet.type must be the ride''s method (apple_pay
-        / google_pay) and it must not belong to another rider''s Stripe customer, else HTTP 400 invalid_request reason payment_method_not_available
-        and nothing is held. A ride paid by card keeps the rule of savedCards (the pm_ must be in the rider''s own rider_cards,
-        else 400 card_not_found). An adopted hold (paymentMethodId = a pi_ after 3-D Secure, at booking, switch or same-card
-        re-confirm) must carry a payment method that fits the ride''s method by the same rule (card: in her rider_cards; apple_pay
-        / google_pay: the wallet type), else 402 payment_declined. A route change''s adopted extra hold must be on the ride''s
-        own payment method. The same rule holds at booking, at a switch, at a same-card re-confirm and for a route change''s
-        extra hold. v0.18.226 (contract.json#cardPayments): Fable step 1 M1: an attempt is reserved BEFORE its Stripe call,
-        per rider under one database lock for every server copy: attempts still waiting for Stripe count as refused, so parallel
-        attempts never get past the limit (at most perHour reach Stripe; the others answer 429 card_attempts_blocked with
-        Retry-After 120). Stripe''s answer settles the reservation: a refusal becomes a counted attempt (and the block when
-        a limit is reached, never two blocks); success, a 3-D Secure request or Stripe not answering removes it. A reservation
-        older than 2 minutes (a server that stopped) no longer counts. Counting never uses the booking''s own transaction,
-        so a booking that rolls back keeps its counted refusal. A refused adoption of a hold already on the rider''s OWN trip
-        (the same booking sent twice) is answered 402 payment_declined but not counted. v0.18.229 (contract.json#appPaymentMethods):
+        also without airportPointId and also when the airport was changed since the booking. A stop is never a terminal. v0.18.263:
+        the same on PATCH /trips/{tripId} { pickup } (a moved pickup; pickupWaiting.pickupMove.terminal). v0.18.226 (contract.json#cardPayments):
+        While blocked, these answer HTTP 429 rate_limited reason card_attempts_blocked with the Retry-After header = the seconds
+        until the block ends, BEFORE any Stripe call and with nothing held or saved: POST /rider/cards/setup-intent, POST
+        /rider/cards, POST /trips with paymentMethod card / apple_pay / google_pay, PATCH /trips/{tripId} (payment switch)
+        to card / apple_pay / google_pay. What counts as one refused attempt (for the rider, whatever method or card): a Stripe
+        setup_intent.setup_failed event of a SetupIntent whose metadata names the rider (once per Stripe event id, a repeated
+        event counts once); POST /rider/cards naming a payment method that is not on her Stripe customer (400 card_not_found);
+        a card hold refused by the bank (402 payment_declined) at POST /trips, at a payment switch (PATCH /trips/{tripId}),
+        at a route change or raised offer extra hold when the ride has no hold on its card yet and at a same-card re-confirm;
+        an adopted 3-D Secure hold (pi_, the hold named after the bank check) that does not match (402 payment_declined),
+        also on a route change; and a refusal by the server''s own wallet check (400 payment_method_not_available, walletBinding).
+        A blocked rider books with pay in car (paymentMethod cash) and the wallet exactly as before; the block never touches
+        a ride already booked. v0.18.226 (contract.json#cardPayments): Fable security H2 (0.18.226): a ride paid by apple_pay
+        or google_pay sends the one-time pm_ of the wallet sheet; before any hold the server reads that payment method from
+        Stripe: its card.wallet.type must be the ride''s method (apple_pay / google_pay) and it must not belong to another
+        rider''s Stripe customer, else HTTP 400 invalid_request reason payment_method_not_available and nothing is held. A
+        ride paid by card keeps the rule of savedCards (the pm_ must be in the rider''s own rider_cards, else 400 card_not_found).
+        An adopted hold (paymentMethodId = a pi_ after 3-D Secure, at booking, switch or same-card re-confirm) must carry
+        a payment method that fits the ride''s method by the same rule (card: in her rider_cards; apple_pay / google_pay:
+        the wallet type), else 402 payment_declined. A route change''s adopted extra hold must be on the ride''s own payment
+        method. The same rule holds at booking, at a switch, at a same-card re-confirm and for a route change''s extra hold.
+        v0.18.226 (contract.json#cardPayments): Fable step 1 M1: an attempt is reserved BEFORE its Stripe call, per rider
+        under one database lock for every server copy: attempts still waiting for Stripe count as refused, so parallel attempts
+        never get past the limit (at most perHour reach Stripe; the others answer 429 card_attempts_blocked with Retry-After
+        120). Stripe''s answer settles the reservation: a refusal becomes a counted attempt (and the block when a limit is
+        reached, never two blocks); success, a 3-D Secure request or Stripe not answering removes it. A reservation older
+        than 2 minutes (a server that stopped) no longer counts. Counting never uses the booking''s own transaction, so a
+        booking that rolls back keeps its counted refusal. A refused adoption of a hold already on the rider''s OWN trip (the
+        same booking sent twice) is answered 402 payment_declined but not counted. v0.18.229 (contract.json#appPaymentMethods):
         POST /trips, PATCH /trips/{tripId} (switch) and the upgrade with klarna, revolut_pay or link where it is not served
         (switch off, not supported, not ready, currency not supported, zone card off, no Stripe; the zone''s own paymentMethods
         list is not looked at for these three) are 400 invalid_request reason payment_method_not_available, the same as any
@@ -1247,7 +1251,18 @@ paths:
         Apple Pay or Google Pay ride without a saved agreement (walletAgreement) cannot take a price above what is held. On
         POST /trips/{tripId}/raise-price (only from an app that sends X-Contract-Version 0.18.245 or later) and on PATCH /trips/{tripId}
         with routeQuoteId. No bank is asked, nothing is counted as a refused card, and the price and the route stay. v0.18.252:
-        also on POST /trips/{tripId}/reschedule to a dearer ride (bookLater.rider.changeCardHold).'
+        also on POST /trips/{tripId}/reschedule to a dearer ride (bookLater.rider.changeCardHold). v0.18.263: v0.18.263 (L-MOVED-PICKUP-TERMINAL;
+        leading session A 2026-12-23 18:00; server main, PR #476: the moved pickup goes through the same terminal check as
+        a booking; only words, nothing new on the wire): PATCH /trips/{tripId} { pickup } names its terminal as a booking
+        does (airportPickup.validation). (1) The pickup sent again exactly where the trip has it (same lat and lng, no other
+        airportPointId) keeps the trip''s terminal (airportPointId and the server''s airportLabel), also without airportPointId
+        and also when that airport was changed since the booking. (2) Any other pickup with airportPointId must name a point
+        of an enabled airport and lie within 30 m of it; it then gets the server''s airportLabel, never the app''s. Else 400
+        invalid_request, reason airport_point_invalid: nothing changes, the pickup stays as it was, the version stays. (3)
+        A label without a point is dropped: only the server names a terminal. (4) A pickup moved off the point without airportPointId
+        is a plain place (no terminal). The distance check (pickup_move_too_far) comes before the terminal check: a move too
+        far answers pickup_move_too_far even when its terminal point is wrong. The rider app moving within an airport sends
+        the chosen point''s airportPointId; on airport_point_invalid it opens the terminal choice again.'
   /trips/{tripId}/route-quote:
     post:
       operationId: quoteRouteChange
@@ -1324,7 +1339,8 @@ paths:
         must only be inside some open service area; else route-quote answers 403 forbidden, reason service_not_available ("Movera
         is not available at this pickup."). v0.18.245: the same on POST /trips/{tripId}/route-quote. A place sent again exactly
         where the trip has it keeps the trip''s terminal, also without airportPointId and also when the airport was changed
-        since the booking. A stop is never a terminal. Not a real point: 400 invalid_request reason airport_point_invalid.'
+        since the booking. A stop is never a terminal. v0.18.263: the same on PATCH /trips/{tripId} { pickup } (a moved pickup;
+        pickupWaiting.pickupMove.terminal). Not a real point: 400 invalid_request reason airport_point_invalid.'
   /trips/{tripId}/cancel:
     post:
       operationId: cancelTrip
@@ -1486,7 +1502,14 @@ paths:
         and cancellation.reasonCode is still something_else (the code a cancel-first names): sets cancellation.reasonCode
         and cancellation.note. Not a lifecycle transition: status, version, sequence, fee and fare do not change and no realtime
         event is sent. Any other state (also a reason already told) → 409 invalid_transition; a code outside the rider group
-        → 400 invalid_request.'
+        → 400 invalid_request. v0.18.263: v0.18.263 (Q82 answer (b), leading 2026-12-23 18:34; L-CANCEL-REASON-BLOCKED): the
+        rider app sends the chosen reason WITH POST /trips/{tripId}/cancel or POST /rides/{rideId}/cancel (CancelCommand.reasonCode,
+        any rider reason of cancelReasons.rider, and note), for every rider and above all for a blocked one. It no longer
+        cancels with something_else first and sends the reason after: POST /trips/{tripId}/cancel-reason may come after the
+        access token ended, and a blocked rider''s sign-in refresh is refused, so that reason was lost. The refresh of a blocked
+        rider is not opened, and cancel-reason is not added to `open`. The server already takes any rider reason on the cancel
+        call (server main): no server change. POST /trips/{tripId}/cancel-reason stays as it is for older apps (only after
+        a cancel with something_else); nothing removed.'
       tags:
       - Rider · Booking
       x-actor:
@@ -19948,7 +19971,11 @@ paths:
         true, push after commit), title = title or the default ''Message from Movera'' text in his language, body = the text,
         deepLink movera-driver://support/{ticketId}, data { ticketId }. POST /admin/riders/{riderId}/message is unchanged
         (origin person rules do not apply to riders; rider tickets keep support_reply). v0.18.231: it now writes a notice
-        and a push, see chat.adminMessage.push.'
+        and a push, see chat.adminMessage.push. v0.18.260 (L-MOVERA-MSG-EMOJI; server live d2c24ddd, src/support/moveraMessage.ts):
+        the notice body is the text when it has at most 300 characters as people see them (an emoji, a flag or a letter with
+        its accent counts as one); a longer text is cut to its first 299 such characters plus ''…'', never inside an emoji.
+        The push shows that body (auth.devices.sending); the whole text stays in the ticket, which the driver opens from the
+        notice.'
       tags:
       - Admin · Support
       x-actor:
@@ -25663,7 +25690,17 @@ paths:
         trips first. Default period: the last 4 payout weeks; at most 26 weeks (400 invalid_request reason invalid_period).
         Account ids, counts and Money only: no name, phone or position. Counts all completed trips of the pair, with or without
         a credit (creditTrips and credit say how much Movera paid). The report only shows; it does not block a trip or a credit
-        (the weekly cap does).'
+        (the weekly cap does). v0.18.261: v0.18.261 (L-CREDIT-FAKE-RIDE; leading session 2026-12-23 17:27; plan by F, admin
+        claude/plan-admin-vouchers 679e59b6 STOP-A.md; Rule 0; only added, optional; X-Api-Version stays 0.5; no new switch):
+        the rider-driver pairs report (moveraCredit.pairs) also carries, optional on each CreditPairRow: walletPaid (Money:
+        the whole wallet part of the pair''s completed trips in the period; Movera credit comes only from voucher codes and
+        refunds back to credit, owner 2026-12-15, so the whole wallet part is shown, simple and true), walletTrips (how many
+        of those trips had a wallet part) and samePerson (same_phone: the rider''s and the driver''s sign-in phone are the
+        same; same_account: the same person''s own rider and driver accounts, as the server links them; same_device: one device
+        registered on both accounts; none: no sign). GET /admin/finance/credit-pairs?samePerson=true lists every pair with
+        at least one wallet-paid trip and a sign other than none, whatever the threshold, so ONE such ride is seen. The admin
+        panel may raise its own alert from it (its alert engine; words are the admin''s). It only shows: it never stops a
+        ride or a credit, and there is no new switch. An older server leaves the three fields out and ignores samePerson.'
       tags:
       - Admin · Finance
       x-actor:
@@ -25677,6 +25714,11 @@ paths:
         schema:
           $ref: '#/components/schemas/CountryCode'
         description: The country (in the admin's scope).
+      - name: samePerson
+        in: query
+        schema:
+          type: boolean
+        description: 'v0.18.261: true: every pair with a wallet-paid trip and a same-person sign, whatever the threshold.'
       - $ref: '#/components/parameters/From'
       - $ref: '#/components/parameters/To'
       - name: minTrips
@@ -26798,7 +26840,20 @@ paths:
         POST /rider/vouchers/redeem is in v0.18.213 only (the wallet draft v0.18.214 must not repeat it). Owner 2026-12-17
         (P2b D-V): the voucher code sheet is built now; its row shows only where RiderAppConfig.vouchersEnabled is true (CountryRules.promotions
         on in that country, vouchers.riderConfig); everything else about vouchers stays as written above. Until the admin''s
-        Promotions switch is live (admin draft #445) no country can turn it on, so the row stays hidden everywhere.'
+        Promotions switch is live (admin draft #445) no country can turn it on, so the row stays hidden everywhere. v0.18.261:
+        v0.18.261 (L-VOUCHER-ONE-ADMIN; leading session 2026-12-23 17:27; plan by F, admin claude/plan-admin-vouchers 679e59b6
+        STOP-A.md; Rule 0; only added, optional; X-Api-Version stays 0.5; no new switch): making a voucher code is a money
+        action of adminApproval like the actions of adminApproval.partB (approval action money.voucher_create; no window:
+        each code is its own decision; the approver''s scope must cover the code''s country). The amount compared is the most
+        the code can pay: min(amountMinor × maxUsesTotal, budgetMinor), in the code''s currency, against that currency''s
+        maximum (2 000 kr, 180 EUR, 600 TND by default). Within it POST /admin/vouchers answers 201 as today. Over it (switch
+        ON) and with approvalAware true it answers 202 PendingApproval and NO code exists yet: the code is made only when
+        approved, in the approver''s transaction (a code taken in between: the approval fails with 409 voucher_code_taken,
+        nothing made). The waiting code is found in GET /admin/approvals (action money.voucher_create; Approval.amount = the
+        most it can pay; targetId = the code as typed, upper case). No rider can use a code before it exists, so the voucher
+        list gets no new state. Over it without approvalAware: 409 conflict, reason admin_update_required, nothing made. A
+        single admin approves the own request with secondFactor in the same call (adminApproval.selfApproval). Audited voucher.create.requested,
+        .approved, .rejected, .self_approved_2fa.'
       tags:
       - Admin · Promotions
       x-actor:
@@ -26840,6 +26895,14 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+        '202':
+          description: 'v0.18.261: Over the maximum (switch ON) the action does NOT move money: it answers 202 { status: pending_approval,
+            approvalId, action, targetId, requestedAt } and waits in the approvals queue (24 hours, then expired: nothing
+            happens). Approval.amount { amountMinor, currency } is shown in the list.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PendingApproval'
   /rider/vouchers/redeem:
     post:
       operationId: riderRedeemVoucher
@@ -28281,7 +28344,7 @@ paths:
         his payout whose period starts at that moment (Payout.periodStart, compared as an instant), with breakdown and adjustments,
         the same view as one item of GET /driver/payouts. Optional currency=SEK|EUR|TND when he has payouts of that week in
         two currencies (else the newest one). None: 404 not_found reason payout_not_found. periodStart missing or not a timestamp:
-        400 invalid_request. Read only.'
+        400 invalid_request. Read only. v0.18.263: optional payee (weekReadPayee).'
       tags:
       - Driver · Money
       x-actor:
@@ -28304,6 +28367,22 @@ paths:
           - EUR
           - TND
         description: Only when that week has payouts in two currencies; else the newest one.
+      - name: payee
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - driver
+          - company
+        description: 'v0.18.263: v0.18.263 (H''s Q1 for company pay release 1b, L yes, session A 2026-12-23 18:47): a member''s
+          week can hold two payouts with the same periodStart: his own (Payout.payee kind driver) and the company''s that
+          holds his entries (Payout.payee kind company, his part only, no memberLines in his view; companyPay.memberView).
+          Optional query payee=driver|company on GET /driver/payouts/week: payee=driver gives only his own payout of that
+          week, payee=company only the company''s; none of that kind: 404 not_found, reason payout_not_found. Without payee:
+          as before, one payout, his own first (else the company''s), so an older app keeps its answer. currency still picks
+          the currency within the chosen kind. Any other payee value: 400 invalid_request. Read only; nothing removed. Server:
+          H''s release 1b orders his own first; the payee filter is a server change of its own (to build with 1b).'
       - $ref: '#/components/parameters/RequestId'
       - $ref: '#/components/parameters/ApiVersion'
       responses:
@@ -31414,6 +31493,928 @@ paths:
           $ref: '#/components/responses/Unavailable'
         '409':
           $ref: '#/components/responses/Conflict'
+  /driver/trips/{tripId}/cleaning-claim:
+    get:
+      operationId: getDriverCleaningClaim
+      summary: The cleaning claim of my ride
+      description: 'v0.18.259 (contract.json#cleaningClaims): GET /driver/trips/{tripId}/cleaning-claim (the trip''s driver)
+        -> 200 DriverCleaningClaimView { canAsk (true while the zone''s cleaningClaims.on is true, the trip is completed,
+        askUntil has not passed and there is no claim), askUntil? (counted from the trip''s end (completedAt) + askWithinHours),
+        maxAmount (Money: the maximum for the trip''s currency), claim? (CleaningClaim, without riderWords and adminNote)
+        }. POST /driver/trips/{tripId}/cleaning-claim multipart/form-data CleaningClaimUpload { amountMinor, words (1-500
+        chars), photos (1-4 files) } -> 201 CleaningClaim (state asked). Refusals: 409 conflict, reason cleaning_claims_off
+        (the zone''s switch is off); 409 conflict, reason cleaning_claim_too_late (after askUntil, counted from the trip''s
+        end (completedAt)); 409 conflict, reason cleaning_claim_exists (one claim per trip); 409 invalid_transition, reason
+        trip_not_finished (any status other than completed: no claim on a no-show or a cancelled trip); 400 invalid_request,
+        reason cleaning_claim_over_max; 400 invalid_request, reason cleaning_claim_photo_required (no photo) or cleaning_claim_photo_bad
+        (type or size); 400 invalid_request, reason cleaning_claim_words_required. The driver sees the state, the amounts
+        and answerBy.'
+      tags:
+      - Trips
+      x-actor:
+      - driver
+      parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DriverCleaningClaimView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      operationId: askCleaningClaim
+      summary: Ask for a cleaning fee
+      description: 'v0.18.259 (contract.json#cleaningClaims): GET /driver/trips/{tripId}/cleaning-claim (the trip''s driver)
+        -> 200 DriverCleaningClaimView { canAsk (true while the zone''s cleaningClaims.on is true, the trip is completed,
+        askUntil has not passed and there is no claim), askUntil? (counted from the trip''s end (completedAt) + askWithinHours),
+        maxAmount (Money: the maximum for the trip''s currency), claim? (CleaningClaim, without riderWords and adminNote)
+        }. POST /driver/trips/{tripId}/cleaning-claim multipart/form-data CleaningClaimUpload { amountMinor, words (1-500
+        chars), photos (1-4 files) } -> 201 CleaningClaim (state asked). Refusals: 409 conflict, reason cleaning_claims_off
+        (the zone''s switch is off); 409 conflict, reason cleaning_claim_too_late (after askUntil, counted from the trip''s
+        end (completedAt)); 409 conflict, reason cleaning_claim_exists (one claim per trip); 409 invalid_transition, reason
+        trip_not_finished (any status other than completed: no claim on a no-show or a cancelled trip); 400 invalid_request,
+        reason cleaning_claim_over_max; 400 invalid_request, reason cleaning_claim_photo_required (no photo) or cleaning_claim_photo_bad
+        (type or size); 400 invalid_request, reason cleaning_claim_words_required. The driver sees the state, the amounts
+        and answerBy. The highest amount asked or approved = pricing.cleaningFeeMax.maxMinor by the currency of the trip (2,000
+        kr SEK, 150 EUR), never more; amountMinor is an integer of at least 1 in the trip''s currency. Above it: 400 invalid_request,
+        reason cleaning_claim_over_max.'
+      tags:
+      - Trips
+      x-actor:
+      - driver
+      parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CleaningClaimUpload'
+      responses:
+        '201':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleaningClaim'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/cleaning-claims:
+    get:
+      operationId: adminListCleaningClaims
+      summary: List cleaning claims
+      description: 'v0.18.259 (contract.json#cleaningClaims): GET /admin/cleaning-claims?state=&zoneId=&cursor=&limit= (finance.read)
+        -> CleaningClaimList { items (newest first), nextCursor? }. GET /admin/cleaning-claims/{claimId} (finance.read) ->
+        CleaningClaim with riderWords and adminNote; 404 not_found, reason cleaning_claim_not_found. POST /admin/cleaning-claims/{claimId}/approve
+        { amountMinor (a whole number from 1 to min(amountAsked, maxAmount); above it 400 invalid_request, reason cleaning_claim_over_max),
+        note? (0-500) } (finance.edit) -> CleaningClaim: from asked it becomes approved (answerBy = now + 7 days); from disagreed
+        or no_answer it becomes upheld (the decision after a ''no''). POST /admin/cleaning-claims/{claimId}/refuse { note
+        (1-500) } (finance.edit) -> CleaningClaim refused: only from asked, disagreed or no_answer. Any other state: 409 conflict,
+        reason cleaning_claim_settled. Both are audited with the admin and the note. Staff see disagreed and no_answer claims
+        in the list as waiting for them. The admin copy of a claim (list and detail) also carries maxAmount, zoneId and driverId:
+        the cap for the trip''s currency (approve allows 1..min(amountAsked, maxAmount)), the trip''s zone, and the driver
+        (link to the driver page).'
+      tags:
+      - Admin cleaning claims
+      x-actor:
+      - admin
+      x-permission: finance.read
+      parameters:
+      - name: state
+        in: query
+        schema:
+          $ref: '#/components/schemas/CleaningClaimState'
+      - name: zoneId
+        in: query
+        schema:
+          $ref: '#/components/schemas/Id'
+      - name: cursor
+        in: query
+        schema:
+          type: string
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleaningClaimList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/cleaning-claims/{claimId}:
+    get:
+      operationId: adminGetCleaningClaim
+      summary: One cleaning claim
+      description: 'v0.18.259 (contract.json#cleaningClaims): GET /admin/cleaning-claims?state=&zoneId=&cursor=&limit= (finance.read)
+        -> CleaningClaimList { items (newest first), nextCursor? }. GET /admin/cleaning-claims/{claimId} (finance.read) ->
+        CleaningClaim with riderWords and adminNote; 404 not_found, reason cleaning_claim_not_found. POST /admin/cleaning-claims/{claimId}/approve
+        { amountMinor (a whole number from 1 to min(amountAsked, maxAmount); above it 400 invalid_request, reason cleaning_claim_over_max),
+        note? (0-500) } (finance.edit) -> CleaningClaim: from asked it becomes approved (answerBy = now + 7 days); from disagreed
+        or no_answer it becomes upheld (the decision after a ''no''). POST /admin/cleaning-claims/{claimId}/refuse { note
+        (1-500) } (finance.edit) -> CleaningClaim refused: only from asked, disagreed or no_answer. Any other state: 409 conflict,
+        reason cleaning_claim_settled. Both are audited with the admin and the note. Staff see disagreed and no_answer claims
+        in the list as waiting for them. The admin copy of a claim (list and detail) also carries maxAmount, zoneId and driverId:
+        the cap for the trip''s currency (approve allows 1..min(amountAsked, maxAmount)), the trip''s zone, and the driver
+        (link to the driver page).'
+      tags:
+      - Admin cleaning claims
+      x-actor:
+      - admin
+      x-permission: finance.read
+      parameters:
+      - name: claimId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleaningClaim'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/cleaning-claims/{claimId}/approve:
+    post:
+      operationId: adminCleaningClaimApprove
+      summary: Approve a cleaning claim with an amount
+      description: 'v0.18.259 (contract.json#cleaningClaims): GET /admin/cleaning-claims?state=&zoneId=&cursor=&limit= (finance.read)
+        -> CleaningClaimList { items (newest first), nextCursor? }. GET /admin/cleaning-claims/{claimId} (finance.read) ->
+        CleaningClaim with riderWords and adminNote; 404 not_found, reason cleaning_claim_not_found. POST /admin/cleaning-claims/{claimId}/approve
+        { amountMinor (a whole number from 1 to min(amountAsked, maxAmount); above it 400 invalid_request, reason cleaning_claim_over_max),
+        note? (0-500) } (finance.edit) -> CleaningClaim: from asked it becomes approved (answerBy = now + 7 days); from disagreed
+        or no_answer it becomes upheld (the decision after a ''no''). POST /admin/cleaning-claims/{claimId}/refuse { note
+        (1-500) } (finance.edit) -> CleaningClaim refused: only from asked, disagreed or no_answer. Any other state: 409 conflict,
+        reason cleaning_claim_settled. Both are audited with the admin and the note. Staff see disagreed and no_answer claims
+        in the list as waiting for them. The admin copy of a claim (list and detail) also carries maxAmount, zoneId and driverId:
+        the cap for the trip''s currency (approve allows 1..min(amountAsked, maxAmount)), the trip''s zone, and the driver
+        (link to the driver page). The highest amount asked or approved = pricing.cleaningFeeMax.maxMinor by the currency
+        of the trip (2,000 kr SEK, 150 EUR), never more; amountMinor is an integer of at least 1 in the trip''s currency.
+        Above it: 400 invalid_request, reason cleaning_claim_over_max.'
+      tags:
+      - Admin cleaning claims
+      x-actor:
+      - admin
+      x-permission: finance.edit
+      parameters:
+      - name: claimId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CleaningClaimApprove'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleaningClaim'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/cleaning-claims/{claimId}/refuse:
+    post:
+      operationId: adminCleaningClaimRefuse
+      summary: Refuse a cleaning claim
+      description: 'v0.18.259 (contract.json#cleaningClaims): GET /admin/cleaning-claims?state=&zoneId=&cursor=&limit= (finance.read)
+        -> CleaningClaimList { items (newest first), nextCursor? }. GET /admin/cleaning-claims/{claimId} (finance.read) ->
+        CleaningClaim with riderWords and adminNote; 404 not_found, reason cleaning_claim_not_found. POST /admin/cleaning-claims/{claimId}/approve
+        { amountMinor (a whole number from 1 to min(amountAsked, maxAmount); above it 400 invalid_request, reason cleaning_claim_over_max),
+        note? (0-500) } (finance.edit) -> CleaningClaim: from asked it becomes approved (answerBy = now + 7 days); from disagreed
+        or no_answer it becomes upheld (the decision after a ''no''). POST /admin/cleaning-claims/{claimId}/refuse { note
+        (1-500) } (finance.edit) -> CleaningClaim refused: only from asked, disagreed or no_answer. Any other state: 409 conflict,
+        reason cleaning_claim_settled. Both are audited with the admin and the note. Staff see disagreed and no_answer claims
+        in the list as waiting for them. The admin copy of a claim (list and detail) also carries maxAmount, zoneId and driverId:
+        the cap for the trip''s currency (approve allows 1..min(amountAsked, maxAmount)), the trip''s zone, and the driver
+        (link to the driver page). The highest amount asked or approved = pricing.cleaningFeeMax.maxMinor by the currency
+        of the trip (2,000 kr SEK, 150 EUR), never more; amountMinor is an integer of at least 1 in the trip''s currency.
+        Above it: 400 invalid_request, reason cleaning_claim_over_max.'
+      tags:
+      - Admin cleaning claims
+      x-actor:
+      - admin
+      x-permission: finance.edit
+      parameters:
+      - name: claimId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CleaningClaimRefuse'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleaningClaim'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /rider/cleaning-claims:
+    get:
+      operationId: listRiderCleaningClaims
+      summary: My cleaning claims
+      description: 'v0.18.259 (contract.json#cleaningClaims): GET /rider/cleaning-claims?cursor=&limit= -> CleaningClaimList
+        { items (newest first), nextCursor? } (the same shape and paging as the admin list) of the rider''s claims that support
+        has approved at least once (approved, paid, disagreed, no_answer, upheld, and refused after one of those); a claim
+        in asked, or refused from asked, is never shown to the customer. Each shows the photos, the driver''s words, amountApproved,
+        the state, answerBy, canPay (the zone''s chargeOn is true and the state is approved or upheld: an upheld claim stays
+        payable by the customer''s own tap until it is paid, never charged by itself) and canDisagree (state approved, before
+        answerBy, once per claim). POST /rider/cleaning-claims/{claimId}/pay -> CleaningClaim paid: one charge of amountApproved
+        on the card the trip was paid with, else the rider''s default card; refusals 409 conflict, reason cleaning_charging_off
+        (chargeOn false); 409 conflict, reason cleaning_no_card (no card); 409 conflict, reason cleaning_claim_settled (not
+        approved or upheld); 402 payment_declined or payment_action_required (as booking; nothing changes). The bank check
+        works exactly as at booking (cardPayments.hold): the 402 payment_action_required carries details ["paymentIntentId:<pi_...>"]
+        ONLY, never the client secret; the app reads the client secret from GET /rider/cards/intents/{paymentIntentId} (the
+        rider''s own intent only, here of purpose cleaning_fee; another rider''s or unknown = 404), finishes the check in
+        Stripe''s sheet and sends POST .../pay again (a new Idempotency-Key); the server then uses its own waiting intent
+        for this claim and this amount, never a second charge. POST /rider/cleaning-claims/{claimId}/disagree { words? (0-500)
+        } -> CleaningClaim disagreed, only from approved, before answerBy and once per claim; else 409 conflict, reason cleaning_claim_settled.
+        There is no push and no notice in 0.18.259: the customer sees the claim in the app''s list (words not named yet, see
+        questions.approvedNotice). Every POST of this claim (driver ask, approve, refuse, pay, disagree) needs the Idempotency-Key
+        header.'
+      tags:
+      - Trips
+      x-actor:
+      - rider
+      parameters:
+      - name: cursor
+        in: query
+        schema:
+          type: string
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleaningClaimList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /rider/cleaning-claims/{claimId}/pay:
+    post:
+      operationId: payCleaningClaim
+      summary: Pay a cleaning claim now
+      description: 'v0.18.259 (contract.json#cleaningClaims): GET /rider/cleaning-claims?cursor=&limit= -> CleaningClaimList
+        { items (newest first), nextCursor? } (the same shape and paging as the admin list) of the rider''s claims that support
+        has approved at least once (approved, paid, disagreed, no_answer, upheld, and refused after one of those); a claim
+        in asked, or refused from asked, is never shown to the customer. Each shows the photos, the driver''s words, amountApproved,
+        the state, answerBy, canPay (the zone''s chargeOn is true and the state is approved or upheld: an upheld claim stays
+        payable by the customer''s own tap until it is paid, never charged by itself) and canDisagree (state approved, before
+        answerBy, once per claim). POST /rider/cleaning-claims/{claimId}/pay -> CleaningClaim paid: one charge of amountApproved
+        on the card the trip was paid with, else the rider''s default card; refusals 409 conflict, reason cleaning_charging_off
+        (chargeOn false); 409 conflict, reason cleaning_no_card (no card); 409 conflict, reason cleaning_claim_settled (not
+        approved or upheld); 402 payment_declined or payment_action_required (as booking; nothing changes). The bank check
+        works exactly as at booking (cardPayments.hold): the 402 payment_action_required carries details ["paymentIntentId:<pi_...>"]
+        ONLY, never the client secret; the app reads the client secret from GET /rider/cards/intents/{paymentIntentId} (the
+        rider''s own intent only, here of purpose cleaning_fee; another rider''s or unknown = 404), finishes the check in
+        Stripe''s sheet and sends POST .../pay again (a new Idempotency-Key); the server then uses its own waiting intent
+        for this claim and this amount, never a second charge. POST /rider/cleaning-claims/{claimId}/disagree { words? (0-500)
+        } -> CleaningClaim disagreed, only from approved, before answerBy and once per claim; else 409 conflict, reason cleaning_claim_settled.
+        There is no push and no notice in 0.18.259: the customer sees the claim in the app''s list (words not named yet, see
+        questions.approvedNotice). Every POST of this claim (driver ask, approve, refuse, pay, disagree) needs the Idempotency-Key
+        header. Until the lawyer has answered whether a charge after silence is allowed in Sweden and France, the server never
+        charges a claim without the customer''s own Pay tap. No job, timer or admin call charges a card or adds a debt for
+        a claim; an upheld claim is paid only by the customer''s tap (or Movera pays the driver by hand, see money).'
+      tags:
+      - Trips
+      x-actor:
+      - rider
+      parameters:
+      - name: claimId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleaningClaim'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '402':
+          description: payment_declined or payment_action_required, as booking; nothing changes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /rider/cleaning-claims/{claimId}/disagree:
+    post:
+      operationId: disagreeCleaningClaim
+      summary: I don't agree with a cleaning claim
+      description: 'v0.18.259 (contract.json#cleaningClaims): GET /rider/cleaning-claims?cursor=&limit= -> CleaningClaimList
+        { items (newest first), nextCursor? } (the same shape and paging as the admin list) of the rider''s claims that support
+        has approved at least once (approved, paid, disagreed, no_answer, upheld, and refused after one of those); a claim
+        in asked, or refused from asked, is never shown to the customer. Each shows the photos, the driver''s words, amountApproved,
+        the state, answerBy, canPay (the zone''s chargeOn is true and the state is approved or upheld: an upheld claim stays
+        payable by the customer''s own tap until it is paid, never charged by itself) and canDisagree (state approved, before
+        answerBy, once per claim). POST /rider/cleaning-claims/{claimId}/pay -> CleaningClaim paid: one charge of amountApproved
+        on the card the trip was paid with, else the rider''s default card; refusals 409 conflict, reason cleaning_charging_off
+        (chargeOn false); 409 conflict, reason cleaning_no_card (no card); 409 conflict, reason cleaning_claim_settled (not
+        approved or upheld); 402 payment_declined or payment_action_required (as booking; nothing changes). The bank check
+        works exactly as at booking (cardPayments.hold): the 402 payment_action_required carries details ["paymentIntentId:<pi_...>"]
+        ONLY, never the client secret; the app reads the client secret from GET /rider/cards/intents/{paymentIntentId} (the
+        rider''s own intent only, here of purpose cleaning_fee; another rider''s or unknown = 404), finishes the check in
+        Stripe''s sheet and sends POST .../pay again (a new Idempotency-Key); the server then uses its own waiting intent
+        for this claim and this amount, never a second charge. POST /rider/cleaning-claims/{claimId}/disagree { words? (0-500)
+        } -> CleaningClaim disagreed, only from approved, before answerBy and once per claim; else 409 conflict, reason cleaning_claim_settled.
+        There is no push and no notice in 0.18.259: the customer sees the claim in the app''s list (words not named yet, see
+        questions.approvedNotice). Every POST of this claim (driver ask, approve, refuse, pay, disagree) needs the Idempotency-Key
+        header. No answer from the customer within 7 days of the approval (answerBy): the claim becomes no_answer and goes
+        back to support (a staff alert). It is never charged by itself, and silence is never taken as a yes.'
+      tags:
+      - Trips
+      x-actor:
+      - rider
+      parameters:
+      - name: claimId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CleaningClaimDisagree'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleaningClaim'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /driver/cleaning-claims/{claimId}/photos/{photoId}:
+    get:
+      operationId: driverCleaningClaimPhoto
+      summary: The photo of my ride's cleaning claim
+      description: 'v0.18.259 (contract.json#cleaningClaims): 1-4 photos per claim, JPEG, PNG or HEIC decided from the bytes,
+        each at most 10 MB; another type or a bigger file: 400 invalid_request, reason cleaning_claim_photo_bad. CleaningClaim.photos[]
+        { photoId, url }: url is a signed-in path, /api/v1/{driver|admin|rider}/cleaning-claims/{claimId}/photos/{photoId},
+        read with the reader''s own sign-in: the trip''s driver, the trip''s customer once the claim was approved, and staff
+        with finance.read. Anyone else: 404 not_found, reason cleaning_claim_not_found. The url is origin-relative, starting
+        with /api/v1/ like TripProjection.driver.photoUrl (v0.18.5): the app joins it to the server''s origin, not to a base
+        that already ends in /api/v1. GET with the reader''s Bearer sign-in returns the image bytes (image/jpeg, image/png
+        or image/heic); gone or not the reader''s: 404.'
+      tags:
+      - Trips
+      x-actor:
+      - driver
+      parameters:
+      - name: claimId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - name: photoId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/heic:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/cleaning-claims/{claimId}/photos/{photoId}:
+    get:
+      operationId: adminCleaningClaimPhoto
+      summary: A cleaning claim photo
+      description: 'v0.18.259 (contract.json#cleaningClaims): 1-4 photos per claim, JPEG, PNG or HEIC decided from the bytes,
+        each at most 10 MB; another type or a bigger file: 400 invalid_request, reason cleaning_claim_photo_bad. CleaningClaim.photos[]
+        { photoId, url }: url is a signed-in path, /api/v1/{driver|admin|rider}/cleaning-claims/{claimId}/photos/{photoId},
+        read with the reader''s own sign-in: the trip''s driver, the trip''s customer once the claim was approved, and staff
+        with finance.read. Anyone else: 404 not_found, reason cleaning_claim_not_found. The url is origin-relative, starting
+        with /api/v1/ like TripProjection.driver.photoUrl (v0.18.5): the app joins it to the server''s origin, not to a base
+        that already ends in /api/v1. GET with the reader''s Bearer sign-in returns the image bytes (image/jpeg, image/png
+        or image/heic); gone or not the reader''s: 404.'
+      tags:
+      - Admin cleaning claims
+      x-actor:
+      - admin
+      x-permission: finance.read
+      parameters:
+      - name: claimId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - name: photoId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/heic:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /rider/cleaning-claims/{claimId}/photos/{photoId}:
+    get:
+      operationId: riderCleaningClaimPhoto
+      summary: A cleaning claim photo
+      description: 'v0.18.259 (contract.json#cleaningClaims): 1-4 photos per claim, JPEG, PNG or HEIC decided from the bytes,
+        each at most 10 MB; another type or a bigger file: 400 invalid_request, reason cleaning_claim_photo_bad. CleaningClaim.photos[]
+        { photoId, url }: url is a signed-in path, /api/v1/{driver|admin|rider}/cleaning-claims/{claimId}/photos/{photoId},
+        read with the reader''s own sign-in: the trip''s driver, the trip''s customer once the claim was approved, and staff
+        with finance.read. Anyone else: 404 not_found, reason cleaning_claim_not_found. The url is origin-relative, starting
+        with /api/v1/ like TripProjection.driver.photoUrl (v0.18.5): the app joins it to the server''s origin, not to a base
+        that already ends in /api/v1. GET with the reader''s Bearer sign-in returns the image bytes (image/jpeg, image/png
+        or image/heic); gone or not the reader''s: 404.'
+      tags:
+      - Trips
+      x-actor:
+      - rider
+      parameters:
+      - name: claimId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - name: photoId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/heic:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/vouchers/{voucherId}/pause:
+    post:
+      operationId: adminVoucherPause
+      summary: Pause a voucher code
+      description: 'v0.18.261: v0.18.261 (L-VOUCHER-ONE-ADMIN): POST /admin/vouchers/{voucherId}/pause { expectedVersion }
+        (running -> paused: no rider can use it), POST /admin/vouchers/{voucherId}/resume { expectedVersion } (paused -> running;
+        it works again until its end), POST /admin/vouchers/{voucherId}/end { expectedVersion, reason (3-300 characters) }
+        (running or paused -> ended, for good: make a new code instead). Permission riders.promotions.start (the senior admin,
+        as for promotions), the code''s country in the admin''s scope (403 zone_out_of_scope); the Idempotency-Key header
+        is required. Each answers 200 Voucher with version + 1. A version that is not the current one: 409 version_mismatch,
+        nothing changed (the panel reads the list again and tells the admin). Any step on an ended code: 409 conflict, reason
+        voucher_ended. The same state again (pause a paused code, resume a running one) answers 200 with no change. Unknown
+        id: 404 not_found, reason voucher_not_found. Pause, resume and end work also while promotions are switched off in
+        the country. Credit a rider already has is never taken back. A paused code redeems as voucher_invalid, an ended one
+        as voucher_expired (vouchers.redeem). Audited voucher.pause, voucher.resume, voucher.end (with the reason).'
+      tags:
+      - Admin promotions
+      x-actor:
+      - admin
+      x-permission: riders.promotions.start
+      parameters:
+      - name: voucherId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoucherStepCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Voucher'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/vouchers/{voucherId}/resume:
+    post:
+      operationId: adminVoucherResume
+      summary: Start a paused voucher code again
+      description: 'v0.18.261: v0.18.261 (L-VOUCHER-ONE-ADMIN): POST /admin/vouchers/{voucherId}/pause { expectedVersion }
+        (running -> paused: no rider can use it), POST /admin/vouchers/{voucherId}/resume { expectedVersion } (paused -> running;
+        it works again until its end), POST /admin/vouchers/{voucherId}/end { expectedVersion, reason (3-300 characters) }
+        (running or paused -> ended, for good: make a new code instead). Permission riders.promotions.start (the senior admin,
+        as for promotions), the code''s country in the admin''s scope (403 zone_out_of_scope); the Idempotency-Key header
+        is required. Each answers 200 Voucher with version + 1. A version that is not the current one: 409 version_mismatch,
+        nothing changed (the panel reads the list again and tells the admin). Any step on an ended code: 409 conflict, reason
+        voucher_ended. The same state again (pause a paused code, resume a running one) answers 200 with no change. Unknown
+        id: 404 not_found, reason voucher_not_found. Pause, resume and end work also while promotions are switched off in
+        the country. Credit a rider already has is never taken back. A paused code redeems as voucher_invalid, an ended one
+        as voucher_expired (vouchers.redeem). Audited voucher.pause, voucher.resume, voucher.end (with the reason).'
+      tags:
+      - Admin promotions
+      x-actor:
+      - admin
+      x-permission: riders.promotions.start
+      parameters:
+      - name: voucherId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoucherStepCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Voucher'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/vouchers/{voucherId}/end:
+    post:
+      operationId: adminVoucherEnd
+      summary: End a voucher code for good
+      description: 'v0.18.261: v0.18.261 (L-VOUCHER-ONE-ADMIN): POST /admin/vouchers/{voucherId}/pause { expectedVersion }
+        (running -> paused: no rider can use it), POST /admin/vouchers/{voucherId}/resume { expectedVersion } (paused -> running;
+        it works again until its end), POST /admin/vouchers/{voucherId}/end { expectedVersion, reason (3-300 characters) }
+        (running or paused -> ended, for good: make a new code instead). Permission riders.promotions.start (the senior admin,
+        as for promotions), the code''s country in the admin''s scope (403 zone_out_of_scope); the Idempotency-Key header
+        is required. Each answers 200 Voucher with version + 1. A version that is not the current one: 409 version_mismatch,
+        nothing changed (the panel reads the list again and tells the admin). Any step on an ended code: 409 conflict, reason
+        voucher_ended. The same state again (pause a paused code, resume a running one) answers 200 with no change. Unknown
+        id: 404 not_found, reason voucher_not_found. Pause, resume and end work also while promotions are switched off in
+        the country. Credit a rider already has is never taken back. A paused code redeems as voucher_invalid, an ended one
+        as voucher_expired (vouchers.redeem). Audited voucher.pause, voucher.resume, voucher.end (with the reason).'
+      tags:
+      - Admin promotions
+      x-actor:
+      - admin
+      x-permission: riders.promotions.start
+      parameters:
+      - name: voucherId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoucherEndCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Voucher'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -32111,7 +33112,7 @@ components:
             else 400 invalid_request reason airport_point_invalid. A place without airportPointId is unchanged (today exactly).
             v0.18.245: the same on POST /trips/{tripId}/route-quote. A place sent again exactly where the trip has it keeps
             the trip''s terminal, also without airportPointId and also when the airport was changed since the booking. A stop
-            is never a terminal.'
+            is never a terminal. v0.18.263: the same on PATCH /trips/{tripId} { pickup } (a moved pickup; pickupWaiting.pickupMove.terminal).'
         airportLabel:
           type: string
           maxLength: 60
@@ -33516,7 +34517,14 @@ components:
             there is no reserve line: holdShownCredit is shown in its place. v0.18.247: on a payment switch the amount is
             TripProjection.switchCardHold (cardPayments.switchCardHold). v0.18.252 (L-HOLD-SUM, ANSWERS-D 2026-12-23 01:22):
             TripProjection.cardHold.amount is the sum of everything held on the card now: the main hold and the extra holds
-            (route change, raised offer, booked ride changed to a dearer one).'
+            (route change, raised offer, booked ride changed to a dearer one). v0.18.259 (owner decision 182, leading session
+            2026-12-23 13:44; replaces, for a normal booking only, the sentences above that the rider app shows holdShownTexts
+            above the confirm button and that POST /trips may send cardHoldShown): before a normal booking the held amount
+            is not shown any more, so it is not reported either: the rider app does not send cardHoldShown on POST /trips,
+            and the server then makes no card_hold_changed check. It sends cardHoldShown 0 only when the screen says there
+            is nothing more to pay (for example holdShownCredit: Movera credit covers the whole price); a hold above 0 is
+            then refused 409 card_hold_changed as before. Quote.cardHold stays in the answers. An added stop, a route change
+            and a payment switch keep the words and the check as before.'
         driverRefundTaken:
           allOf:
           - $ref: '#/components/schemas/Money'
@@ -33993,7 +35001,14 @@ components:
             there is no reserve line: holdShownCredit is shown in its place. v0.18.247: on a payment switch the amount is
             TripProjection.switchCardHold (cardPayments.switchCardHold). v0.18.252 (L-HOLD-SUM, ANSWERS-D 2026-12-23 01:22):
             TripProjection.cardHold.amount is the sum of everything held on the card now: the main hold and the extra holds
-            (route change, raised offer, booked ride changed to a dearer one).'
+            (route change, raised offer, booked ride changed to a dearer one). v0.18.259 (owner decision 182, leading session
+            2026-12-23 13:44; replaces, for a normal booking only, the sentences above that the rider app shows holdShownTexts
+            above the confirm button and that POST /trips may send cardHoldShown): before a normal booking the held amount
+            is not shown any more, so it is not reported either: the rider app does not send cardHoldShown on POST /trips,
+            and the server then makes no card_hold_changed check. It sends cardHoldShown 0 only when the screen says there
+            is nothing more to pay (for example holdShownCredit: Movera credit covers the whole price); a hold above 0 is
+            then refused 409 card_hold_changed as before. Quote.cardHold stays in the answers. An added stop, a route change
+            and a payment switch keep the words and the check as before.'
         cardDebt:
           allOf:
           - $ref: '#/components/schemas/Money'
@@ -34076,7 +35091,14 @@ components:
             there is no reserve line: holdShownCredit is shown in its place. v0.18.247: on a payment switch the amount is
             TripProjection.switchCardHold (cardPayments.switchCardHold). v0.18.252 (L-HOLD-SUM, ANSWERS-D 2026-12-23 01:22):
             TripProjection.cardHold.amount is the sum of everything held on the card now: the main hold and the extra holds
-            (route change, raised offer, booked ride changed to a dearer one).'
+            (route change, raised offer, booked ride changed to a dearer one). v0.18.259 (owner decision 182, leading session
+            2026-12-23 13:44; replaces, for a normal booking only, the sentences above that the rider app shows holdShownTexts
+            above the confirm button and that POST /trips may send cardHoldShown): before a normal booking the held amount
+            is not shown any more, so it is not reported either: the rider app does not send cardHoldShown on POST /trips,
+            and the server then makes no card_hold_changed check. It sends cardHoldShown 0 only when the screen says there
+            is nothing more to pay (for example holdShownCredit: Movera credit covers the whole price); a hold above 0 is
+            then refused 409 card_hold_changed as before. Quote.cardHold stays in the answers. An added stop, a route change
+            and a payment switch keep the words and the check as before.'
     Rider:
       type: object
       required:
@@ -35313,6 +36335,17 @@ components:
           $ref: '#/components/schemas/Id'
         at:
           $ref: '#/components/schemas/Timestamp'
+        debtLeft:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'v0.18.263, optional, only on kinds debt_paid and card_debt_paid: v0.18.263 (Q81 from E, session A
+            2026-12-23 18:54; L-FEE-PAID-EARLY, server F 5874cdc5: a fee row is paid only when the money wholly covers it):
+            optional WalletEntry.debtLeft (Money, same currency as the entry), only on the kinds debt_paid and card_debt_paid,
+            never on other kinds: what is still owed right after this entry. For debt_paid: the rider''s unpaid fees still
+            open (the oldest first); for card_debt_paid: what is still open of that card debt. 0 = paid in full. Above 0:
+            the rider app shows ''Part of an unpaid fee paid'' (the words are the app''s, to be named; not texts here). Absent
+            (an older server, or an entry written before the server fills it): the app shows the entry as today and says nothing
+            about part or whole. Only added; the server part goes to F.'
     Wallet:
       type: object
       description: Server-owned balance; clients never compute it.
@@ -37221,6 +38254,7 @@ components:
           - fees
           - paid_to_movera
           - movera_credit
+          - cleaning_fee
           description: 'contract.json#payouts.lines v0.18.209 (contract.json#moveraCredit): payouts.lines gains movera_credit:
             Σ movera_credit entries of the payout (signed; a reversal is negative). The payout amount = … + movera_credit.
             A week with only credits gives a positive payout.'
@@ -41566,6 +42600,31 @@ components:
         tollsPassThrough:
           type: boolean
           description: Tolls added to the fare; no tolls are priced in v0.5.1.
+        cleaningClaims:
+          type: object
+          description: 'v0.18.259 (contract.json#cleaningClaims): optional. Per zone in the zone''s pricing document: optional
+            PricingFees.cleaningClaims { on (boolean, default configDefaults.cleaningClaimsOn = false: drivers may ask), chargeOn
+            (boolean, default configDefaults.cleaningClaimsChargeOn = false: the customer may pay a claim in the app), askWithinHours
+            (integer 1-72, default configDefaults.cleaningClaimAskHours = 24: the driver asks within this many hours of the
+            ride''s end) }, saved and published with the zone''s pricing document as today (settings.edit / settings.publish).
+            Absent (an older server or document): on false, chargeOn false, askWithinHours 24. A save or publish with on true
+            in a currency without a maximum (pricing.cleaningFeeMax.maxMinor has no entry, e.g. TND) is refused 400 invalid_request,
+            reason invalid_document, nothing saved. The admin card''s words are the admin app''s.'
+          properties:
+            'on':
+              type: boolean
+              description: Drivers may ask for a cleaning fee in this zone.
+              default: false
+            chargeOn:
+              type: boolean
+              description: Customers may pay an approved claim in the app.
+              default: false
+            askWithinHours:
+              type: integer
+              minimum: 1
+              maximum: 72
+              default: 24
+              description: Hours after the ride's end the driver may ask.
     FixedRoute:
       type: object
       description: 'A fixed price between two admin-named places: replaces base + distance + time; no surge, minimum or maximum.'
@@ -45159,7 +46218,13 @@ components:
             is shown in its place. v0.18.247: on a payment switch the amount is TripProjection.switchCardHold (cardPayments.switchCardHold).
             v0.18.252 (L-HOLD-SUM, ANSWERS-D 2026-12-23 01:22): TripProjection.cardHold.amount is the sum of everything held
             on the card now: the main hold and the extra holds (route change, raised offer, booked ride changed to a dearer
-            one).'
+            one). v0.18.259 (owner decision 182, leading session 2026-12-23 13:44; replaces, for a normal booking only, the
+            sentences above that the rider app shows holdShownTexts above the confirm button and that POST /trips may send
+            cardHoldShown): before a normal booking the held amount is not shown any more, so it is not reported either: the
+            rider app does not send cardHoldShown on POST /trips, and the server then makes no card_hold_changed check. It
+            sends cardHoldShown 0 only when the screen says there is nothing more to pay (for example holdShownCredit: Movera
+            credit covers the whole price); a hold above 0 is then refused 409 card_hold_changed as before. Quote.cardHold
+            stays in the answers. An added stop, a route change and a payment switch keep the words and the check as before.'
         walletAgreement:
           allOf:
           - $ref: '#/components/schemas/WalletAgreementAccept'
@@ -55718,7 +56783,8 @@ components:
           description: 'v0.18.153 What the payee earned: Σ the entries of the kinds trip, pickup_pay, fee_share, tip, adjustment
             and bonus. netEarnings = GET /driver/earnings net for the same period (the same entries, by the same entry time).
             This is the DAC7 consideration. v0.18.209 (contract.json#moveraCredit.dac7 / settlement): the movera_credit entries
-            are NOT added (a part of the fare paid for the rider, already in the trip''s earnings); they are DriverIncomeTotals.moveraCredit.'
+            are NOT added (a part of the fare paid for the rider, already in the trip''s earnings); they are DriverIncomeTotals.moveraCredit.
+            v0.18.263: the cleaning_fee entries are part of it (DriverIncomeTotals.cleaningFees).'
         cashCollectedByDriver:
           allOf:
           - $ref: '#/components/schemas/Money'
@@ -55738,6 +56804,11 @@ components:
             (settlement: the credit is a part of the fare paid for the rider, already inside the trip''s earnings on the full
             fare); DriverIncomeTotals.moveraCredit (optional) = Σ movera_credit entries, its own line; cashCollectedByDriver
             = the cash really taken (the entries'' cash − the credits).'
+        cleaningFees:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'v0.18.263, optional, only when not 0: the row''s cleaning_fee entries; part of netEarnings; not a
+            CSV column.'
     DriverIncomeTripLine:
       allOf:
       - $ref: '#/components/schemas/DriverIncomeTotals'
@@ -59393,13 +60464,37 @@ components:
       - bonus
       - paid_to_movera
       - movera_credit
+      - cleaning_fee
       description: 'v0.18.209 (contract.json#moveraCredit): the kinds of a driver''s earnings entries (the single money base).
         The movera_credit entry is written in the SAME database transaction as the trip''s paid end (complete, the rider''s
         early end, the driver''s end on board, admin complete); at most one positive credit per trip (unique per trip; a retried
-        completion writes nothing more); a rolled-back completion leaves none.'
+        completion writes nothing more); a rolled-back completion leaves none. v0.18.259 (contract.json#cleaningClaims): Owner
+        decision 188: the driver gets ALL the cleaning money: the whole amount paid, no commission and no Movera part, with
+        the driver''s next payout. Movera can pay the driver by hand (for example when the customer does not pay); the server
+        never does it by itself. When the claim is paid: ONE driver earnings entry of kind cleaning_fee (EarningsEntryKind)
+        for the full amount, no commission; the charge follows the existing card path; their money review comes with the server
+        step. There is no refund of a paid claim in 0.18.259. An app that does not know the kind cleaning_fee must not fail
+        on it. v0.18.260 (owner Q77): the paid amount shows on the driver''s payout as its own PayoutLine cleaning_fee (payouts.lines),
+        the earnings history shows the entry of kind cleaning_fee; the words the apps show for both are the apps''. v0.18.263
+        (owner decision 312, session A 2026-12-23 19:01; words only): who gets the paid cleaning fee. A driver who is a member
+        of a company: the whole fee goes to the COMPANY, as his other ride money while he is a member (companyPay: the cleaning_fee
+        entry goes into the company''s payout, never his own). A driver with no company: the whole fee goes to the driver.
+        In both cases Movera takes nothing (no commission, no Movera part). Where the texts above say ''the driver gets ALL'',
+        read: the payee (the company or the driver) gets all.'
     CreditPairRow:
       type: object
-      description: 'v0.18.209 (contract.json#moveraCredit, owner D4 / D6): one rider-driver pair; ids, counts and Money only.'
+      description: 'v0.18.209 (contract.json#moveraCredit, owner D4 / D6): one rider-driver pair; ids, counts and Money only.
+        v0.18.261: v0.18.261 (L-CREDIT-FAKE-RIDE; leading session 2026-12-23 17:27; plan by F, admin claude/plan-admin-vouchers
+        679e59b6 STOP-A.md; Rule 0; only added, optional; X-Api-Version stays 0.5; no new switch): the rider-driver pairs
+        report (moveraCredit.pairs) also carries, optional on each CreditPairRow: walletPaid (Money: the whole wallet part
+        of the pair''s completed trips in the period; Movera credit comes only from voucher codes and refunds back to credit,
+        owner 2026-12-15, so the whole wallet part is shown, simple and true), walletTrips (how many of those trips had a
+        wallet part) and samePerson (same_phone: the rider''s and the driver''s sign-in phone are the same; same_account:
+        the same person''s own rider and driver accounts, as the server links them; same_device: one device registered on
+        both accounts; none: no sign). GET /admin/finance/credit-pairs?samePerson=true lists every pair with at least one
+        wallet-paid trip and a sign other than none, whatever the threshold, so ONE such ride is seen. The admin panel may
+        raise its own alert from it (its alert engine; words are the admin''s). It only shows: it never stops a ride or a
+        credit, and there is no new switch. An older server leaves the three fields out and ignores samePerson.'
       required:
       - riderId
       - driverId
@@ -59434,6 +60529,22 @@ components:
           $ref: '#/components/schemas/Timestamp'
         lastAt:
           $ref: '#/components/schemas/Timestamp'
+        walletPaid:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'v0.18.261: the whole wallet part of the pair''s completed trips in the period.'
+        walletTrips:
+          type: integer
+          minimum: 0
+          description: 'v0.18.261: trips of the pair with a wallet part.'
+        samePerson:
+          type: string
+          enum:
+          - same_phone
+          - same_account
+          - same_device
+          - none
+          description: 'v0.18.261: a sign that the rider and the driver are one person.'
       additionalProperties: false
     CreditPairPage:
       type: object
@@ -60777,6 +61888,16 @@ components:
         endsLocal:
           type: string
           pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$
+        approvalAware:
+          type: boolean
+          description: 'v0.18.261: Held (202) only for a panel that sends approvalAware: true in the body of these routes
+            and the three refund routes; an older panel is told to reload: over the maximum without it = 409 conflict reason
+            admin_update_required, nothing filed or moved; within the maximum everything runs as before. (The flag is retired
+            later, when the admin panel''s contract-version header exists; nothing to do now.)'
+        secondFactor:
+          allOf:
+          - $ref: '#/components/schemas/AdminSecondFactor'
+          description: 'v0.18.261: only for a single admin''s own approval of a code over the maximum (adminApproval.selfApproval).'
       additionalProperties: false
     Voucher:
       type: object
@@ -62499,7 +63620,14 @@ components:
         the whole price there is no reserve line: holdShownCredit is shown in its place. v0.18.247: on a payment switch the
         amount is TripProjection.switchCardHold (cardPayments.switchCardHold). v0.18.252 (L-HOLD-SUM, ANSWERS-D 2026-12-23
         01:22): TripProjection.cardHold.amount is the sum of everything held on the card now: the main hold and the extra
-        holds (route change, raised offer, booked ride changed to a dearer one).'
+        holds (route change, raised offer, booked ride changed to a dearer one). v0.18.259 (owner decision 182, leading session
+        2026-12-23 13:44; replaces, for a normal booking only, the sentences above that the rider app shows holdShownTexts
+        above the confirm button and that POST /trips may send cardHoldShown): before a normal booking the held amount is
+        not shown any more, so it is not reported either: the rider app does not send cardHoldShown on POST /trips, and the
+        server then makes no card_hold_changed check. It sends cardHoldShown 0 only when the screen says there is nothing
+        more to pay (for example holdShownCredit: Movera credit covers the whole price); a hold above 0 is then refused 409
+        card_hold_changed as before. Quote.cardHold stays in the answers. An added stop, a route change and a payment switch
+        keep the words and the check as before.'
       required:
       - amount
       properties:
@@ -62845,8 +63973,8 @@ components:
         rides:
           allOf:
           - $ref: '#/components/schemas/Money'
-          description: Trips, waiting, pickup pay, bonuses, fee shares, Movera credit and pay changes of the payout (adjustments[]
-            items excluded).
+          description: 'Trips, waiting, pickup pay, bonuses, fee shares, Movera credit and pay changes of the payout (adjustments[]
+            items excluded). v0.18.263: without the cleaning_fee entries (PayoutBreakdown.cleaningFee).'
         tips:
           allOf:
           - $ref: '#/components/schemas/Money'
@@ -62893,6 +64021,11 @@ components:
               - held
               - sent
           additionalProperties: false
+        cleaningFee:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'v0.18.263, optional, only when not 0: the payout''s cleaning_fee earnings entries (= PayoutLine cleaning_fee);
+            they are not in rides nor in ridesAndTips.'
       additionalProperties: false
     PayoutAdjustment:
       type: object
@@ -66218,3 +67351,320 @@ components:
         durationSeconds:
           type: integer
           minimum: 0
+    CleaningClaimState:
+      type: string
+      enum:
+      - asked
+      - refused
+      - approved
+      - paid
+      - disagreed
+      - no_answer
+      - upheld
+      description: 'v0.18.259 (contract.json#cleaningClaims): CleaningClaim.state: asked (the driver asked; waits for support)
+        -> approved (support approved an amount; waits for the customer until answerBy) or refused (support refused; final).
+        approved -> paid (the customer paid in the app), disagreed (the customer said ''I don''t agree''; back to support)
+        or no_answer (no answer by answerBy; back to support). disagreed or no_answer -> upheld (support decides the claim
+        stands, with an amount) or refused. upheld -> paid (only when the customer pays in the app). paid and refused are
+        final. One claim per trip.'
+    CleaningClaimPhoto:
+      type: object
+      description: 'v0.18.259 (contract.json#cleaningClaims): 1-4 photos per claim, JPEG, PNG or HEIC decided from the bytes,
+        each at most 10 MB; another type or a bigger file: 400 invalid_request, reason cleaning_claim_photo_bad. CleaningClaim.photos[]
+        { photoId, url }: url is a signed-in path, /api/v1/{driver|admin|rider}/cleaning-claims/{claimId}/photos/{photoId},
+        read with the reader''s own sign-in: the trip''s driver, the trip''s customer once the claim was approved, and staff
+        with finance.read. Anyone else: 404 not_found, reason cleaning_claim_not_found. The url is origin-relative, starting
+        with /api/v1/ like TripProjection.driver.photoUrl (v0.18.5): the app joins it to the server''s origin, not to a base
+        that already ends in /api/v1. GET with the reader''s Bearer sign-in returns the image bytes (image/jpeg, image/png
+        or image/heic); gone or not the reader''s: 404.'
+      required:
+      - photoId
+      - url
+      properties:
+        photoId:
+          $ref: '#/components/schemas/Id'
+        url:
+          type: string
+          format: uri-reference
+          description: Signed-in path /api/v1/{driver|admin|rider}/cleaning-claims/{claimId}/photos/{photoId}.
+    CleaningClaim:
+      type: object
+      description: 'v0.18.259 (contract.json#cleaningClaims): v0.18.259 (CLEANING FEE CLAIM; row J23b, owner decisions 185-188,
+        leading session 2026-12-23 11:35; facts: Rules plan/following-a-plan/proofs/job-23-cleaning-fee-airport.md; Rule 0;
+        MONEY; only added, optional; X-Api-Version stays 0.5). After a finished ride the driver may ask for a cleaning fee:
+        photos, words and an amount. Support approves it with an amount or refuses it. The customer sees an approved claim
+        and pays now or says ''I don''t agree''. Nothing is ever charged by itself. The claim has a state and an answer-by
+        time. Both zone switches are OFF by default: nothing changes until an admin switches a zone on. Owner decision 188:
+        the driver gets ALL the cleaning money: the whole amount paid, no commission and no Movera part, with the driver''s
+        next payout. Movera can pay the driver by hand (for example when the customer does not pay); the server never does
+        it by itself. When the claim is paid: ONE driver earnings entry of kind cleaning_fee (EarningsEntryKind) for the full
+        amount, no commission; the charge follows the existing card path; their money review comes with the server step. There
+        is no refund of a paid claim in 0.18.259. An app that does not know the kind cleaning_fee must not fail on it. v0.18.260
+        (owner Q77): the paid amount shows on the driver''s payout as its own PayoutLine cleaning_fee (payouts.lines), the
+        earnings history shows the entry of kind cleaning_fee; the words the apps show for both are the apps''. v0.18.263
+        (owner decision 312, session A 2026-12-23 19:01; words only): who gets the paid cleaning fee. A driver who is a member
+        of a company: the whole fee goes to the COMPANY, as his other ride money while he is a member (companyPay: the cleaning_fee
+        entry goes into the company''s payout, never his own). A driver with no company: the whole fee goes to the driver.
+        In both cases Movera takes nothing (no commission, no Movera part). Where the texts above say ''the driver gets ALL'',
+        read: the payee (the company or the driver) gets all. Until the lawyer has answered whether a charge after silence
+        is allowed in Sweden and France, the server never charges a claim without the customer''s own Pay tap. No job, timer
+        or admin call charges a card or adds a debt for a claim; an upheld claim is paid only by the customer''s tap (or Movera
+        pays the driver by hand, see money).'
+      required:
+      - claimId
+      - tripId
+      - state
+      - amountAsked
+      - words
+      - photos
+      - askedAt
+      properties:
+        claimId:
+          $ref: '#/components/schemas/Id'
+        tripId:
+          $ref: '#/components/schemas/Id'
+        state:
+          $ref: '#/components/schemas/CleaningClaimState'
+        amountAsked:
+          $ref: '#/components/schemas/Money'
+        amountApproved:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Set by support's approve (approved or upheld).
+        words:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: The driver's words.
+        photos:
+          type: array
+          items:
+            $ref: '#/components/schemas/CleaningClaimPhoto'
+          minItems: 1
+          maxItems: 4
+        askedAt:
+          $ref: '#/components/schemas/Timestamp'
+        decidedAt:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: Support's last decision.
+        answerBy:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: 'The approval + 7 days: the customer''s answer-by time.'
+        paidAt:
+          $ref: '#/components/schemas/Timestamp'
+        canPay:
+          type: boolean
+          description: 'Rider view: the Pay button is shown (chargeOn and state approved or upheld).'
+        canDisagree:
+          type: boolean
+          description: 'Rider view: the I don''t agree button is shown (state approved).'
+        rideEndedAt:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: 'Rider view: when the ride ended (the page says ''after your ride today at 13:52 with <first name>'').'
+        driverFirstName:
+          type: string
+          maxLength: 60
+          description: The driver's first name, rider view only (the same name the trip showed the customer).
+        maxAmount:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'Admin view (list and detail): the cap for the trip''s currency, pricing.cleaningFeeMax.'
+        zoneId:
+          allOf:
+          - $ref: '#/components/schemas/Id'
+          description: 'Admin view (list and detail): the trip''s zone.'
+        driverId:
+          allOf:
+          - $ref: '#/components/schemas/Id'
+          description: 'Admin view (list and detail): the trip''s driver (link to the driver page).'
+        riderWords:
+          type: string
+          maxLength: 500
+          description: 'Admin view only: the customer''s words with I don''t agree.'
+        adminNote:
+          type: string
+          maxLength: 500
+          description: 'Admin view only: support''s note.'
+    CleaningClaimList:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CleaningClaim'
+        nextCursor:
+          type: string
+    DriverCleaningClaimView:
+      type: object
+      description: 'v0.18.259 (contract.json#cleaningClaims): GET /driver/trips/{tripId}/cleaning-claim (the trip''s driver)
+        -> 200 DriverCleaningClaimView { canAsk (true while the zone''s cleaningClaims.on is true, the trip is completed,
+        askUntil has not passed and there is no claim), askUntil? (counted from the trip''s end (completedAt) + askWithinHours),
+        maxAmount (Money: the maximum for the trip''s currency), claim? (CleaningClaim, without riderWords and adminNote)
+        }. POST /driver/trips/{tripId}/cleaning-claim multipart/form-data CleaningClaimUpload { amountMinor, words (1-500
+        chars), photos (1-4 files) } -> 201 CleaningClaim (state asked). Refusals: 409 conflict, reason cleaning_claims_off
+        (the zone''s switch is off); 409 conflict, reason cleaning_claim_too_late (after askUntil, counted from the trip''s
+        end (completedAt)); 409 conflict, reason cleaning_claim_exists (one claim per trip); 409 invalid_transition, reason
+        trip_not_finished (any status other than completed: no claim on a no-show or a cancelled trip); 400 invalid_request,
+        reason cleaning_claim_over_max; 400 invalid_request, reason cleaning_claim_photo_required (no photo) or cleaning_claim_photo_bad
+        (type or size); 400 invalid_request, reason cleaning_claim_words_required. The driver sees the state, the amounts
+        and answerBy.'
+      required:
+      - canAsk
+      - maxAmount
+      properties:
+        canAsk:
+          type: boolean
+        askUntil:
+          $ref: '#/components/schemas/Timestamp'
+        maxAmount:
+          $ref: '#/components/schemas/Money'
+        claim:
+          $ref: '#/components/schemas/CleaningClaim'
+    CleaningClaimUpload:
+      type: object
+      description: 'v0.18.259 (contract.json#cleaningClaims): 1-4 photos per claim, JPEG, PNG or HEIC decided from the bytes,
+        each at most 10 MB; another type or a bigger file: 400 invalid_request, reason cleaning_claim_photo_bad. CleaningClaim.photos[]
+        { photoId, url }: url is a signed-in path, /api/v1/{driver|admin|rider}/cleaning-claims/{claimId}/photos/{photoId},
+        read with the reader''s own sign-in: the trip''s driver, the trip''s customer once the claim was approved, and staff
+        with finance.read. Anyone else: 404 not_found, reason cleaning_claim_not_found. The url is origin-relative, starting
+        with /api/v1/ like TripProjection.driver.photoUrl (v0.18.5): the app joins it to the server''s origin, not to a base
+        that already ends in /api/v1. GET with the reader''s Bearer sign-in returns the image bytes (image/jpeg, image/png
+        or image/heic); gone or not the reader''s: 404.'
+      required:
+      - amountMinor
+      - words
+      - photos
+      properties:
+        amountMinor:
+          type: integer
+          minimum: 1
+          description: In the trip's currency, at most pricing.cleaningFeeMax.
+        words:
+          type: string
+          minLength: 1
+          maxLength: 500
+        photos:
+          type: array
+          items:
+            type: string
+            contentMediaType: application/octet-stream
+          minItems: 1
+          maxItems: 4
+    CleaningClaimApprove:
+      type: object
+      description: 'v0.18.259 (contract.json#cleaningClaims): GET /admin/cleaning-claims?state=&zoneId=&cursor=&limit= (finance.read)
+        -> CleaningClaimList { items (newest first), nextCursor? }. GET /admin/cleaning-claims/{claimId} (finance.read) ->
+        CleaningClaim with riderWords and adminNote; 404 not_found, reason cleaning_claim_not_found. POST /admin/cleaning-claims/{claimId}/approve
+        { amountMinor (a whole number from 1 to min(amountAsked, maxAmount); above it 400 invalid_request, reason cleaning_claim_over_max),
+        note? (0-500) } (finance.edit) -> CleaningClaim: from asked it becomes approved (answerBy = now + 7 days); from disagreed
+        or no_answer it becomes upheld (the decision after a ''no''). POST /admin/cleaning-claims/{claimId}/refuse { note
+        (1-500) } (finance.edit) -> CleaningClaim refused: only from asked, disagreed or no_answer. Any other state: 409 conflict,
+        reason cleaning_claim_settled. Both are audited with the admin and the note. Staff see disagreed and no_answer claims
+        in the list as waiting for them. The admin copy of a claim (list and detail) also carries maxAmount, zoneId and driverId:
+        the cap for the trip''s currency (approve allows 1..min(amountAsked, maxAmount)), the trip''s zone, and the driver
+        (link to the driver page).'
+      required:
+      - amountMinor
+      properties:
+        amountMinor:
+          type: integer
+          minimum: 1
+        note:
+          type: string
+          maxLength: 500
+    CleaningClaimRefuse:
+      type: object
+      description: 'v0.18.259 (contract.json#cleaningClaims): GET /admin/cleaning-claims?state=&zoneId=&cursor=&limit= (finance.read)
+        -> CleaningClaimList { items (newest first), nextCursor? }. GET /admin/cleaning-claims/{claimId} (finance.read) ->
+        CleaningClaim with riderWords and adminNote; 404 not_found, reason cleaning_claim_not_found. POST /admin/cleaning-claims/{claimId}/approve
+        { amountMinor (a whole number from 1 to min(amountAsked, maxAmount); above it 400 invalid_request, reason cleaning_claim_over_max),
+        note? (0-500) } (finance.edit) -> CleaningClaim: from asked it becomes approved (answerBy = now + 7 days); from disagreed
+        or no_answer it becomes upheld (the decision after a ''no''). POST /admin/cleaning-claims/{claimId}/refuse { note
+        (1-500) } (finance.edit) -> CleaningClaim refused: only from asked, disagreed or no_answer. Any other state: 409 conflict,
+        reason cleaning_claim_settled. Both are audited with the admin and the note. Staff see disagreed and no_answer claims
+        in the list as waiting for them. The admin copy of a claim (list and detail) also carries maxAmount, zoneId and driverId:
+        the cap for the trip''s currency (approve allows 1..min(amountAsked, maxAmount)), the trip''s zone, and the driver
+        (link to the driver page).'
+      required:
+      - note
+      properties:
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
+    CleaningClaimDisagree:
+      type: object
+      description: 'v0.18.259 (contract.json#cleaningClaims): GET /rider/cleaning-claims?cursor=&limit= -> CleaningClaimList
+        { items (newest first), nextCursor? } (the same shape and paging as the admin list) of the rider''s claims that support
+        has approved at least once (approved, paid, disagreed, no_answer, upheld, and refused after one of those); a claim
+        in asked, or refused from asked, is never shown to the customer. Each shows the photos, the driver''s words, amountApproved,
+        the state, answerBy, canPay (the zone''s chargeOn is true and the state is approved or upheld: an upheld claim stays
+        payable by the customer''s own tap until it is paid, never charged by itself) and canDisagree (state approved, before
+        answerBy, once per claim). POST /rider/cleaning-claims/{claimId}/pay -> CleaningClaim paid: one charge of amountApproved
+        on the card the trip was paid with, else the rider''s default card; refusals 409 conflict, reason cleaning_charging_off
+        (chargeOn false); 409 conflict, reason cleaning_no_card (no card); 409 conflict, reason cleaning_claim_settled (not
+        approved or upheld); 402 payment_declined or payment_action_required (as booking; nothing changes). The bank check
+        works exactly as at booking (cardPayments.hold): the 402 payment_action_required carries details ["paymentIntentId:<pi_...>"]
+        ONLY, never the client secret; the app reads the client secret from GET /rider/cards/intents/{paymentIntentId} (the
+        rider''s own intent only, here of purpose cleaning_fee; another rider''s or unknown = 404), finishes the check in
+        Stripe''s sheet and sends POST .../pay again (a new Idempotency-Key); the server then uses its own waiting intent
+        for this claim and this amount, never a second charge. POST /rider/cleaning-claims/{claimId}/disagree { words? (0-500)
+        } -> CleaningClaim disagreed, only from approved, before answerBy and once per claim; else 409 conflict, reason cleaning_claim_settled.
+        There is no push and no notice in 0.18.259: the customer sees the claim in the app''s list (words not named yet, see
+        questions.approvedNotice). Every POST of this claim (driver ask, approve, refuse, pay, disagree) needs the Idempotency-Key
+        header.'
+      properties:
+        words:
+          type: string
+          maxLength: 500
+    VoucherStepCommand:
+      type: object
+      description: 'v0.18.261: v0.18.261 (L-VOUCHER-ONE-ADMIN): POST /admin/vouchers/{voucherId}/pause { expectedVersion }
+        (running -> paused: no rider can use it), POST /admin/vouchers/{voucherId}/resume { expectedVersion } (paused -> running;
+        it works again until its end), POST /admin/vouchers/{voucherId}/end { expectedVersion, reason (3-300 characters) }
+        (running or paused -> ended, for good: make a new code instead). Permission riders.promotions.start (the senior admin,
+        as for promotions), the code''s country in the admin''s scope (403 zone_out_of_scope); the Idempotency-Key header
+        is required. Each answers 200 Voucher with version + 1. A version that is not the current one: 409 version_mismatch,
+        nothing changed (the panel reads the list again and tells the admin). Any step on an ended code: 409 conflict, reason
+        voucher_ended. The same state again (pause a paused code, resume a running one) answers 200 with no change. Unknown
+        id: 404 not_found, reason voucher_not_found. Pause, resume and end work also while promotions are switched off in
+        the country. Credit a rider already has is never taken back. A paused code redeems as voucher_invalid, an ended one
+        as voucher_expired (vouchers.redeem). Audited voucher.pause, voucher.resume, voucher.end (with the reason).'
+      required:
+      - expectedVersion
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+      additionalProperties: false
+    VoucherEndCommand:
+      type: object
+      description: 'v0.18.261: v0.18.261 (L-VOUCHER-ONE-ADMIN): POST /admin/vouchers/{voucherId}/pause { expectedVersion }
+        (running -> paused: no rider can use it), POST /admin/vouchers/{voucherId}/resume { expectedVersion } (paused -> running;
+        it works again until its end), POST /admin/vouchers/{voucherId}/end { expectedVersion, reason (3-300 characters) }
+        (running or paused -> ended, for good: make a new code instead). Permission riders.promotions.start (the senior admin,
+        as for promotions), the code''s country in the admin''s scope (403 zone_out_of_scope); the Idempotency-Key header
+        is required. Each answers 200 Voucher with version + 1. A version that is not the current one: 409 version_mismatch,
+        nothing changed (the panel reads the list again and tells the admin). Any step on an ended code: 409 conflict, reason
+        voucher_ended. The same state again (pause a paused code, resume a running one) answers 200 with no change. Unknown
+        id: 404 not_found, reason voucher_not_found. Pause, resume and end work also while promotions are switched off in
+        the country. Credit a rider already has is never taken back. A paused code redeems as voucher_invalid, an ended one
+        as voucher_expired (vouchers.redeem). Audited voucher.pause, voucher.resume, voucher.end (with the reason).'
+      required:
+      - expectedVersion
+      - reason
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 300
+          description: Why the code ends.
+      additionalProperties: false
