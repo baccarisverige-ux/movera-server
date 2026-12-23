@@ -1,4 +1,5 @@
 import { sql } from "kysely";
+import { callSettingsFor } from "../calls/settings.js";
 import { ApiError, notFound } from "../http/errors.js";
 import { newId } from "../ids.js";
 import type { Executor, Trx } from "./db.js";
@@ -113,6 +114,15 @@ export type AppendedEvent = { eventId: string; sequence: number };
  * Takes the next sequence for the trip (the caller holds the trip row lock, or this statement takes it),
  * writes the event and queues a notification that PostgreSQL delivers only if the transaction commits.
  */
+/**
+ * v0.18.252 (contract.json#inAppCalls.callsOn): a stream event's projection carries callsOn, read when the event is
+ * written (that is when its projection is built). Not for a projection that is not an object.
+ */
+async function withCallsOnEvent(trx: Trx, zoneId: string | null, projection: unknown): Promise<unknown> {
+  if (projection === null || typeof projection !== "object" || Array.isArray(projection)) return projection;
+  return { ...(projection as Record<string, unknown>), callsOn: (await callSettingsFor(trx, zoneId)).on };
+}
+
 export async function appendTripEvent(trx: Trx, event: NewTripEvent): Promise<AppendedEvent> {
   // Q135: before the first statement, so an unknown kind takes no sequence and writes nothing.
   assertTripEventKind(event.kind);
@@ -135,7 +145,7 @@ export async function appendTripEvent(trx: Trx, event: NewTripEvent): Promise<Ap
       kind: event.kind,
       version: event.version,
       occurred_at: event.occurredAt ?? new Date(),
-      projection: json(event.projection),
+      projection: json(await withCallsOnEvent(trx, bumped.zone_id, event.projection)),
       location: json(event.location),
       eta_seconds: event.etaSeconds ?? null,
       eta: json(event.eta),

@@ -44,7 +44,7 @@ import { applyCommand, expectVersion, lockOwnTrip, readOwnTrip } from "./command
 import { startSearch, stopSearch } from "../dispatch/runtime.js";
 import { raiseMaxFactor } from "../config/raiseLimit.js";
 import { tripProjection, type Viewer } from "./projection.js";
-import { withCallOpenUntil } from "../calls/openUntil.js";
+import { withCallOpenUntil, withCallsOn } from "../calls/openUntil.js";
 import type { CallSettings } from "../calls/settings.js";
 import { assertAdminTripScope, type MessageWho } from "./messages.js";
 import { refuseOldApp, type AppClient } from "../config/appUpdate.js";
@@ -360,6 +360,8 @@ export async function getTrip(ex: Executor, tripId: string, who: MessageWho, now
   assertAdminTripScope(who, trip, "trips.read");
   // v0.18.113 BQ-S13 (contract.json#inAppCalls.callOpenUntil): the call window after a completed drop-off.
   const out = await withDriverPosition(ex, trip, await withCallOpenUntil(ex, trip, tripProjection(trip, who.actor, { now, routeLine: who.actor === "rider", leg: true })), now);
+  // v0.18.252 (inAppCalls.callsOn): the rider's and the driver's read say whether calls are on in the trip's zone.
+  if (who.actor === "rider" || who.actor === "driver") Object.assign(out, await withCallsOn(ex, trip, {}));
   // Contract 0.18.247 (Fable 1): what a card would hold if she moved the ride to it now; her own read only.
   const hold = who.actor === "rider" ? await switchCardHoldOf(ex, trip) : null;
   return hold ? { ...out, switchCardHold: { amount: hold } } : out;
