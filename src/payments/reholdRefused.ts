@@ -2,6 +2,8 @@ import { sql } from "kysely";
 import type { Db, Executor } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
 import { hhmm } from "../alerts/kinds.js";
+import { contract } from "../contract/contract.js";
+import { amountText, DRIVER_TRIP_PUSH } from "../notifications/driverTripPush.js";
 import { renewalRefusals } from "./rideCard.js";
 import { touchTrip } from "../trips/commands.js";
 import { paymentMethodProblem } from "../trips/finish.js";
@@ -23,33 +25,45 @@ import type { StripeCardApi } from "./stripe.js";
  *     one staff alert (rehold_no_car, server only);
  *   - the ride is never cancelled; old holds go to the release queue; a hold that answers after the move is given back.
  * TripProjection.cardRenewal { state, payInCarAt } is read from these facts (cardRenewalOf), on the rider and admin reads.
- * Words: en decided by the owner (A 03:17); sv / fr are the server's until D's contract names them.
+ * Words: contract.json#cardPayments.renewalRefused.texts. The driver who holds the ride is told at the change only.
  */
 export const MOVE_TO_CAR_BEFORE_MS = 2 * 60 * 60 * 1000;
 type Lang = "en" | "sv" | "fr";
 type Words = { title: Record<Lang, string>; body: Record<Lang, string> };
-const WORDS: Record<"card_renewal_refused" | "card_renewal_pay_in_car", Words> = {
-  card_renewal_refused: {
-    title: { en: "Your card was refused", sv: "Ditt kort nekades", fr: "Votre carte a été refusée" },
-    body: { en: "Choose another card by {time}. Otherwise you pay in the car.", sv: "Välj ett annat kort senast {time}. Annars betalar du i bilen.", fr: "Choisissez une autre carte avant {time}. Sinon, vous payez dans la voiture." },
-  },
-  card_renewal_pay_in_car: {
-    title: { en: "You pay in the car", sv: "Du betalar i bilen", fr: "Vous payez dans la voiture" },
-    body: { en: "Your card was refused. Your ride stays booked, at the same price.", sv: "Ditt kort nekades. Din resa är fortfarande bokad, till samma pris.", fr: "Votre carte a été refusée. Votre course reste réservée, au même prix." },
-  },
-};
+/** contract.json#cardPayments.renewalRefused.texts (v0.18.252). */
+const TEXTS = (contract as unknown as { cardPayments: { renewalRefused: { texts: Record<"card_renewal_refused" | "card_renewal_pay_in_car" | "driver_rider_pays_in_car", Words> } } }).cardPayments.renewalRefused.texts;
+type RiderKind = "card_renewal_refused" | "card_renewal_pay_in_car";
 const payInCarAtOf = (pickup: Date): Date => new Date(pickup.getTime() - MOVE_TO_CAR_BEFORE_MS);
 
 type RideRef = { trip_id: string; rider_id: string; zone_id: string };
 
+/** {time}: the zone's clock, with the day when it is not today (as the app writes a pickup time). */
+function pickupTimeText(at: Date, now: Date, timeZone: string, lang: Lang): string {
+  const day = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+  const clock = hhmm(at, timeZone);
+  if (day(at) === day(now)) return clock;
+  const locale = lang === "sv" ? "sv-SE" : lang === "fr" ? "fr-FR" : "en-GB";
+  return `${new Intl.DateTimeFormat(locale, { timeZone, weekday: "short", day: "numeric", month: "short" }).format(at)} ${clock}`;
+}
+
+/** The driver who holds the booked ride, at the change only: driver_trip_update, moment rider_pays_in_car, the booked price. */
+async function tellDriver(db: Db, trip: { trip_id: string; zone_id: string; driver_id: string; fare_minor: string | number; currency: string }, now: Date): Promise<void> {
+  const sent = await db.selectFrom("notifications").select("notification_id").where("subject_id", "=", trip.driver_id).where("kind", "=", DRIVER_TRIP_PUSH.kind).where("trip_id", "=", trip.trip_id).where(sql<boolean>`data->>'moment' = 'rider_pays_in_car'`).executeTakeFirst();
+  if (sent) return;
+  const lang: Lang = await noticeLanguage(db, { actor: "driver", id: trip.driver_id }, trip.zone_id);
+  const amount = { amountMinor: Number(trip.fare_minor), currency: trip.currency };
+  const t = TEXTS.driver_rider_pays_in_car;
+  await notify(db, { audience: "driver", subjectId: trip.driver_id, kind: DRIVER_TRIP_PUSH.kind, title: t.title[lang], body: t.body[lang].replace("{amount}", amountText(amount.amountMinor, amount.currency, lang)), deepLink: DRIVER_TRIP_PUSH.deepLink.replace("{tripId}", trip.trip_id), tripId: trip.trip_id, data: { tripId: trip.trip_id, moment: "rider_pays_in_car", amount } }, now);
+}
+
 /** One notice of this kind per ride, in her language, opening the ride (the row is written before the push goes). */
-async function tellOnce(db: Db, trip: RideRef, kind: keyof typeof WORDS, data: Record<string, string>, now: Date, time?: Date): Promise<void> {
+async function tellOnce(db: Db, trip: RideRef, kind: RiderKind, data: Record<string, string>, now: Date, time?: Date): Promise<void> {
   const sent = await db.selectFrom("notifications").select("notification_id").where("subject_id", "=", trip.rider_id).where("kind", "=", kind).where("trip_id", "=", trip.trip_id).executeTakeFirst();
   if (sent) return;
   const lang = await noticeLanguage(db, { actor: "rider", id: trip.rider_id }, trip.zone_id);
   const zone = time ? await db.selectFrom("zones").select("time_zone").where("zone_id", "=", trip.zone_id).executeTakeFirst() : undefined;
-  const clock = time ? hhmm(time, zone?.time_zone ?? "Europe/Stockholm") : "";
-  const { texts: _texts, ...text } = noticeTexts(lang, (l) => ({ title: WORDS[kind].title[l], body: WORDS[kind].body[l].replace("{time}", clock) }));
+  const clock = time ? pickupTimeText(time, now, zone?.time_zone ?? "Europe/Stockholm", lang) : "";
+  const { texts: _texts, ...text } = noticeTexts(lang, (l) => ({ title: TEXTS[kind].title[l], body: TEXTS[kind].body[l].replace("{time}", clock) }));
   await notify(db, { audience: "rider", subjectId: trip.rider_id, kind, ...text, deepLink: `movera-rider://trips/${trip.trip_id}`, tripId: trip.trip_id, data }, now);
 }
 
@@ -85,10 +99,12 @@ export async function moveRefusedToCar(db: Db, now: Date, limit: number): Promis
   for (const t of due) {
     try {
       if (await paymentMethodProblem(db, t.zone_id, "cash", ["cash"])) {
-        // noPayInCar NOT decided: nothing changes, no rider notice; the staff are told once.
-        await alertOnce(db, `rehold_no_car:${t.trip_id}`, { zoneId: t.zone_id, tripId: t.trip_id, title: "A booked ride's card was refused and this zone has no pay in the car", detail: `${t.trip_id}: the ride keeps the card; the end charges it off-session or opens a card debt` }, now);
+        // noPayInCar (contract 0.18.252): nothing changes by itself, no rider notice; the staff get the existing
+        // payment_failed alert renewal_refused, once (the same key as renewHold's, so never twice).
+        await alertOnce(db, `renewal_refused:${t.trip_id}:${t.hold_expires_at!.getTime()}`, { zoneId: t.zone_id, tripId: t.trip_id, title: "A card hold could not be renewed", detail: `${t.trip_id}: refused; this zone has no pay in the car, so the ride keeps its card` }, now);
         continue;
       }
+      let held: { driver_id: string | null; fare_minor: string | number; currency: string } | null = null;
       const done = await db.transaction().execute(async (trx) => {
         const trip = await trx.selectFrom("trips").selectAll().where("trip_id", "=", t.trip_id).forUpdate().executeTakeFirstOrThrow();
         if (trip.card_state !== "held" || trip.ended_at !== null || trip.payment_intent_id !== t.payment_intent_id) return false;
@@ -97,12 +113,15 @@ export async function moveRefusedToCar(db: Db, now: Date, limit: number): Promis
           await trx.insertInto("trip_card_holds").values({ payment_intent_id: trip.payment_intent_id, trip_id: trip.trip_id, change_id: `to_car:${trip.version}`, amount_minor: Math.max(1, Number(trip.hold_amount_minor ?? 1)), hold_expires_at: trip.hold_expires_at ?? now, status: live ? "to_release" : "released", created_at: now }).onConflict((oc) => oc.column("payment_intent_id").doNothing()).execute();
         }
         await trx.updateTable("trip_card_holds").set({ status: "to_release" }).where("trip_id", "=", trip.trip_id).where("status", "=", "held").execute();
+        held = { driver_id: trip.driver_id, fare_minor: trip.fare_minor, currency: trip.currency };
         await touchTrip(trx, trip, { payment_method: "cash", payment_method_id: null, card_state: null, payment_intent_id: null, hold_amount_minor: null, hold_expires_at: null }, now);
         return true;
       });
       if (!done) continue;
       moved++;
       await tellOnce(db, t, "card_renewal_pay_in_car", { tripId: t.trip_id }, now);
+      const h = held as { driver_id: string | null; fare_minor: string | number; currency: string } | null;
+      if (h?.driver_id) await tellDriver(db, { trip_id: t.trip_id, zone_id: t.zone_id, driver_id: h.driver_id, fare_minor: h.fare_minor, currency: h.currency }, now);
     } catch (error) {
       console.warn(JSON.stringify({ msg: "card job: a refused booked ride was not moved to pay in the car; tried again next run", tripId: t.trip_id, error: (error as Error).message.slice(0, 200) }));
     }
