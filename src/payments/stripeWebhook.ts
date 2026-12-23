@@ -45,7 +45,7 @@ export async function handleStripeEvent(trx: Trx, uses: Partial<Record<StripePur
 
 /** What Stripe says about a stripe_payments payment, recorded once: from its message, or read again by the card job (stripePaymentReread.ts). */
 export async function applyIntentEvent(trx: Trx, uses: Partial<Record<StripePurpose, StripeUse>>, type: string, object: Record<string, unknown>, now: Date, log: (msg: string, data: Record<string, unknown>) => void = (msg, data) => console.warn(JSON.stringify({ msg, ...data }))): Promise<void> {
-  const intentId = String(type.startsWith("charge.") ? object["payment_intent"] ?? "" : object["id"] ?? "");
+  const intentId = String(type.startsWith("charge.") || type.startsWith("refund.") ? object["payment_intent"] ?? "" : object["id"] ?? "");
   if (!intentId) return;
   const seen = await trx.selectFrom("stripe_payments").select(["purpose", "subject_id"]).where("payment_intent_id", "=", intentId).executeTakeFirst();
   if (!seen) return;
@@ -84,6 +84,19 @@ export async function applyIntentEvent(trx: Trx, uses: Partial<Record<StripePurp
       if (!(Number(object["amount_refunded"]) === asked && String(object["currency"] ?? "").toUpperCase() === payment.currency)) return;
       await trx.updateTable("stripe_payments").set({ status: "refunded", refunded_at: now }).where("payment_intent_id", "=", intentId).execute();
       if (use) await use.refunded(trx, payment, now);
+      return;
+    }
+    case "refund.failed":
+    case "refund.updated":
+    case "charge.refund.updated": {
+      // Q78 (leading session 2026-12-23): the admin's refund failed at Stripe: the money is back at Movera, so the payment is
+      // paid again and Refund can be pressed again (refundFeePayment asks a NEW refund, keyed after this one). Only the
+      // refund now on its way counts: an older refund's failure changes nothing.
+      const status = type === "refund.failed" ? "failed" : String(object["status"] ?? "");
+      if (status !== "failed" && status !== "canceled") return;
+      if (payment.status !== "refund_pending" || payment.refund_id === null || payment.refund_id !== String(object["id"] ?? "")) return;
+      log("stripe: a refund failed; the payment is paid again, Refund can be asked again", { paymentIntentId: intentId, refundId: payment.refund_id });
+      await trx.updateTable("stripe_payments").set({ status: "succeeded" }).where("payment_intent_id", "=", intentId).execute();
       return;
     }
     default:
