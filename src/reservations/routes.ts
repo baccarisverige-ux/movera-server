@@ -6,11 +6,12 @@ import { ApiError } from "../http/errors.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { runIdempotent } from "../http/idempotency.js";
 import { parseBody } from "../http/validate.js";
+import { dropUnusedExtraHold } from "../payments/extraHold.js";
 import { contract } from "../contract/contract.js";
 import { tripProjection } from "../trips/projection.js";
 import { driverView } from "../drivers/service.js";
 import { reservationPolicy, saveReservationPolicy } from "./policy.js";
-import { acceptReservation, keepReservation, adminDispatchNow, adminUnassign, driverReservations, releaseReservation, rescheduleTrip, startReservation } from "./service.js";
+import { acceptReservation, keepReservation, adminDispatchNow, adminUnassign, driverReservations, prepareReschedule, releaseReservation, rescheduleTrip, startReservation } from "./service.js";
 
 /** v0.18.17 Book later (CONTRACT.md §41, contract.json#bookLater): driver Scheduled rides, rider change, admin actions. */
 
@@ -127,8 +128,13 @@ export async function reservationRoutes(app: FastifyInstance, deps: ReservationD
     const who = await authenticate(request, guard, ["rider"]);
     const tripId = tripParam(request);
     const body = parseBody(Reschedule, request.body);
-    const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await rescheduleTrip(trx, who.subjectId, tripId, body, now()), "rider") }));
-    return result.body;
+    // L-RESCHEDULE-HOLD: the extra card hold first, with no transaction open; not recorded with the change = cancelled at once.
+    const placed = await prepareReschedule(deps.db, who.subjectId, tripId, body, now());
+    try {
+      return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await rescheduleTrip(trx, who.subjectId, tripId, body, now(), placed), "rider") }))).body;
+    } finally {
+      await dropUnusedExtraHold(deps.db, placed);
+    }
   });
 
   for (const [segment, run] of [["unassign", adminUnassign], ["dispatch-now", adminDispatchNow]] as const) {
