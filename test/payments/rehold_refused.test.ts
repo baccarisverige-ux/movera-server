@@ -1,0 +1,189 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { setLaterRideCards } from "../../src/payments/cardZone.js";
+import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
+import { PLACES, Sim, type Admin, type Json, type Rider } from "../e2e/harness.js";
+import { cardFake } from "./cardFake.js";
+
+/**
+ * Owner decision 122 (row L-REHOLD-SILENT, money): a booked card ride gets ONE new hold about a day before pickup. When the
+ * bank refuses it, the rider is told at once (one notice, card_hold_refused) and may choose another card. If she has not
+ * by 2 h before pickup, the ride is paid in the car at the same price (card_moved_to_car); the ride is never cancelled.
+ * A zone with no in-car method keeps the card and says so (card_hold_refused_no_car + an alert). The bank that wants a
+ * check keeps its own notice (card_confirm_needed) and the same 2 h rule. A hold that answers after the move is given back.
+ * Notice kinds proposed here until D's contract step names them.
+ */
+const HOUR = 3_600_000;
+const fake = cardFake();
+let sim: Sim;
+let rider: Rider;
+let owner: Admin;
+const db = () => sim.database.db;
+const row = (id: string) => db().selectFrom("trips").selectAll().where("trip_id", "=", id).executeTakeFirstOrThrow();
+const notices = async (id: string) => (await db().selectFrom("notifications").select(["kind", "deep_link"]).where("subject_id", "=", rider.id).where("trip_id", "=", id).where("kind", "like", "card_%").orderBy("created_at").execute()).map((n) => n.kind);
+const at = (pickup: Date, hoursBefore: number) => new Date(pickup.getTime() - hoursBefore * HOUR);
+const sweep = (when: Date) => cardSweep(db(), when);
+const methods = (list: string[]) => sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, paymentMethods: list, cardPayments: { on: true, holdPercent: 20 } }));
+
+/** A ride booked by card `hoursAhead` before pickup; `covers` = false: its booking hold ends before the ride (booked days ago). */
+async function booked(hoursAhead: number, covers = false): Promise<{ id: string; pickup: Date; pi: string; fare: number }> {
+  const pickup = new Date(sim.clock.now.getTime() + hoursAhead * HOUR);
+  const when = { kind: "scheduled", scheduledAt: pickup.toISOString() };
+  const quote = (await rider.quote({ categoryIds: ["economy"], ...when })).body["quotes"][0] as Json;
+  const res = await rider.post("/trips", { quoteId: quote["quoteId"], categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], ...when, paymentMethod: "card", paymentMethodId: `pm_card__${rider.id}` });
+  expect(res.status, JSON.stringify(res.body)).toBe(201);
+  const id = res.body["tripId"] as string;
+  if (!covers) await db().updateTable("trips").set({ hold_expires_at: at(pickup, 1) }).where("trip_id", "=", id).execute();
+  const r = await row(id);
+  expect(r.card_state, "setup: held").toBe("held");
+  return { id, pickup, pi: r.payment_intent_id!, fare: Number(r.fare_minor) };
+}
+function refuse(code = "insufficient_funds") {
+  fake.state.declineHold = true;
+  fake.state.holdDeclineCode = code;
+}
+async function expectInCar(id: string, fare: number) {
+  const r = await row(id);
+  expect({ method: r.payment_method, card: r.payment_method_id, state: r.card_state, pi: r.payment_intent_id, fare: Number(r.fare_minor), ended: r.ended_at, status: r.status }).toEqual({ method: "cash", card: null, state: null, pi: null, fare, ended: null, status: r.status });
+  expect(r.status).not.toMatch(/^cancelled|expired/);
+}
+const choose = async (id: string, pm: string) => rider.send("PATCH", `/trips/${id}`, { expectedVersion: (await rider.trip(id))["version"], paymentMethod: "card", paymentMethodId: pm });
+
+beforeAll(async () => {
+  setLaterRideCards(true);
+  sim = await Sim.start({ stripe: fake.api });
+  rider = await sim.rider(0);
+  owner = await sim.owner();
+  await methods(["cash", "card"]);
+  for (const pm of [`pm_card__${rider.id}`, `pm_card2__${rider.id}`]) expect((await rider.post("/rider/cards", { paymentMethodId: pm, consent: true })).status).toBe(201);
+});
+beforeEach(async () => {
+  fake.reset();
+  setCardStripe(fake.api);
+  await db().updateTable("trips").set({ status: "cancelled_by_admin", ended_at: sim.clock.now, card_state: null }).where("ended_at", "is", null).execute();
+  await db().deleteFrom("card_job_failures").execute();
+  await db().deleteFrom("card_attempt_failures").execute();
+  await db().deleteFrom("card_attempt_blocks").execute();
+});
+afterAll(async () => {
+  setLaterRideCards(false);
+  setCardStripe(null);
+  await sim.stop();
+});
+
+describe("decision 122: a refused new hold before pickup", () => {
+  it("the rider is told at once, once; the ride is not cancelled", async () => {
+    const { id } = await booked(72);
+    const pickup = (await row(id)).scheduled_at!;
+    refuse();
+    for (const h of [23, 20, 14, 8]) await sweep(at(pickup, h));
+    expect(await notices(id)).toEqual(["card_hold_refused"]);
+    const n = await db().selectFrom("notifications").select("deep_link").where("trip_id", "=", id).where("kind", "=", "card_hold_refused").executeTakeFirstOrThrow();
+    expect(n.deep_link).toBe(`movera-rider://trips/${id}`);
+    expect((await row(id)).payment_method).toBe("card");
+    expect((await row(id)).ended_at).toBeNull();
+  });
+
+  it("no other card by 2 h before pickup: paid in the car at the same price, told once, the old hold given back", async () => {
+    const { id, pickup, pi, fare } = await booked(72);
+    refuse();
+    await sweep(at(pickup, 23));
+    await sweep(at(pickup, 3));
+    expect((await row(id)).payment_method, "not before 2 h").toBe("card");
+    await sweep(at(pickup, 1.9));
+    await expectInCar(id, fare);
+    await sweep(at(pickup, 1.5));
+    expect(await notices(id)).toEqual(["card_hold_refused", "card_moved_to_car"]);
+    expect(fake.ops("cancel").map((c) => c["id"])).toContain(pi);
+    // The rider's own view says pay in the car.
+    expect((await rider.trip(id))["paymentMethod"]).toBe("cash");
+  });
+
+  it("she chooses another card that is held: the ride stays on card, nothing moves at 2 h", async () => {
+    const { id, pickup } = await booked(72);
+    refuse();
+    await sweep(at(pickup, 23));
+    fake.state.declineHold = false;
+    const res = await choose(id, `pm_card2__${rider.id}`);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    await sweep(at(pickup, 1.9));
+    const r = await row(id);
+    expect([r.payment_method, r.payment_method_id, r.card_state]).toEqual(["card", `pm_card2__${rider.id}`, "held"]);
+    expect(await notices(id)).toEqual(["card_hold_refused"]);
+  });
+
+  it("her second card is refused too: 402, no second notice, paid in the car at 2 h", async () => {
+    const { id, pickup, fare } = await booked(72);
+    refuse();
+    await sweep(at(pickup, 23));
+    const res = await choose(id, `pm_card2__${rider.id}`);
+    expect([res.status, res.body["reason"]]).toEqual([402, "payment_declined"]);
+    await sweep(at(pickup, 10));
+    expect(await notices(id)).toEqual(["card_hold_refused"]);
+    await sweep(at(pickup, 1.9));
+    await expectInCar(id, fare);
+    expect(await notices(id)).toEqual(["card_hold_refused", "card_moved_to_car"]);
+  });
+
+  it("the bank wants a check: its own notice only (no second one), and paid in the car at 2 h if she does not confirm", async () => {
+    const { id, pickup, fare } = await booked(72);
+    refuse("authentication_required");
+    await sweep(at(pickup, 23));
+    await sweep(at(pickup, 12));
+    expect(await notices(id)).toEqual(["card_confirm_needed"]);
+    await sweep(at(pickup, 1.9));
+    await expectInCar(id, fare);
+    expect(await notices(id)).toEqual(["card_confirm_needed", "card_moved_to_car"]);
+  });
+
+  it("a zone with no in-car method: the card stays, the rider is told so once, an alert; never cancelled", async () => {
+    await methods(["card"]);
+    try {
+      const { id, pickup } = await booked(72);
+      refuse();
+      await sweep(at(pickup, 23));
+      await sweep(at(pickup, 1.9));
+      await sweep(at(pickup, 1.5));
+      const r = await row(id);
+      expect([r.payment_method, r.ended_at]).toEqual(["card", null]);
+      expect(await notices(id)).toEqual(["card_hold_refused", "card_hold_refused_no_car"]);
+      expect(await db().selectFrom("card_alerts").select("alert_key").where("alert_key", "=", `rehold_no_car:${id}`).executeTakeFirst()).toBeTruthy();
+    } finally {
+      await methods(["cash", "card"]);
+    }
+  });
+
+  it("booked under 24 h before with a hold that covers the ride: no new hold, no notice, nothing moves", async () => {
+    const { id, pickup } = await booked(5, true);
+    fake.calls.length = 0; // the booking hold is not counted
+    refuse();
+    for (const h of [4, 1.9, 1]) await sweep(at(pickup, h));
+    expect(fake.ops("hold")).toHaveLength(0);
+    expect(await notices(id)).toEqual([]);
+    expect((await row(id)).payment_method).toBe("card");
+  });
+
+  it("booked under 2 h before, its new hold refused: paid in the car at once, ONE notice (the move)", async () => {
+    const { id, pickup, fare } = await booked(1.5);
+    refuse();
+    await sweep(at(pickup, 1.4));
+    await expectInCar(id, fare);
+    expect(await notices(id)).toEqual(["card_moved_to_car"]);
+  });
+
+  it("a new hold that answers late (after the move to the car) is given back", async () => {
+    const { id, pickup } = await booked(72);
+    refuse();
+    await sweep(at(pickup, 23));
+    await sweep(at(pickup, 1.9));
+    expect((await row(id)).payment_method).toBe("cash");
+    // Stripe made a hold for the ride's last renewal try whose answer was lost: it is found and cancelled.
+    fake.state.declineHold = false;
+    const made = await fake.api.card!.hold({ amountMinor: 100, currency: "SEK", customerId: `cus_${rider.id}`, paymentMethodId: `pm_card__${rider.id}`, metadata: { purpose: "ride_fare", tripId: id, riderId: rider.id, renewal: "1", op: "late" }, idempotencyKey: "late", offSession: true });
+    await db().insertInto("card_ops").values({ op_key: `ride_hold:${id}:late`, kind: "hold", ref_id: id, status: "pending", stripe_id: null, result: null, payload: null, created_at: at(pickup, 2.5), done_at: null }).execute();
+    fake.calls.length = 0;
+    await sweep(at(pickup, 1.5));
+    await sweep(at(pickup, 1));
+    expect(fake.ops("cancel").map((c) => c["id"])).toContain(made.id);
+    expect((await row(id)).payment_method).toBe("cash");
+  });
+});
