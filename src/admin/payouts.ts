@@ -18,7 +18,7 @@ import { ownLanguage, personCountry, pickNoticeLanguage } from "../notifications
 import { moneyShown } from "../rules/money.js";
 import { payoutDetails, type PayoutDetails } from "./payoutDetails.js";
 import { runningBankHold } from "../payments/bankChange.js";
-import { companyOfPayout, insideCompany, isCompanyMember, leftStaysOf, refuseCompanyPayout } from "../payments/companyStop.js";
+import { COMPANY_STOP_REASON, companyOfPayout, insideCompany, isCompanyMember, leftStaysOf, refuseCompanyPayout, splitCompanyOf } from "../payments/companyStop.js";
 
 /**
  * Payouts (contract v0.9.0 §16, contract.json#payouts, fixtures/payouts.json; owner decisions of 2026-10-27).
@@ -108,6 +108,9 @@ type PayoutRow = {
   paid_by: string | null;
   /** v0.18.95 BQ-M26 (0109): both views of Payout.summary, frozen when marked paid; null while unpaid. */
   paid_summary?: unknown;
+  /** L-COMPANY-PAY release 1 (0230): whose money a split payout is (null = the driver's own); not in the API yet. */
+  payee_fleet_id?: string | null;
+  payee_split?: boolean;
   first_name?: string | null;
   last_name?: string | null;
 };
@@ -165,7 +168,7 @@ export async function makePayouts(trx: Trx, input: { driverId: string; from: Dat
   const entries = await trx
     .selectFrom("earnings_entries as e")
     .leftJoin("trips as t", "t.trip_id", "e.trip_id")
-    .select(["e.entry_id", "e.kind", "e.currency", "e.amount_minor", "e.cash_minor", "t.fare_lines"])
+    .select(["e.entry_id", "e.kind", "e.currency", "e.amount_minor", "e.cash_minor", "t.fare_lines", "e.payee_fleet_id", "e.payee_stamped"])
     .where("e.driver_id", "=", input.driverId)
     .where("e.payout_id", "is", null)
     .where("e.at", ">=", input.entriesFrom ?? input.from)
@@ -175,14 +178,25 @@ export async function makePayouts(trx: Trx, input: { driverId: string; from: Dat
     .execute();
   if (entries.length === 0) return [];
   const driver = await trx.selectFrom("drivers").select(["zone_ids"]).where("driver_id", "=", input.driverId).executeTakeFirst();
-  const byCurrency = new Map<string, typeof entries>();
-  for (const e of entries) byCurrency.set(e.currency, [...(byCurrency.get(e.currency) ?? []), e]);
+  // L-COMPANY-PAY / L-COMPANY-MIXED-WEEK release 1: one payout per currency AND payee, by each entry's stamp (0230), so
+  // the week of joining or leaving is cut at that moment. A period with an entry from before the stamp is never guessed:
+  // it is made as today, one payout per currency, not split.
+  const split = SPLIT_BY_PAYEE && entries.every((e) => e.payee_stamped);
+  const groups = new Map<string, { currency: string; payee: string | null; list: typeof entries }>();
+  for (const e of entries) {
+    const payee = split ? e.payee_fleet_id : null;
+    const key = `${e.currency}|${payee ?? ""}`;
+    const g = groups.get(key) ?? { currency: e.currency, payee, list: [] };
+    g.list.push(e);
+    groups.set(key, g);
+  }
   const made: PayoutRow[] = [];
   let n = 0;
-  for (const [currency, list] of byCurrency) {
+  for (const { currency, payee, list } of groups.values()) {
     const own = list.map((e) => ({ kind: e.kind, amountMinor: Number(e.amount_minor), cashMinor: Number(e.cash_minor ?? 0), waitingMinor: e.kind === "trip" ? waitingOf(e.fare_lines) : 0 }));
     // J8b: the money he paid Movera after this period ended settles this period first (read under the entry locks).
-    const paidLater = await paidAfterPeriod(trx, input.driverId, currency, input.to, -payoutLines(own).amountMinor);
+    // Q40: the debt stays the driver's: only his own payout takes it, never a company's.
+    const paidLater = payee === null ? await paidAfterPeriod(trx, input.driverId, currency, input.to, -payoutLines(own).amountMinor) : [];
     const calc = payoutLines([...own, ...paidLater.map((p) => ({ kind: "paid_to_movera", amountMinor: p.take, cashMinor: 0, waitingMinor: 0 }))]);
     const payoutId = newId("pyt", now.getTime() + n++);
     const row = await trx
@@ -203,8 +217,11 @@ export async function makePayouts(trx: Trx, input: { driverId: string; from: Dat
         created_at: now,
         // v0.18.39 A2 (owner Q4, contract.json#payoutMode): a manual country's scheduled run waits for an admin.
         ...(input.waitForApproval ? { status: "pending_approval" as const } : {}),
+        payee_fleet_id: payee,
+        payee_split: split,
       })
-      .onConflict((c) => c.columns(["driver_id", "period_start", "currency"]).where("source", "=", "weekly").doNothing())
+      // payouts_weekly_once_payee (0230): one weekly payout per driver, period, currency and payee.
+      .onConflict((c) => c.doNothing())
       .returningAll()
       .executeTakeFirst();
     if (row === undefined) continue;
@@ -217,7 +234,8 @@ export async function makePayouts(trx: Trx, input: { driverId: string; from: Dat
       // The split: the entry keeps what is left for a later payout; its part for this payout is a new entry (same time).
       await trx.updateTable("earnings_entries").set({ amount_minor: p.amountMinor - p.take }).where("entry_id", "=", p.entryId).execute();
       const partId = newId("ern", now.getTime() + n++);
-      await trx.insertInto("earnings_entries").values({ entry_id: partId, driver_id: input.driverId, trip_id: null, kind: "paid_to_movera", currency, amount_minor: p.take, gross_minor: null, commission_minor: null, cash_minor: null, payout_id: payoutId, at: p.at }).execute();
+      // The part keeps the payee of the entry it comes from (0230: stamped by the writer, the trigger leaves it).
+      await trx.insertInto("earnings_entries").values({ entry_id: partId, driver_id: input.driverId, trip_id: null, kind: "paid_to_movera", currency, amount_minor: p.take, gross_minor: null, commission_minor: null, cash_minor: null, payout_id: payoutId, at: p.at, payee_fleet_id: p.payeeFleetId, payee_stamped: p.payeeStamped }).execute();
       // J8b round 2 (supervisor SF1): one audit row per split. `entryId` is the entry of the admin's payment (named in
       // the audit row driver.paid_movera, detail.entries), so every part leads back to the one payment and its total.
       await audit(trx, { adminId: input.by, action: "driver.paid_movera_split", targetType: "driver", targetId: input.driverId, zoneId: driver?.zone_ids[0] ?? null, detail: { entryId: p.entryId, currency, amountBeforeMinor: p.amountMinor, amountLeftMinor: p.amountMinor - p.take, partEntryId: partId, amountTakenMinor: p.take, payoutId, source: input.source }, at: now });
@@ -233,11 +251,11 @@ export async function makePayouts(trx: Trx, input: { driverId: string; from: Dat
  * a payout that is `debtMinor` below 0 takes: whole entries while they fit, then a part of the next one. Nothing when
  * the payout is not below 0. Integer minor units only.
  */
-async function paidAfterPeriod(trx: Trx, driverId: string, currency: string, periodEnd: Date, debtMinor: number): Promise<{ entryId: string; amountMinor: number; take: number; at: Date }[]> {
+async function paidAfterPeriod(trx: Trx, driverId: string, currency: string, periodEnd: Date, debtMinor: number): Promise<{ entryId: string; amountMinor: number; take: number; at: Date; payeeFleetId: string | null; payeeStamped: boolean }[]> {
   if (!(debtMinor > 0)) return [];
   const later = await trx
     .selectFrom("earnings_entries")
-    .select(["entry_id", "amount_minor", "at"])
+    .select(["entry_id", "amount_minor", "at", "payee_fleet_id", "payee_stamped"])
     .where("driver_id", "=", driverId)
     .where("payout_id", "is", null)
     .where("kind", "=", "paid_to_movera")
@@ -247,14 +265,14 @@ async function paidAfterPeriod(trx: Trx, driverId: string, currency: string, per
     .orderBy("entry_id")
     .forUpdate()
     .execute();
-  const out: { entryId: string; amountMinor: number; take: number; at: Date }[] = [];
+  const out: { entryId: string; amountMinor: number; take: number; at: Date; payeeFleetId: string | null; payeeStamped: boolean }[] = [];
   let rest = debtMinor;
   for (const e of later) {
     const amountMinor = Number(e.amount_minor);
     if (rest <= 0) break;
     if (!(amountMinor > 0)) continue;
     const take = Math.min(rest, amountMinor);
-    out.push({ entryId: e.entry_id, amountMinor, take, at: e.at });
+    out.push({ entryId: e.entry_id, amountMinor, take, at: e.at, payeeFleetId: e.payee_fleet_id, payeeStamped: e.payee_stamped });
     rest -= take;
   }
   return out;
@@ -411,6 +429,13 @@ async function stayCuts(ex: Executor, driverId: string): Promise<number[]> {
   return [...out].sort((a, b) => a - b);
 }
 
+/**
+ * Release 1a (supervisor NO on #486, leading 2026-12-23 08:53): entries are stamped, payouts are NOT split yet. The
+ * split needs one weekly payout per payee (index payouts_weekly_once_payee), which comes with release 1b, when no older
+ * server runs beside it any more. Until then this stays false; the readers below already understand a split payout.
+ */
+export const SPLIT_BY_PAYEE = false;
+
 /** One driver's payouts: every ended period from the oldest unpaid entry on. Returns the payouts made. */
 export async function closeDriverPeriods(trx: Trx, row: PayoutDriverRow, now: Date, cache: PayoutScheduleCache = newPayoutScheduleCache()): Promise<number> {
   if (!(await lockPayoutDriver(trx, row.driver_id, now))) return 0;
@@ -450,7 +475,7 @@ export async function closePeriodsBatch(trx: Trx, now: Date, options: { after?: 
 /** Kept name for the jobs (v0.9.0): the schedule now comes from the country (closePeriods). */
 export const closeWeeks = closePeriods;
 
-const SELECT_PAYOUT = ["payouts.payout_id", "payouts.driver_id", "payouts.zone_id", "payouts.currency", "payouts.amount_minor", "payouts.lines", "payouts.trip_count", "payouts.source", "payouts.status", "payouts.period_start", "payouts.period_end", "payouts.note", "payouts.created_at", "payouts.paid_at", "payouts.paid_by", "payouts.paid_summary", "drivers.first_name", "drivers.last_name"] as const;
+const SELECT_PAYOUT = ["payouts.payout_id", "payouts.driver_id", "payouts.zone_id", "payouts.currency", "payouts.amount_minor", "payouts.lines", "payouts.trip_count", "payouts.source", "payouts.status", "payouts.period_start", "payouts.period_end", "payouts.note", "payouts.created_at", "payouts.paid_at", "payouts.paid_by", "payouts.paid_summary", "payouts.payee_fleet_id", "payouts.payee_split", "drivers.first_name", "drivers.last_name"] as const;
 
 export async function listPayouts(ex: Executor, who: Principal, input: { cursor?: string; limit: number; status?: string[]; driverId?: string; from?: string; to?: string; total?: boolean }) {
   let q = ex.selectFrom("payouts").innerJoin("drivers", "drivers.driver_id", "payouts.driver_id").select(SELECT_PAYOUT);
@@ -575,7 +600,15 @@ export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string,
   if (row.status === "pending_approval") throw new ApiError("conflict", "This payout's run is not approved yet.", { reason: "run_not_approved" });
   // Company stop (companyStop.ts): the money of a company's driver goes to the company, never marked paid to the driver.
   // A payout from before they joined is their own. One of 0 or less sends the driver nothing (they owe Movera): closed as before.
-  if (Number(row.amount_minor) > 0) await refuseCompanyPayout(trx, payoutId, "This driver drives for a company and is not its owner: the money goes to the company, so the payout waits.");
+  // L-COMPANY-PAY release 1 (0230): a split payout of a company is the company's for good. While the driver is a member
+  // it waits as today; once they left, it is closed only as paid to that company outside (reason, company in the audit,
+  // no notice), never as sent to the driver. Sending to a company is not built yet.
+  const splitCompany = row.payee_split === true && row.payee_fleet_id ? row.payee_fleet_id : null;
+  const stopMessage = "This driver drives for a company and is not its owner: the money goes to the company, so the payout waits.";
+  if (Number(row.amount_minor) > 0) {
+    if (splitCompany === null) await refuseCompanyPayout(trx, payoutId, stopMessage);
+    else if (await isCompanyMember(trx, row.driver_id)) throw new ApiError("conflict", stopMessage, { reason: COMPANY_STOP_REASON });
+  }
   // v0.18.223 (Fable 2026-12-14, 3): a payout Stripe Connect pays (a transfer made, or the driver's account active) is
   // never marked paid by hand too.
   // Fable security H1 (contract.json#cardPayments.transferRefused): a transfer Stripe refused may be closed by the
@@ -588,7 +621,7 @@ export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string,
   // Company stop (Fable 1): their payouts are paused because they left a company with money there. An admin who paid the
   // company outside closes the payout by hand, with a reason, also when the driver's Stripe account is active.
   // details ["company"]: the admin page asks how the company was paid, not about a transfer Stripe refused.
-  const outside = Number(row.amount_minor) > 0 ? await companyOfPayout(trx, row) : null;
+  const outside = Number(row.amount_minor) > 0 ? (splitCompany !== null ? await splitCompanyOf(trx, splitCompany) : await companyOfPayout(trx, row)) : null;
   if (outside && !body.reason) throw new ApiError("invalid_request", "This driver left a company with money earned there: write how the company was paid.", { reason: "reason_required", details: ["company"] });
   const closedTransfer = await closeRefusedTransfer(trx, who, payoutId, body.reason, now, outside !== null);
   if (!closedTransfer && (await cardPaysPayout(trx, payoutId, outside ? null : row.driver_id))) throw new ApiError("conflict", "This payout is paid by card transfer (Stripe Connect).", { reason: "paid_by_card_transfer" });
