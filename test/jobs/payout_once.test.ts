@@ -89,9 +89,11 @@ const PERIOD_START = "2026-10-26T07:00:00.000Z";
 
 describe("J1 crash in the middle of a payout run, then a re-run: each weekly payout once (payouts_weekly_once)", () => {
   it("the database connection of the run dies on the 3rd payout: only that driver waits; after the re-run (two copies) all are paid once (SE, FR, TN)", async () => {
-    // The unique index the per-driver steps rely on (migration 0048) is there.
-    const index = await sql<{ indexdef: string }>`SELECT indexdef FROM pg_indexes WHERE indexname = 'payouts_weekly_once'`.execute(database.db);
-    expect(index.rows[0]?.indexdef).toMatch(/UNIQUE INDEX payouts_weekly_once ON public\.payouts USING btree \(driver_id, period_start, currency\) WHERE \(source = 'weekly'/);
+    // The unique index the per-driver steps rely on is there: since release 1b (0232) one weekly payout per driver,
+    // period, currency AND payee; the older one (0048) is gone.
+    const index = await sql<{ indexdef: string }>`SELECT indexdef FROM pg_indexes WHERE indexname = 'payouts_weekly_once_payee'`.execute(database.db);
+    expect(index.rows[0]?.indexdef).toMatch(/UNIQUE INDEX payouts_weekly_once_payee ON public\.payouts USING btree \(driver_id, period_start, currency, COALESCE\(payee_fleet_id, ''::text\)\) WHERE \(source = 'weekly'/);
+    expect((await sql`SELECT 1 FROM pg_indexes WHERE indexname = 'payouts_weekly_once'`.execute(database.db)).rows).toEqual([]);
     const ids: string[] = [];
     const countries = [["Z001", "SE", "SEK"], ["FR-PC", "FR", "EUR"], ["TN-TC", "TN", "TND"]] as const;
     for (let i = 0; i < 9; i++) {

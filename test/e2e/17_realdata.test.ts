@@ -72,11 +72,17 @@ describe("payouts (contract.json#payouts, fixtures/payouts.json)", () => {
     expect(lines.find((l) => l["code"] === "trips")).toMatchObject({ count: 1 });
     expect(lines.reduce((sum, l) => sum + (l["amount"]["amountMinor"] as number), 0)).toBe(made.body["amount"]["amountMinor"]);
     const pickup = (trip["pickupPay"]?.["amountMinor"] as number) ?? 0;
-    expect(made.body["amount"]["amountMinor"]).toBe(earnings + pickup - cash);
+    // Release 1b: this driver is a member of the test company and the ride is paid in the car with a wallet part, so the
+    // range is two payouts: his own (the answer: his cash and the fee on it) and the company's (the rest of the ride's
+    // net). Together they are the whole ride, never more or less.
+    const both = await sim.database.db.selectFrom("payouts").select(["payout_id", "amount_minor", "payee_fleet_id"]).where("driver_id", "=", driver.id).where("source", "=", "manual").where("created_at", "=", sim.clock.now).execute();
+    expect(both.map((p) => p.payee_fleet_id === null).sort()).toEqual([false, true]);
+    expect(both.find((p) => p.payee_fleet_id === null)!.payout_id).toBe(made.body["payoutId"]);
+    expect(both.reduce((sum, p) => sum + Number(p.amount_minor), 0)).toBe(earnings + pickup - cash);
     const again = await owner.post("/admin/payouts", { driverId: driver.id, from: "2026-10-26T00:00:00Z", to: until });
     expect(again.body["reason"]).toBe("nothing_to_pay");
     const list = await owner.get(`/admin/payouts?driverId=${driver.id}`);
-    expect(list.body["items"].map((p: Json) => p["payoutId"])).toEqual([made.body["payoutId"]]);
+    expect(list.body["items"].map((p: Json) => p["payoutId"]).sort()).toEqual(both.map((p) => p.payout_id).sort());
     // This test driver is a member of the test company, who is promised no date (company_payout_stop.test.ts): read as a
     // driver without a company.
     const fleetId = (await sim.database.db.selectFrom("drivers").select("fleet_id").where("driver_id", "=", driver.id).executeTakeFirstOrThrow()).fleet_id;
@@ -84,8 +90,9 @@ describe("payouts (contract.json#payouts, fixtures/payouts.json)", () => {
     await inFleet(null);
     const mine = await driver.get("/driver/payouts");
     await inFleet(fleetId);
-    expect(mine.body["items"][0]["amount"]).toEqual(made.body["amount"]);
-    expect(mine.body["items"][0]["lines"]).toBeUndefined();
+    const own = mine.body["items"].find((p: Json) => p["payoutId"] === made.body["payoutId"]);
+    expect(own["amount"]).toEqual(made.body["amount"]);
+    expect(own["lines"]).toBeUndefined();
     // v0.18.94 job A5 (contract.json#payouts.schedule.nextPayout): the next payout moment, default Monday 08:00 Stockholm.
     expect(mine.body["nextPayoutTimeZone"]).toBe("Europe/Stockholm");
     expect(mine.body["nextPayoutLocal"]).toMatch(/^\d{4}-\d{2}-\d{2}T08:00$/);
@@ -250,9 +257,15 @@ describe("the nightly and payout jobs (last: it moves the clock a week on)", () 
     const weekly = await sim.database.db.selectFrom("payouts").selectAll().where("driver_id", "=", driver.id).where("source", "=", "weekly").execute();
     // The driver joined the company at 09:00 UTC that Monday (setting up this file): the week is cut at a joining, so the company's
     // payout starts there and not at the week's start, 07:00 (L-COMPANY-RELEASE-ALL). The ride, the end and the count are the same.
-    expect(weekly.map((p) => [p.trip_count, p.period_start.toISOString(), p.period_end.toISOString(), p.status])).toEqual([[1, "2026-10-26T09:00:00.000Z", "2026-11-02T07:00:00.000Z", "pending"]]);
+    // Release 1b: the member's rides are paid in the car with a wallet part, so the week is two payouts of the same
+    // period: his own (the rides, his cash and the fee on it) and the company's (the wallet parts, no ride counted twice).
+    const ownWeek = weekly.find((p) => p.payee_fleet_id === null)!;
+    const companyWeek = weekly.find((p) => p.payee_fleet_id !== null)!;
+    expect(weekly).toHaveLength(2);
+    expect([ownWeek.trip_count, ownWeek.period_start.toISOString(), ownWeek.period_end.toISOString(), ownWeek.status]).toEqual([1, "2026-10-26T09:00:00.000Z", "2026-11-02T07:00:00.000Z", "pending"]);
+    expect([companyWeek.trip_count, companyWeek.period_start.toISOString(), companyWeek.payee_split, Number(companyWeek.amount_minor) > 0]).toEqual([0, "2026-10-26T09:00:00.000Z", true, true]);
     const linked = await sim.database.db.selectFrom("earnings_entries").select("payout_id").where("trip_id", "=", second).where("kind", "=", "trip").executeTakeFirstOrThrow();
-    expect(linked.payout_id).toBe(weekly[0]!.payout_id);
+    expect(linked.payout_id).toBe(ownWeek.payout_id);
     expect(nextNightly(new Date("2026-11-03T02:00:00Z")).toISOString()).toBe("2026-11-04T01:00:00.000Z");
   });
 
