@@ -139,6 +139,18 @@ describe("a payment by Stripe whose message never came", () => {
     expect(fake.ops("refunded_of").length, "never read again").toBe(asked);
   });
 
+  it("a PART given back by hand at Stripe: the fee stays paid and ONE staff alert, by the card job or the message", async () => {
+    const { tripId, id } = await openFee({ status: "succeeded", received: 6500 });
+    await cardJobRun(db(), at(6 * MIN));
+    fake.givenBack.set(id, 2000);
+    await cardJobRun(db(), at(DAY));
+    await cardJobRun(db(), at(3 * DAY));
+    expect([(await row(id)).status, await fee(tripId)], "nothing recorded as refunded").toEqual(["succeeded", "paid"]);
+    const alerts = await db().selectFrom("card_alerts").select(["alert_key", "trip_id", "zone_id", "detail"]).where("trip_id", "=", tripId).execute();
+    expect(alerts.map((a) => [a.alert_key, a.zone_id])).toEqual([[`refund_part:${id}:2000`, "Z001"]]);
+    expect(alerts[0]!.detail).toContain("2000");
+  });
+
   it("L-REFUND-BY-HAND-STRIPE: a paid payment is read for such a refund only in its first 180 days", async () => {
     const { id } = await openFee({ status: "succeeded", received: 6500 });
     await cardJobRun(db(), at(6 * MIN));
