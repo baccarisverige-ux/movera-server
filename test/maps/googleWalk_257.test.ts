@@ -6,7 +6,7 @@ import { GOOGLE_WALK_FIELD_MASK, GoogleWalkRouter, makeWalkRouter } from "../../
  * Contract v0.18.257 (owner decision 180): the pickup walk is Google Routes computeRoutes with travelMode WALK (no
  * routing preference: Google takes one only for DRIVE / TWO_WHEELER). The key goes only in the X-Goog-Api-Key header.
  * Any failure, the daily budget used up or no key = null (the route answers 503 walk_route_unavailable), never a guess.
- * The daily budget counts it as a road line of the pickup stage (maps/googleBudget.ts), so no new budget kind.
+ * L condition: the walk has its own daily count (google_walk_calls_daily), never the road-line share of googleBudget.ts.
  */
 const KEY = ["AIza", "FAKE", "walk", "0123456789abcdefghij"].join("_");
 const FROM = { lat: 59.3327, lng: 18.06 };
@@ -62,7 +62,7 @@ describe("GoogleWalkRouter (v0.18.257)", () => {
     expect(await router.walk(FROM, TO)).toEqual({ polyline: "a", distanceMeters: 0, durationSeconds: 0 });
   });
 
-  it("the daily budget: asked as a pickup road line; refused = null and Google is not called", async () => {
+  it("the daily count: refused = null and Google is not called; never asked as a road line (the walk has its own count)", async () => {
     const budgets: unknown[] = [];
     const seen: Seen[] = [];
     let allow = false;
@@ -72,7 +72,8 @@ describe("GoogleWalkRouter (v0.18.257)", () => {
     expect(seen).toHaveLength(0);
     allow = true;
     expect(await router.walk(FROM, TO)).not.toBeNull();
-    expect(budgets).toEqual([{ kind: "road_line", stage: "pickup" }, { kind: "road_line", stage: "pickup" }]);
+    expect(budgets).toHaveLength(2);
+    expect(budgets.some((b) => (b as { kind?: string } | undefined)?.kind === "road_line")).toBe(false);
   });
 
   it("no key: no walk router", () => {
