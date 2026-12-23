@@ -21,7 +21,7 @@ describe("promotions admin", () => {
   it("marketing_cannot_start, audit_on_start_pause_budget", async () => {
     const p = await database.db.transaction().execute((trx) => createPromotion(trx, MARKETING, promoInput({ audience: "picked", pickedRiderIds: ["rdr_1"] }), NOW));
     expect(p.status).toBe("draft");
-    expect([p.band_colour, p.tag_colour]).toEqual(["#000000", "#2563EB"]);
+    expect([p.band_colour, p.tag_colour]).toEqual(["#000000", "#347F54"]);
     await expect(database.db.transaction().execute((trx) => commandPromotion(trx, MARKETING, groups(), p.promotion_id, "start", p.version, NOW))).rejects.toMatchObject({ code: "forbidden", options: { reason: "promotion_role" } });
     await expect(database.db.transaction().execute((trx) => createPromotion(trx, MARKETING, promoInput({ audience: "everyone" }), NOW))).rejects.toMatchObject({ code: "forbidden" });
     await expect(database.db.transaction().execute((trx) => createPromotion(trx, MARKETING, promoInput({ audience: "picked", pickedRiderIds: ["rdr_1"], tagColour: "#FF0000" }), NOW))).rejects.toMatchObject({ code: "forbidden" });

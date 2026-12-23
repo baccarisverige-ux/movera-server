@@ -914,8 +914,10 @@ export async function cardSweep(db: Db, now: Date, limit = 50): Promise<{ settle
       const seen = await card.retrieveIntent(x.payment_intent_id);
       if (seen.status === "succeeded") {
         const trip = await db.selectFrom("trip_card_holds").select("trip_id").where("payment_intent_id", "=", x.payment_intent_id).executeTakeFirst();
-        const taken = { amountMinor: seen.amountReceivedMinor ?? seen.amountMinor, currency: seen.currency };
-        await alertOnce(db, `hold_taken_outside:${x.payment_intent_id}`, { tripId: trip?.trip_id ?? null, title: "A ride hold was taken outside the server (Stripe refused to cancel it)", detail: `${x.payment_intent_id}: ${moneyText(taken)} taken (${taken.amountMinor} ${taken.currency} in minor units); check it in Stripe and give it back if it is not due` }, now);
+        // L-HOLD-TAKEN-NO-AMOUNT: only what Stripe says it took; without amount_received no amount is named (never the hold's size).
+        const taken = typeof seen.amountReceivedMinor === "number" ? { amountMinor: seen.amountReceivedMinor, currency: seen.currency } : null;
+        const what = taken ? `${moneyText(taken)} taken (${taken.amountMinor} ${taken.currency} in minor units)` : "taken, amount not known (Stripe did not say)";
+        await alertOnce(db, `hold_taken_outside:${x.payment_intent_id}`, { tripId: trip?.trip_id ?? null, title: "A ride hold was taken outside the server (Stripe refused to cancel it)", detail: `${x.payment_intent_id}: ${what}; check it in Stripe and give it back if it is not due` }, now);
         await db.updateTable("trip_card_holds").set({ status: "taken_outside" }).where("payment_intent_id", "=", x.payment_intent_id).where("status", "=", "to_release").execute();
         return false;
       }
