@@ -232,4 +232,21 @@ describe("release 1: the split (L-COMPANY-MIXED-WEEK), sending off", () => {
     const link = await db().selectFrom("earnings_entries").select("payout_id").where("entry_id", "=", paid).executeTakeFirstOrThrow();
     expect(link.payout_id).toBe(own.payout_id);
   });
+
+  it("L on 8045e78c: a company payout BELOW zero never takes his later payment to Movera", async () => {
+    const at = later(-15 * DAY);
+    const add = async (kind: "trip" | "adjustment" | "paid_to_movera", amount: number, when: Date) => {
+      const id = newId("ern", sim.clock.now.getTime() + ++n);
+      await db().insertInto("earnings_entries").values({ entry_id: id, driver_id: member.id, trip_id: null, kind, currency: "SEK", amount_minor: amount, gross_minor: null, commission_minor: null, cash_minor: null, payout_id: null, at: when }).execute();
+      return id;
+    };
+    await add("trip", 2000, at); // card ride: the company's 20
+    await add("adjustment", -7000, new Date(at.getTime() + 60_000)); // taken back: the company's week is -50
+    const paid = await add("paid_to_movera", 3000, later(-DAY)); // his own payment to Movera, later
+    await db().transaction().execute((trx) => closePeriods(trx, sim.clock.now));
+    const company = await db().selectFrom("payouts").select(["payout_id", "amount_minor"]).where("driver_id", "=", member.id).where("payee_fleet_id", "=", fleetId).where("status", "=", "pending").executeTakeFirstOrThrow();
+    expect(Number(company.amount_minor)).toBe(-5000);
+    const link = await db().selectFrom("earnings_entries").select("payout_id").where("entry_id", "=", paid).executeTakeFirstOrThrow();
+    expect(link.payout_id).not.toBe(company.payout_id);
+  });
 });
