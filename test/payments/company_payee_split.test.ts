@@ -92,7 +92,7 @@ beforeEach(async () => {
 });
 
 const DAY = 86_400_000;
-type Kind = "trip" | "tip" | "adjustment" | "bonus" | "paid_to_movera";
+type Kind = "trip" | "tip" | "adjustment" | "bonus" | "pickup_pay" | "paid_to_movera";
 const add = async (d: Driver, kind: Kind, amountMinor: number, at: Date, opts: { cash?: number; tripId?: string; idAt?: number } = {}) => {
   // idAt: the finish writes the ride line, pickup pay and bonus in one moment; real ids are that moment + random letters.
   const id = newId("ern", opts.idAt ?? sim.clock.now.getTime() + ++n);
