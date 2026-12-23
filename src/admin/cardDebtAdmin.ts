@@ -148,7 +148,7 @@ export async function disputeCardDebt(db: Db, who: Principal, tripId: string, bo
       await creditPaysCardDebt(trx, d.rider_id, d.currency, now);
     }
     await audit(trx, { adminId: who.subjectId, action: "card_debt.dispute", targetType: "trip", targetId: tripId, zoneId: d.zone_id, detail: { debtId: d.debt_id, disputed: body.disputed, reason: body.reason, before, after }, at: now });
-    return { status: 200, body: (await cardDebtsOf(trx, d.rider_id, undefined, { debtId: d.debt_id }))[0]! };
+    return { status: 200, body: (await cardDebtsOf(trx, d.rider_id, now, undefined, { debtId: d.debt_id }))[0]! };
   });
   return res.body;
 }

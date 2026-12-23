@@ -75,7 +75,7 @@ export async function payCardDebtNow(db: Db, card: StripeCardApi, riderId: strin
   const d = await db.selectFrom("rider_card_debts").select([...DEBT_COLUMNS]).where("trip_id", "=", tripId).where("rider_id", "=", riderId).executeTakeFirst();
   if (!d) throw notFound();
   const key = `card_debt:${d.debt_id}:pay:${createHash("sha256").update(`${riderId}:${requestKey}`).digest("hex").slice(0, 32)}`;
-  const view = async () => (await cardDebtsOf(db, riderId, undefined, { debtId: d.debt_id }))[0]!;
+  const view = async () => (await cardDebtsOf(db, riderId, now, undefined, { debtId: d.debt_id }))[0]!;
   const before = await plannedOp(db, key);
   // A repeated request: the answer of the first one.
   if (before && before.status === "done") return finishPay(db, d.debt_id, key, before, now).then(view);
@@ -231,6 +231,6 @@ async function payNowLimit(db: Db, riderId: string, now: Date): Promise<void> {
 }
 
 /** GET /rider/card-debts: the CardDebt view for 0.18.228 or later; older contract versions keep today's answer. */
-export async function riderCardDebtsFor(db: Db, riderId: string, contractVersion: unknown, older: () => Promise<unknown[]>) {
-  return { debts: contractAtLeast(contractVersion, CARD_DEBT_WALLET_SINCE) ? await cardDebtsOf(db, riderId) : await older() };
+export async function riderCardDebtsFor(db: Db, riderId: string, contractVersion: unknown, now: Date, older: () => Promise<unknown[]>) {
+  return { debts: contractAtLeast(contractVersion, CARD_DEBT_WALLET_SINCE) ? await cardDebtsOf(db, riderId, now) : await older() };
 }

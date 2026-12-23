@@ -351,7 +351,8 @@ describe("a booked ride moved to another time: the discount is what the new time
 
 it("pay in the car: the driver's ride page and his list say the cash he really took; a ride without a discount as before", async () => {
   const pageOf = async (tripId: string) => (await driver.get(`/driver/trips/${tripId}/details`)).body;
-  const listed = async (tripId: string) => minor(((await driver.get("/driver/trips?limit=5")).body["items"] as Json[]).find((t) => t["tripId"] === tripId)?.["cashCollected"]);
+  // The rides before this one can share its minute on the test clock; their order is then by id, so read more than those.
+  const listed = async (tripId: string) => minor(((await driver.get("/driver/trips?limit=50")).body["items"] as Json[]).find((t) => t["tripId"] === tripId)?.["cashCollected"]);
   const { tripId, full, discount } = await ride("cash");
   await drive(driver, tripId, "in_trip");
   await finish(tripId);

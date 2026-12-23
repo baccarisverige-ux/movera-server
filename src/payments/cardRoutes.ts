@@ -177,7 +177,7 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
   });
   app.get(`${API_PREFIX}/rider/card-debts`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
-    return riderCardDebtsFor(deps.db, who.subjectId, request.headers["x-contract-version"], () => riderCardDebts(deps.db, who.subjectId)); // v0.18.228 debtWallet.cardDebts
+    return riderCardDebtsFor(deps.db, who.subjectId, request.headers["x-contract-version"], now(), () => riderCardDebts(deps.db, who.subjectId)); // v0.18.228 debtWallet.cardDebts
   });
   // v0.18.228 (contract.json#debtWallet.payNow): Pay now, the full amount, on-session (3-D Secure as a hold).
   app.post(`${API_PREFIX}/rider/card-debts/:tripId/pay`, async (request) => {

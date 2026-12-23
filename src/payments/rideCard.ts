@@ -128,6 +128,13 @@ export async function placeCardHold(ex: Executor, trip: HoldInput, now: Date, po
   if (!card) throw new ApiError("unavailable", "Card payment is not available now.", { reason: "payments_unavailable" });
   if (!STRIPE_CURRENCIES.has(trip.currency)) throw badRequest("This payment method cannot be used. Choose another one.", "payment_method_not_available");
   if (!trip.paymentMethodId) throw badRequest("Choose a card first.", "payment_method_required");
+  // Fable L 2026-12-23 (money + privacy): "card" is one of HER saved cards even when nothing is held (the wallet pays it
+  // all, or the card part is under Stripe's smallest charge): never another rider's card or a made-up id. A finished bank
+  // check (pi_) is checked where it is adopted (adoptedMethodFits).
+  if (trip.method === "card" && !trip.paymentMethodId.startsWith("pi_")) {
+    const own = await ex.selectFrom("rider_cards").select("payment_method_id").where("payment_method_id", "=", trip.paymentMethodId).where("rider_id", "=", trip.riderId).where("removed_at", "is", null).executeTakeFirst();
+    if (!own) throw badRequest("This card is not one of your saved cards.", "card_not_found");
+  }
   const holdMinor = holdAmountOf(Math.max(0, trip.amountMinor), await holdPercentOf(ex, trip.zoneId));
   if (holdMinor <= 0) return null; // the wallet pays it all: nothing to hold
   // Payment audit 10: a card part under Stripe's smallest charge is never sent (Stripe would refuse it, and the rider would
@@ -230,14 +237,14 @@ export async function recordCardHold(trx: Trx, tripId: string, placed: PlacedHol
 /**
  * P1 step 8(b) (Fable B1/B2): the card shown for a ride on the receipt and the invoice: the card stored on the trip at
  * hold time ({ wallet } for Apple Pay / Google Pay); an older trip without it falls back as before (a saved card's row;
- * a wallet shows none). Rider and invoice only: never sent to the driver (B5).
+ * a wallet shows none; only the ride's own rider's card, Fable L 2026-12-23). Rider and invoice only: never sent to the driver (B5).
  */
-export async function tripCardShown(ex: Executor, trip: { payment_method: string; payment_method_id: string | null; payment_card_brand?: string | null; payment_card_last4?: string | null }): Promise<{ wallet?: WalletType; brand: string; last4: string } | undefined> {
+export async function tripCardShown(ex: Executor, trip: { rider_id: string; payment_method: string; payment_method_id: string | null; payment_card_brand?: string | null; payment_card_last4?: string | null }): Promise<{ wallet?: WalletType; brand: string; last4: string } | undefined> {
   if (!isCardMethod(trip.payment_method)) return undefined;
   const stored = shownCardOf({ brand: trip.payment_card_brand, last4: trip.payment_card_last4 });
   if (stored) return trip.payment_method === "card" ? stored : { wallet: trip.payment_method as WalletType, ...stored };
   if (trip.payment_method !== "card" || !trip.payment_method_id) return undefined;
-  const row = (await sql<{ brand: string; last4: string }>`SELECT brand, last4 FROM rider_cards WHERE payment_method_id = ${trip.payment_method_id}`.execute(ex)).rows[0];
+  const row = (await sql<{ brand: string; last4: string }>`SELECT brand, last4 FROM rider_cards WHERE payment_method_id = ${trip.payment_method_id} AND rider_id = ${trip.rider_id}`.execute(ex)).rows[0];
   return row ? { brand: row.brand, last4: row.last4 } : undefined;
 }
 
