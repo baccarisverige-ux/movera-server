@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, fakeOsrm, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
+import { setLaterRideCards } from "../../src/payments/cardZone.js";
 import { cardFake } from "../payments/cardFake.js";
 
 /**
@@ -138,7 +139,15 @@ describe("a rider who is still blocked when the search for their booked ride wou
   it("the card hold is gone before the rider is told that nothing is paid", async () => {
     const saved = await rider.post("/rider/cards", { paymentMethodId: `pm_card__${rider.id}`, consent: true });
     expect(saved.status, JSON.stringify(saved.body)).toBe(201);
-    const tripId = await book({ paymentMethod: "card", paymentMethodId: `pm_card__${rider.id}` });
+    // Main closed cards for later rides (cardPayments.laterRides); this set-up needs one already booked with a card, so it
+    // opens them for the booking only, as test/reservations/book_max_six_227.test.ts does (K's condition c).
+    setLaterRideCards(true);
+    let tripId: string;
+    try {
+      tripId = await book({ paymentMethod: "card", paymentMethodId: `pm_card__${rider.id}` });
+    } finally {
+      setLaterRideCards(false);
+    }
     expect((await row(tripId)).card_state, "setup: money is held").toBe("held");
     await moderate("banned");
     await toDispatch(tripId);
