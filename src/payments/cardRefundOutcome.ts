@@ -105,6 +105,13 @@ export async function refundReported(trx: Trx, refund: { id: string | null; stat
     await closeFailedRefund(trx, op.op_key, refund.reason ?? null, now);
     return true;
   }
+  // Row L-GIVEN-BACK-TWICE: an admin said this money already reached her outside Movera, and now the card has it too.
+  if (refund.status === "succeeded" && op.result.givenBack) {
+    if (op.result.paidTwice) return true;
+    await trx.updateTable("card_ops").set({ stripe_id: refund.id ?? op.stripe_id, result: JSON.stringify({ ...op.result, paidTwice: true }) }).where("op_key", "=", op.op_key).execute();
+    await paidTwiceAlert(trx, op, Number(op.payload.amountMinor ?? 0), now);
+    return true;
+  }
   if (refund.status !== "succeeded" || (op.status === "done" && op.result.stripeStatus === "succeeded")) return true;
   const sent = { status: "done" as const, stripe_id: refund.id ?? op.stripe_id, done_at: op.done_at ?? now, result: JSON.stringify({ stripeStatus: "succeeded", succeededAt: now.toISOString() } satisfies Result) };
   if (op.result.closed) {
@@ -241,4 +248,11 @@ export async function setGivenBack(trx: Trx, failureId: string, note: string, ad
   await trx.updateTable("card_alerts").set({ solved_at: now, solved_by: adminId }).where("alert_key", "in", [`refund_failed:${f.op.stripe_id ?? ""}`, `refund_refused:${failureId}`]).where("solved_at", "is", null).execute();
   void note; // audited by the money gate (runOrRequest) with the payload, once
   return { failureId, tripId: f.op.ref_id, amount: { amountMinor, currency: f.currency }, givenBackAt: now.toISOString() };
+}
+
+/** Row L-GIVEN-BACK-TWICE: the loud alert that a refund given back outside Movera reached the card as well (once per op). */
+export async function paidTwiceAlert(trx: Trx, op: OpRow, amountMinor: number, now: Date): Promise<void> {
+  const trip = await trx.selectFrom("trips").select(["zone_id", "currency"]).where("trip_id", "=", op.ref_id).executeTakeFirst();
+  const amount = moneyText({ amountMinor, currency: (trip?.currency ?? "SEK") as CurrencyCode });
+  await alertOnce(trx, `refund_paid_twice:${op.payload.refundId ?? op.op_key}`, { zoneId: trip?.zone_id ?? null, tripId: op.ref_id, title: "A refund was paid twice: it was given back by hand and the card took it too", detail: `${op.op_key} · ${amount}` }, now);
 }

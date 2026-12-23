@@ -773,7 +773,7 @@ registerApprovalHandler(REFUND_GIVEN_BACK_ACTION, async (trx, payload, _approved
 export async function markGivenBack(trx: Trx, who: Principal, failure: { failureId: string; tripId: string; zoneId: string; amountMinor: number; currency: string; hasRow: boolean }, body: { note: string; secondFactor?: SecondFactorProof | undefined; approvalAware?: boolean | undefined }, now: Date): Promise<{ status: number; body: unknown }> {
   const totalMinor = await tripRefundTotal(trx, failure.tripId, failure.currency, now, failure.hasRow ? 0 : failure.amountMinor);
   const money = { amountMinor: failure.amountMinor, currency: failure.currency, totalMinor, aware: body.approvalAware === true, secondFactor: body.secondFactor };
-  const ran = await runOrRequest<Record<string, unknown>>(trx, who, { action: REFUND_GIVEN_BACK_ACTION, targetType: "trip", targetId: failure.tripId, zoneId: failure.zoneId, payload: { failureId: failure.failureId, note: body.note }, approvePermission: "approval.decide", money }, now);
+  const ran = await runOrRequest<Record<string, unknown>>(trx, who, { action: REFUND_GIVEN_BACK_ACTION, targetType: "trip", targetId: failure.tripId, zoneId: failure.zoneId, payload: { failureId: failure.failureId, note: body.note, amountMinor: failure.amountMinor, currency: failure.currency }, approvePermission: "approval.decide", money }, now);
   return ran.ran ? { status: 200, body: ran.result } : { status: 202, body: ran.pending };
 }
 
