@@ -27,7 +27,7 @@ export const companyMemberSql = (driverId: RawBuilder<unknown>) =>
  * joined (drivers.fleet_linked_at). The week of joining is mixed and waits; so does every payout when no joining time is
  * known. A held share follows its payout.
  */
-// L-COMPANY-PAY release 1 (0228): a split payout says whose money it is: the company's (payee_fleet_id) always waits,
+// L-COMPANY-PAY release 1 (0230): a split payout says whose money it is: the company's (payee_fleet_id) always waits,
 // sending to a company is off (no switch yet), also after the driver left; the driver's own goes as any other, also
 // while they are a member (the week of joining is cut at that moment). A payout from before the split: today's rule.
 export const companyPayoutSql = (payoutId: RawBuilder<unknown>) =>
@@ -58,7 +58,7 @@ export const inLeftStaySql = (e: string) =>
  */
 export const leftCompanyPayoutSql = (payoutId: RawBuilder<unknown>) =>
   sql<boolean>`EXISTS (SELECT 1 FROM payouts lp WHERE lp.payout_id = ${payoutId} AND (
-    -- Supervisor NO on #486 (4): a split payout (0228) says whose money it is: only its payee decides.
+    -- Supervisor NO on #486 (4): a split payout (0230) says whose money it is: only its payee decides.
     (lp.payee_split AND lp.payee_fleet_id IS NOT NULL) OR (NOT lp.payee_split AND (
     EXISTS (SELECT 1 FROM earnings_entries le WHERE le.payout_id = lp.payout_id AND ${inLeftStaySql("le")})
     OR (NOT EXISTS (SELECT 1 FROM earnings_entries lx WHERE lx.payout_id = lp.payout_id)
@@ -247,7 +247,7 @@ export async function insideCompany(ex: Executor, driverId: string, from: Date, 
 export async function companyOfPayout(ex: Executor, payout: { payout_id?: string; driver_id: string; period_start: Date; period_end: Date }): Promise<LeftCompany | null> {
   // Second NO on #482: decided by the payout's own earnings entries (their time inside a stay), never by its dates. All
   // of one stay: that company (Mark as paid to it, reason required, no notice). All own: a normal payout (null). Both: 409.
-  // Supervisor NO on #486 (4): a split payout (0228): only its payee decides, never the entries' time.
+  // Supervisor NO on #486 (4): a split payout (0230): only its payee decides, never the entries' time.
   if (payout.payout_id) {
     const p = await ex.selectFrom("payouts").select(["payee_split", "payee_fleet_id"]).where("payout_id", "=", payout.payout_id).executeTakeFirst();
     if (p?.payee_split) return p.payee_fleet_id ? await splitCompanyOf(ex, p.payee_fleet_id) : null;
