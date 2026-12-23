@@ -37,9 +37,6 @@ const EXTRA: Record<string, Op> = {
   "GET /rider/payment-defaults": { actors: ["rider"] },
   "PUT /rider/payment-defaults": { actors: ["rider"] },
   "GET /admin/riders/:riderId/payment-defaults": { actors: ["admin"], permission: "riders.read" },
-  // Owner decision 180: the rider's walk to the pickup (the trip's own rider). Its contract key comes with the shared
-  // contract 0.18.257; remove this line with that contract copy.
-  "GET /trips/:tripId/pickup-walk": { actors: ["rider"] },
 };
 const contractOps = () => contractOpsOf(EXTRA);
 

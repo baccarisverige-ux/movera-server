@@ -1,11 +1,11 @@
-# Movera API v0.18.253 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.257 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.253
+  version: 0.18.257
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.253 in this folder; this file must agree with them.
+    v0.18.257 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.253
+  version: 0.18.257
   source: contract.json
 paths:
   /auth/otp/request:
@@ -17113,7 +17113,8 @@ paths:
         but it may still arrive: wait, and look again later; (c) the server already saw the card take this refund on top of
         a payment made another way (for example 200 kr paid by Swish and the same 200 kr also reached the card: 400 kr given
         back for 200 kr): it is never paid a third time. Stripe does not answer: 503 unavailable, reason payments_unavailable
-        (try again).'
+        (try again). v0.18.254 (session F, 2026-12-23): the same check, with the same answers, also runs before POST /admin/refunds/card-failed/{failureId}/given-back,
+        so money is never given back twice.'
       tags:
       - Admin · Money
       x-actor:
@@ -31180,7 +31181,8 @@ paths:
         but it may still arrive: wait, and look again later; (c) the server already saw the card take this refund on top of
         a payment made another way (for example 200 kr paid by Swish and the same 200 kr also reached the card: 400 kr given
         back for 200 kr): it is never paid a third time. Stripe does not answer: 503 unavailable, reason payments_unavailable
-        (try again).'
+        (try again). v0.18.254 (session F, 2026-12-23): the same check, with the same answers, also runs before POST /admin/refunds/card-failed/{failureId}/given-back,
+        so money is never given back twice.'
       tags:
       - Admin · Money
       x-actor:
@@ -31243,6 +31245,175 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /admin/refunds/card-failed/{failureId}/given-back:
+    post:
+      operationId: adminCardRefundGivenBack
+      summary: Close a failed card refund that the rider already got outside Movera
+      description: 'v0.18.254 (L-REFUND-GIVEN-BY-HAND; session F''s text, REPORT-F 2026-12-23; leading session 05:18): POST
+        /admin/refunds/card-failed/{failureId}/given-back { note } (finance.edit, Idempotency-Key, the trip''s zone scope;
+        a counted action as refund.paid in adminApproval, so over the limit it waits for a second admin: 202 as POST /admin/refunds/{refundId}/paid):
+        for a row of GET /admin/refunds/card-failed whose request Stripe refused as already refunded, or a final failed card
+        refund, when the money already reached the rider outside Movera (by hand, Swish, bank, the Stripe dashboard). The
+        row leaves the list and its alerts are solved; RiderRefund.cardRefund.state becomes sent (sentAt = now). Audit refund.given_back
+        with the note. Answer 200 { failureId, tripId, amount, givenBackAt }. First the server asks Stripe once more about
+        that card refund (sentAfterAll): 409 conflict, reason card_refund_sent, and nothing changes, when the card got it
+        after all or it is still open; Stripe does not answer: 503 unavailable, reason payments_unavailable. A row already
+        settled (given back, let the rider choose, or sent after all): 409 invalid_transition, reason card_refund_failure_settled.
+        An unknown row: 404 not_found, reason card_refund_failure_not_found. It is counted once as money out (refund.paid),
+        never twice when Stripe''s own message about that refund was already counted. Admin: a button beside ''Let rider choose''
+        with the words givenBackButton (leading session Q42, 2026-12-23).'
+      tags:
+      - Admin · Money
+      x-actor:
+      - admin
+      x-permission: finance.edit
+      parameters:
+      - name: failureId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Za-z0-9_:-]{1,300}$
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GivenBackRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - failureId
+                - tripId
+                - amount
+                - givenBackAt
+                properties:
+                  failureId:
+                    type: string
+                  tripId:
+                    $ref: '#/components/schemas/Id'
+                  amount:
+                    $ref: '#/components/schemas/Money'
+                  givenBackAt:
+                    type: string
+                    format: date-time
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '202':
+          description: 'v0.18.226 (contract.json#adminApproval): Over the maximum (switch ON) the action does NOT move money:
+            it answers 202 { status: pending_approval, approvalId, action, targetId, requestedAt } and waits in the approvals
+            queue (24 hours, then expired: nothing happens). Approval.amount { amountMinor, currency } is shown in the list.'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - pending_approval
+                  approvalId:
+                    $ref: '#/components/schemas/Id'
+                  action:
+                    type: string
+                  targetId:
+                    $ref: '#/components/schemas/Id'
+                  requestedAt:
+                    $ref: '#/components/schemas/Timestamp'
+                required:
+                - status
+                - approvalId
+  /trips/{tripId}/pickup-walk:
+    get:
+      operationId: getPickupWalk
+      summary: The way to walk to the pickup point
+      description: 'v0.18.257: GET /trips/{tripId}/pickup-walk?lat=<rider latitude>&lng=<rider longitude> (the trip''s rider
+        only; the rider''s current point from the phone) → 200 PickupWalk { polyline (encoded polyline of the walking way
+        from that point to TripProjection.pickup), distanceMeters, durationSeconds }. The server asks its routing provider
+        for a walking route (no key in the app). Only in the pickup phase: trip status one of accepted, driver_to_pickup,
+        arrived (the same list as onTrip.routeChange.beforePickupStatuses); not while searching. The app asks when the pickup
+        screen opens and again after the rider moved more than 50 m, never more than once per 30 s. 409 conflict, reason walk_to_pickup_off:
+        the zone''s walkToPickup.on is false. 409 conflict, reason walk_too_far: the straight distance from the point to the
+        pickup is above walkToPickup.maxMeters. 409 invalid_transition, reason trip_not_live: the trip is not in its pickup
+        phase (accepted, driver_to_pickup, arrived). 429 rate_limited, reason walk_too_soon: more than one call per 30 s for
+        the trip; the Retry-After header carries retryAfterSeconds, the whole seconds to wait (as voucher_tries_limit; Error
+        has no field of its own for it). 503 unavailable, reason walk_route_unavailable: the routing provider failed, has
+        no key, or its budget is used up; never a straight-line guess in its place. Each refusal: the app shows no line and
+        no minutes, nothing else. The point is used for this one route and is not stored with the trip; it is never sent to
+        the driver.'
+      tags:
+      - Trips
+      x-actor:
+      - rider
+      parameters:
+      - $ref: '#/components/parameters/TripId'
+      - name: lat
+        in: query
+        required: true
+        schema:
+          type: number
+          minimum: -90
+          maximum: 90
+      - name: lng
+        in: query
+        required: true
+        schema:
+          type: number
+          minimum: -180
+          maximum: 180
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PickupWalk'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/Conflict'
 components:
   securitySchemes:
     bearerAuth:
@@ -37173,6 +37344,22 @@ components:
             is shown to him as pending): when it is paid at the latest, as the wall clock of his payout time zone ''YYYY-MM-DDTHH:MM''
             (no offset), the same moment as GET /driver/payouts nextPayoutLocal (payouts.schedule.nextPayout). Absent while
             his payouts are paused, and on a paid payout (paidAt is there).'
+        payee:
+          allOf:
+          - $ref: '#/components/schemas/PayoutPayee'
+          description: 'v0.18.254, optional: whom the payout is paid to. The member (driver app, GET /driver/payouts and /driver/payouts/week):
+            his own payouts as today, plus, read only, one item per company payout that holds his entries: payee kind company
+            with the company''s name, amount = his part only (his memberLines row), status = the company payout''s status,
+            no memberLines and no other member. The Wallet shows it with the line words (words) in the place of Driver gets;
+            it is never counted in his own balance or payout total.'
+        memberLines:
+          type: array
+          items:
+            $ref: '#/components/schemas/PayoutMemberLine'
+          description: 'v0.18.254, optional, company payouts only, owner and admin views: The company owner (driver app, GET
+            /driver/payouts): the company payouts with payee kind company and memberLines (each member''s name, amount and
+            rides), as well as his own payouts (payee kind driver). An owner is never a member of his own company: his own
+            rides stay in his own payouts.'
       description: 'v0.18.13: v0.18.13 (audit M1): one payout is in ONE currency: the unpaid entries of a driver''s period
         are paid per currency (a driver with kr and € entries gets two payouts); amounts of different currencies are never
         added.'
@@ -40698,6 +40885,38 @@ components:
             read per GET /rider/config (the country''s rules document) only without the live-document cache; with the production
             cache none (it shares the read of the country''s emergency numbers); a publish clears that cache at once. Driver
             config: no field (vouchers are a rider wallet credit).'
+        walkToPickup:
+          type: object
+          description: 'v0.18.257, optional: Per zone in the zone''s rider document (rider_app_config; its own, else its country
+            standard): RiderAppConfig.walkToPickup { on (boolean, default configDefaults.walkToPickupOn = true), maxMeters
+            (integer 100-5000, default configDefaults.walkToPickupMaxMeters = 2000: the longest straight distance from the
+            rider to the pickup point for which a way is shown) }, saved and published with PUT /admin/config/rider_app_config
+            + POST /admin/config/rider_app_config/publish (settings.edit / settings.publish), like shareTrip. Absent (an older
+            server or document): on, 2000. The admin card''s words are the admin app''s.'
+          properties:
+            'on':
+              type: boolean
+              description: The zone's switch.
+              default: true
+            maxMeters:
+              type: integer
+              minimum: 100
+              maximum: 5000
+              default: 2000
+              description: The longest straight distance to the pickup for which a way is shown.
+        topRatedRow:
+          type: object
+          description: 'v0.18.257, optional: v0.18.257 (TOP-RATED DRIVERS ROW; RULE0 point 22, Owner decision 180 (Rules RULE0
+            point 22 and the pickup screen), leading session 2026-12-23 11:30; Rule 0; additive, optional; X-Api-Version stays
+            0.5. No rating rule: decision 152 stays): RiderAppConfig.topRatedRow { on (boolean, default configDefaults.topRatedRowOn
+            = true) }, per zone in the zone''s rider document (rider_app_config), saved and published like walkToPickup. When
+            the field is absent (an older server or document) it counts as on. While it is off the rider app hides the top-rated
+            drivers row and its page; nothing else changes. The admin card''s words are the admin app''s.'
+          properties:
+            'on':
+              type: boolean
+              description: The zone's switch.
+              default: true
     DriverAppConfig:
       type: object
       description: Per-zone driver document built by Admin exporters. Unknown keys are ignored; missing keys fall back to
@@ -52190,6 +52409,23 @@ components:
             apostrophe (apostrophes) into a plain ''; trim spaces and collapse repeated spaces to one; then 2-40 characters
             (code points), only letters of any script (Unicode L*), combining marks (M*), spaces, hyphens and plain apostrophes,
             at least 2 letters. No digits, other symbols, emoji, ''@'', URLs or line breaks. Cases: fixtures/guest_booking.json.'
+        paymentMethod:
+          allOf:
+          - $ref: '#/components/schemas/PaymentMethod'
+          description: 'v0.18.254, optional: v0.18.254 (leading session 2026-12-23 05:33): GET /driver/reservations items
+            carry two optional fields: DriverReservation.paymentMethod (the trip''s PaymentMethod, as TripProjection.paymentMethod)
+            and DriverReservation.payInCarAmount (Money: what the rider pays in the car = the fare less the part paid from
+            the Movera wallet less Movera''s discount, the same number as TripProjection.cashToCollect (finish.cashToCollect
+            once the ride has ended), as it stands now; leading session 2026-12-23 06:27; present only while paymentMethod
+            is cash). The driver''s booked ride card then shows the pay-in-car label (finish.paymentMethods.texts.cash) and
+            the amount, for a ride booked as pay in the car and for one moved there by this rule. Absent (an older server):
+            the card as before.'
+        payInCarAmount:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'v0.18.254, optional, only while paymentMethod is cash: what the rider pays in the car (fare less the
+            wallet part less Movera''s discount, the same number as TripProjection.cashToCollect, finish.cashToCollect once
+            the ride has ended).'
     DriverReservationPage:
       type: object
       description: v0.18.17.
@@ -65893,3 +66129,83 @@ components:
           type: string
           minLength: 1
           maxLength: 1000
+    PayoutPayee:
+      type: object
+      description: 'v0.18.254: Payout.payee { kind: driver | company, fleetId?, name } (optional; absent = an older server
+        = kind driver, the driver''s own payout). kind driver: the payout is the driver''s own money, paid to the driver (Payout.driverId),
+        name = the driver''s name. kind company: the payout is a company''s, paid to the company (fleetId, name = Fleet.name);
+        Payout.driverId is then the company owner (fleets.owner_driver_id), who receives it. From release 2 on: kind company
+        has Payout.driverId = the company owner. In release 1 Payout.driverId stays the member (releases).'
+      required:
+      - kind
+      - name
+      properties:
+        kind:
+          type: string
+          enum:
+          - driver
+          - company
+          description: 'driver: the driver''s own money; company: a company''s payout.'
+        fleetId:
+          $ref: '#/components/schemas/Id'
+          description: 'kind company only: the company (Fleet.fleetId).'
+        name:
+          type: string
+          description: The driver's name, or the company's name (Fleet.name).
+    PayoutMemberLine:
+      type: object
+      description: 'v0.18.254: one member''s part of a company payout. Release 1: one company payout per member, company,
+        currency and week (Payout.driverId = the member, one memberLines row). Release 2: one per company, currency and week
+        (Payout.driverId = the owner), lines per member in Payout.memberLines [{ driverId, driverName, amount, tripCount }]
+        (Σ amount = Payout.amount). Its amount = the sum of the company entries. A member''s pay-in-car money he still owes
+        Movera stays HIS debt: the owes limit is per driver as today (leading Q40), only his own payout takes it, and the
+        debt is shown per driver. A company payout below 0 is carried to its next payouts (owner rule 2026-11-12, as for a
+        driver). v0.18.255 (leading session 2026-12-23 08:53): a company''s debt (a company payout below 0) is carried to
+        its next payouts, never taken from the driver''s own.'
+      required:
+      - driverId
+      - driverName
+      - amount
+      - tripCount
+      properties:
+        driverId:
+          $ref: '#/components/schemas/Id'
+        driverName:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        tripCount:
+          type: integer
+          minimum: 0
+    GivenBackRequest:
+      type: object
+      description: 'v0.18.254: how and when the money reached the rider outside Movera.'
+      required:
+      - note
+      properties:
+        note:
+          type: string
+          minLength: 1
+          maxLength: 1000
+    PickupWalk:
+      type: object
+      description: 'v0.18.257: GET /trips/{tripId}/pickup-walk?lat=<rider latitude>&lng=<rider longitude> (the trip''s rider
+        only; the rider''s current point from the phone) → 200 PickupWalk { polyline (encoded polyline of the walking way
+        from that point to TripProjection.pickup), distanceMeters, durationSeconds }. The server asks its routing provider
+        for a walking route (no key in the app). Only in the pickup phase: trip status one of accepted, driver_to_pickup,
+        arrived (the same list as onTrip.routeChange.beforePickupStatuses); not while searching. The app asks when the pickup
+        screen opens and again after the rider moved more than 50 m, never more than once per 30 s.'
+      required:
+      - polyline
+      - distanceMeters
+      - durationSeconds
+      properties:
+        polyline:
+          type: string
+          description: Encoded polyline of the walking way from the given point to the pickup.
+        distanceMeters:
+          type: integer
+          minimum: 0
+        durationSeconds:
+          type: integer
+          minimum: 0
