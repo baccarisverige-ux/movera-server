@@ -31,7 +31,7 @@ export const ADJUSTMENT_TYPES: readonly AdjustmentType[] = ["dispute", "bonus", 
 export type PayoutAdjustmentView = { adjustmentId: string; type: AdjustmentType; label: string; tripId?: string; tripDate?: string; amount: Money; createdAt: string; payoutId?: string | null };
 export type PayoutDebtView = { amount: Money; state: "settled" | "carried" | "fromLastWeek" };
 export type PayoutHeldView = { amount: Money; state: "held" | "sent" };
-export type PayoutBreakdownView = { rides: Money; tips: Money; ridesAndTips: Money; other?: Money; cashReceived: Money; debt?: PayoutDebtView; held?: PayoutHeldView; moveraGets: Money };
+export type PayoutBreakdownView = { rides: Money; tips: Money; ridesAndTips: Money; other?: Money; cleaningFee?: Money; cashReceived: Money; debt?: PayoutDebtView; held?: PayoutHeldView; moveraGets: Money };
 export type PayoutDetails = { breakdown: PayoutBreakdownView; adjustments: PayoutAdjustmentView[] };
 
 /** The payout row fields the details need (admin/payouts.ts PayoutRow). */
@@ -218,12 +218,14 @@ export async function payoutDetails(ex: Executor, rows: readonly PayoutDetailsRo
   const entries = await ex.selectFrom("earnings_entries").select(["payout_id", "entry_id", "kind", "amount_minor", "cash_minor"]).where("payout_id", "in", ids).execute();
   const items = await itemsOf(ex, rows, viewer);
   const asItem = new Set([...items.values()].flat().map((i) => i.entryId).filter((id): id is string => Boolean(id)));
-  const sums = new Map(ids.map((id) => [id, { rides: 0, tips: 0, cash: 0, paidToMovera: 0 }]));
+  const sums = new Map(ids.map((id) => [id, { rides: 0, tips: 0, cash: 0, paidToMovera: 0, cleaningFee: 0 }]));
   for (const e of entries) {
     const s = sums.get(e.payout_id!)!;
     const amount = Number(e.amount_minor);
     if (e.kind === "tip") s.tips += amount;
     else if (e.kind === "paid_to_movera") s.paidToMovera += amount;
+    // v0.18.263 (contract.json#cleaningClaims.payoutViews): a paid cleaning fee is its own part, never under rides.
+    else if ((e.kind as string) === "cleaning_fee") s.cleaningFee += amount;
     else if (!asItem.has(e.entry_id)) s.rides += amount;
     if (e.kind === "trip" || e.kind === "tip") s.cash += Number(e.cash_minor ?? 0);
   }
@@ -242,6 +244,7 @@ export async function payoutDetails(ex: Executor, rows: readonly PayoutDetailsRo
         tips: money(s.tips),
         ridesAndTips: money(s.rides + s.tips),
         ...(list.length ? { other: money(list.reduce((sum, i) => sum + i.amount.amountMinor, 0)) } : {}),
+        ...(s.cleaningFee !== 0 ? { cleaningFee: money(s.cleaningFee) } : {}),
         cashReceived: money(s.cash),
         ...(debt ? { debt } : {}),
         ...(helds.get(r.payout_id) ? { held: helds.get(r.payout_id)! } : {}),

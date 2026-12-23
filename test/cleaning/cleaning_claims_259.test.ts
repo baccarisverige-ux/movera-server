@@ -518,10 +518,13 @@ describe("the driver's money", () => {
     const yearFees = all.filter((e) => new Date(e.at).getUTCFullYear() === year).reduce((sum, e) => sum + Number(e.amount_minor), 0);
     const income = await owner.get(`/admin/finance/driver-income?year=${year}`);
     expect(income.status, JSON.stringify(income.body)).toBe(200);
-    const row = (income.body["items"] as Json[]).find((r) => r["payeeId"] === driver.id && r["currency"] === "SEK")!;
-    expect(row["cleaningFees"]).toEqual(sek(yearFees));
+    // The payee may be his own one-person company: the row is found by its drivers.
+    const mine = (r: Json) => (r["driverIds"] as string[] | undefined)?.includes(driver.id) && r["currency"] === "SEK";
+    const row = (income.body["items"] as Json[]).find(mine);
+    expect(row, JSON.stringify(income.body["items"])).toBeDefined();
+    expect(row!["cleaningFees"]).toEqual(sek(yearFees));
     // A payee without a paid fee has no cleaningFees (only sent when not 0).
-    const others = (income.body["items"] as Json[]).filter((r) => r["payeeId"] !== driver.id);
+    const others = (income.body["items"] as Json[]).filter((r) => !mine(r));
     for (const r of others) expect(r).not.toHaveProperty("cleaningFees");
   });
 
