@@ -22,6 +22,12 @@ beforeAll(async () => {
   // v0.18.18 (owner "Real name from Team"): names shown are the first name set in Team.
   await sim.db.updateTable("admins").set({ first_name: "Nora" }).where("admin_id", "=", nora.id).execute();
   await sim.db.updateTable("admins").set({ first_name: "Erik" }).where("admin_id", "=", erik.id).execute();
+  // L-ALERT-KIND-FROM-CALL (A): only an alert the server found can be acted on, so the alerts used here are found first.
+  for (const [id, kind, title] of [["long_wait:Z001", "long_wait", ALERT.title], ["few_drivers:Z001", "few_drivers", ALERT.title], ["no_driver:Z001", "no_driver", "No driver"],
+    ["late_reservation:Z001", "late_reservation", ALERT.title], ["fresh:Z001", "few_drivers", ALERT.title], ["x:Z001", "few_drivers", "x"]] as const) {
+    await sim.db.insertInto("admin_alerts_live").values({ alert_id: id, cause_key: id, kind, country: "SE", zone_id: "Z001", level: ALERT.level, title, title_t: JSON.stringify({ t: title, a: [] }),
+      since: new Date(ALERT.since), state: "open", cause_live: true, seen_at: sim.clock.now, updated_at: sim.clock.now } as never).execute();
+  }
 });
 afterAll(async () => {
   await sim.stop();
