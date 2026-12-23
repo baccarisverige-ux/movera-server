@@ -207,6 +207,25 @@ describe("POST /webhooks/stripe: signed, once, the server's amount only", () => 
     expect(refunds).toHaveLength(2);
   });
 
+  it("a fee refund Stripe first confirmed that FAILS days later: paid again, the fee is paid again, the admin is told, Refund can be pressed again", async () => {
+    const tripId = await owedFee(6500);
+    const pi = (await pay(tripId)).json().paymentIntentId;
+    await hook("payment_intent.succeeded", succeeded(pi));
+    const finance = (await adminSession(app, database.db, "finance", { now: clock.now })).headers;
+    const refund = () => call(app, "POST", `/admin/riders/${sara.id}/fees/${tripId}/stripe-refund`, finance, { reason: "Fee was wrong" });
+    const feeStatus = async () => (await database.db.selectFrom("rider_fees").select("status").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).status;
+    const view = async () => (await call(app, "GET", `/admin/riders/${sara.id}/fee-payments`, finance)).json().items[0];
+    expect((await refund()).json()).toMatchObject({ status: "refund_pending" });
+    await hook("charge.refunded", { id: "ch_1", object: "charge", payment_intent: pi, amount_refunded: 6500, currency: "sek" });
+    expect([(await view()).status, await feeStatus()], "setup: confirmed").toEqual(["refunded", "refunded"]);
+    await hook("refund.failed", { id: `re_${pi}`, object: "refund", payment_intent: pi, status: "failed", amount: 6500, currency: "sek", failure_reason: "lost_or_stolen_card" }, { id: "evt_late_fail" });
+    expect([(await view()).status, await feeStatus()], "the money came back to Movera: paid, as before the refund").toEqual(["succeeded", "paid"]);
+    expect(await database.db.selectFrom("card_alerts").select("trip_id").where("alert_key", "=", `refund_failed:re_${pi}`).execute(), "the admin is told").toEqual([{ trip_id: tripId }]);
+    const again = await refund();
+    expect(again.statusCode, again.body).toBe(200);
+    expect(refunds, "a new refund").toEqual([pi, pi]);
+  });
+
   it("admin refund: refund_pending, then refunded by the webhook; the fee is not owed again", async () => {
     const tripId = await owedFee(6500);
     const pi = (await pay(tripId)).json().paymentIntentId;
