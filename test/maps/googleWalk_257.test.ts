@@ -66,7 +66,7 @@ describe("GoogleWalkRouter (v0.18.257)", () => {
     const budgets: unknown[] = [];
     const seen: Seen[] = [];
     let allow = false;
-    const daily = { take: async (ask: unknown) => (budgets.push(ask), allow) };
+    const daily = { take: async (ask?: unknown) => (budgets.push(ask), allow) };
     const router = new GoogleWalkRouter(KEY, { daily, fetch: fakeFetch(() => ok({ routes: [{ duration: "5s", distanceMeters: 4, polyline: { encodedPolyline: "a" } }] }), seen) });
     expect(await router.walk(FROM, TO)).toBeNull();
     expect(seen).toHaveLength(0);

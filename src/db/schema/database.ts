@@ -42,6 +42,8 @@ export interface Database {
   driver_reviews: DriverReviewsTable;
   trips: TripsTable;
   google_route_calls_daily: GoogleRouteCallsDailyTable;
+  /** Owner decision 180 + L condition (migration 0228): the pickup walk's own daily Google count (maps/googleWalk.ts). */
+  google_walk_calls_daily: { day: string; calls: Generated<number> };
   google_routes_budget: GoogleRoutesBudgetTable;
   areas: AreasTable;
   area_seed_runs: AreaSeedRunsTable;

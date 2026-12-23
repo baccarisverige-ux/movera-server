@@ -1,5 +1,7 @@
+import { sql } from "kysely";
+import type { Executor } from "../db/db.js";
 import { GOOGLE_ROUTES_URL, GOOGLE_TIMEOUT_MS_DEFAULT, parseGoogleDuration } from "./googleRoutes.js";
-import type { DailyGuard } from "./googleBudget.js";
+import { googleDay } from "./googleBudget.js";
 import type { LatLng } from "./routing.js";
 
 /**
@@ -9,11 +11,16 @@ import type { LatLng } from "./routing.js";
  *
  * No fallback: any failure (timeout, network, an error status, a bad body, no polyline), the daily budget used up or no
  * key gives null, and GET /trips/{tripId}/pickup-walk answers 503 walk_route_unavailable. A straight line drawn as a
- * walking route would be false information. The daily budget (maps/googleBudget.ts) counts a walk as a road line of the
- * pickup stage, so it never eats into the prices' share and needs no new budget kind.
+ * walking route would be false information.
+ *
+ * L condition (leading session 2026-12-23 13:44): the walk has its OWN daily count (google_walk_calls_daily, migration
+ * 0228; at most GOOGLE_WALKS_PER_DAY a day, default WALKS_PER_DAY_DEFAULT), never the road-line share of
+ * maps/googleBudget.ts. Up to 20 asks per waiting ride on the shared share could empty it, and drivers would get no road
+ * line to the pickup that day. A full walk count only stops walks.
  */
 export const GOOGLE_WALK_FIELD_MASK = "routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline";
-const WALK_BUDGET = { kind: "road_line", stage: "pickup" } as const;
+/** The walk's own Google calls a day (GOOGLE_WALKS_PER_DAY overrides it). Small: road lines have 1,000 by default. */
+export const WALKS_PER_DAY_DEFAULT = 300;
 
 type Log = { warn(data: Record<string, unknown>, message: string): void };
 
@@ -22,7 +29,10 @@ export type PickupWalk = { polyline: string; distanceMeters: number; durationSec
 /** The walking route between two points, or null when there is none to show. */
 export type WalkRouter = { walk(from: LatLng, to: LatLng): Promise<PickupWalk | null> };
 
-export type GoogleWalkOptions = { timeoutMs?: number; daily?: DailyGuard; log?: Log; fetch?: typeof fetch };
+/** May one more walk go to Google today? Counts it when it may (one database row per Google day). */
+export type WalkDailyGuard = { take(): Promise<boolean> };
+
+export type GoogleWalkOptions = { timeoutMs?: number; daily?: WalkDailyGuard; log?: Log; fetch?: typeof fetch };
 
 const waypoint = (p: LatLng) => ({ location: { latLng: { latitude: Number(p.lat), longitude: Number(p.lng) } } });
 
@@ -40,7 +50,7 @@ export class GoogleWalkRouter implements WalkRouter {
     if (this.options.daily !== undefined) {
       let allowed = false;
       try {
-        allowed = await this.options.daily.take(WALK_BUDGET);
+        allowed = await this.options.daily.take();
       } catch {
         this.note("daily_budget_error");
         return null;
@@ -89,4 +99,22 @@ export class GoogleWalkRouter implements WalkRouter {
 /** The server's walk router: Google when the server has its key, else none (the route answers 503). */
 export function makeWalkRouter(apiKey: string | undefined, options: GoogleWalkOptions = {}): WalkRouter | null {
   return apiKey ? new GoogleWalkRouter(apiKey, options) : null;
+}
+
+/**
+ * The walk's daily guard: one statement takes a place on today's row only while it is under `perDay`, so copies of the
+ * server racing on the last place never go over (the row lock of the upsert orders them). 0 = no walks at all.
+ */
+export function walkDailyGuard(ex: Executor, perDay: number, now: () => Date = () => new Date()): WalkDailyGuard {
+  return {
+    async take() {
+      if (perDay <= 0) return false;
+      const day = googleDay(now());
+      const taken = await sql<{ calls: number }>`
+        INSERT INTO google_walk_calls_daily (day, calls) VALUES (${day}, 1)
+        ON CONFLICT (day) DO UPDATE SET calls = google_walk_calls_daily.calls + 1 WHERE google_walk_calls_daily.calls < ${perDay}
+        RETURNING calls`.execute(ex);
+      return taken.rows.length === 1;
+    },
+  };
 }

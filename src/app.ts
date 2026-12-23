@@ -1,6 +1,6 @@
 import { promotionRoutes } from "./promotions/routes.js";
 import { GoogleRoutesRouter, setLiveTrafficConfigured } from "./maps/googleRoutes.js";
-import { makeWalkRouter, type WalkRouter } from "./maps/googleWalk.js";
+import { makeWalkRouter, walkDailyGuard, type WalkRouter } from "./maps/googleWalk.js";
 import { pickupWalkRoutes } from "./trips/pickupWalk.js";
 import { noteSilentFallback, setSilentFallbackLog } from "./maps/liveTraffic.js";
 import { configureSessionCache, SESSION_REVOKED_CHANNEL } from "./auth/sessionCache.js";
@@ -477,8 +477,9 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     await mapCarsAdminRoutes(app, { db, jwtSecret, nearbyRoads: mapCarRoads, ...(clock ? { clock } : {}) });
     await tripRoutes(app, { db, jwtSecret, nearbyRoads: mapCarRoads, router: roads, ...(trafficRoads ? { traffic: trafficRoads } : {}), paymentMethods, currency: "SEK", nearbyCacheMs: env.NEARBY_CACHE_MS, ...(hub ? { hub } : {}), ...(clock ? { clock } : {}) });
     // v0.18.257 (contract.json#walkToPickup; owner decision 180): the rider's walk to the pickup, Google Routes WALK with
-    // the existing GOOGLE_MAPS_API_KEY and the same daily budget. Tests pass `walk`; an injected `router` alone means no Google.
-    const walker = walk !== undefined ? walk : router === undefined ? makeWalkRouter(env.GOOGLE_MAPS_API_KEY, { timeoutMs: env.GOOGLE_ROUTES_TIMEOUT_MS, log: app.log, daily: dbDailyGuard(db, clock) }) : null;
+    // the existing GOOGLE_MAPS_API_KEY and its OWN daily count (L condition: never the drivers' road-line share).
+    // Tests pass `walk`; an injected `router` alone means no Google.
+    const walker = walk !== undefined ? walk : router === undefined ? makeWalkRouter(env.GOOGLE_MAPS_API_KEY, { timeoutMs: env.GOOGLE_ROUTES_TIMEOUT_MS, log: app.log, daily: walkDailyGuard(db, env.GOOGLE_WALKS_PER_DAY, clock) }) : null;
     await pickupWalkRoutes(app, { db, jwtSecret, walk: walker, ...(clock ? { clock } : {}) });
     await stripeWebhookRoutes(app, { db, stripe: payments, uses: { rider_fee: riderFeeUse, driver_invoice: driverInvoiceUse }, connectSecret: env.STRIPE_CONNECT_WEBHOOK_SECRET, ...(clock ? { clock } : {}) });
     // v0.18.223: saved cards, card debts, the driver's payout account (Stripe Connect Express).
