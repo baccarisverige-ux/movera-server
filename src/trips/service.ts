@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { resolveAirportPlaces } from "../airports/service.js";
+import { namedOnTrip, resolveAirportPlaces } from "../airports/service.js";
 import { discountAllowsMethod, discountCanBeHeld, holdAtBooking, quoteDiscountMinor } from "../promotions/wire.js";
 import { maxRiderDebtOf, riderDebt } from "../riders/debt.js";
 import { writeAutoMessage } from "./messages.js";
@@ -454,12 +454,14 @@ export async function movePickup(trx: Trx, riderId: string, tripId: string, body
   if (meters > maxMeters) {
     throw new ApiError("invalid_request", `The pickup can be moved at most ${maxMeters} m; cancel and book again for another place.`, { reason: "pickup_move_too_far", details: [`maxMeters=${maxMeters}`, `meters=${meters}`] });
   }
+  // Only the server names a terminal (contract.json#airportPickup.trip), on a moved pickup as on a booking.
+  const pickup = await namedOnTrip(trx, update.pickup, trip.pickup as Place);
   const version = trip.version + 1;
   // The road and the arrival time were for the pickup before this move; the next ask or tick makes new ones. The trip's
   // count of Google calls (google_route_calls) stays, so its limit holds over all moves.
   await trx
     .updateTable("trips")
-    .set({ pickup: JSON.stringify(update.pickup), booked_pickup: JSON.stringify(booked), eta_route: null, eta: null, ...(line?.version === trip.version ? { route_polyline: line.polyline } : {}), version, updated_at: now })
+    .set({ pickup: JSON.stringify(pickup), booked_pickup: JSON.stringify(booked), eta_route: null, eta: null, ...(line?.version === trip.version ? { route_polyline: line.polyline } : {}), version, updated_at: now })
     .where("trip_id", "=", tripId)
     .execute();
   const updated = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();

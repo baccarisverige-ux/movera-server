@@ -106,6 +106,18 @@ export async function resolveAirportPlaces<T extends AirportPlace>(db: Executor,
   });
 }
 
+/**
+ * A pickup or drop-off of a booked trip that is sent again (a route change, a moved pickup). Exactly where the trip has it:
+ * it keeps the trip's terminal (the rider app sends no airportPointId then), also when that airport was changed since the
+ * booking. Any other place with airportPointId must be a real point (400 airport_point_invalid) and gets the server's
+ * label; a sent label alone is dropped.
+ */
+export async function namedOnTrip<T extends AirportPlace>(db: Executor, place: T, was: AirportPlace): Promise<T> {
+  const same = place.lat === was.lat && place.lng === was.lng && (place.airportPointId ?? was.airportPointId) === was.airportPointId;
+  if (!same || was.airportPointId === undefined || was.airportLabel === undefined) return (await resolveAirportPlaces(db, [place]))[0]!;
+  return { ...place, airportPointId: was.airportPointId, airportLabel: was.airportLabel };
+}
+
 /** Only a pickup or a drop-off can be a terminal (contract.json#airportPickup.trip): a stop keeps no label and no terminal id. */
 export function plainStops<T extends AirportPlace>(stops: T[]): T[] {
   return stops.map(({ airportLabel: _label, airportPointId: _point, ...stop }) => stop as T);
