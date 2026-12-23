@@ -6,11 +6,11 @@
       "out": "Failed for [email]"
     },
     {
-      "in": "Call +46 70 123 45 67 now",
+      "in": "Call +46 70 174 06 45 now",
       "out": "Call [phone] now"
     },
     {
-      "in": "phone=0701234567",
+      "in": "phone=0701740645",
       "out": "phone=[redacted]"
     },
     {
@@ -106,7 +106,7 @@
       "out": "host 192.168.10.12"
     },
     {
-      "in": "order 46701234567",
+      "in": "order 46701740645",
       "out": "order [phone]"
     },
     {
@@ -118,11 +118,11 @@
       "out": "Appelez le [phone]"
     },
     {
-      "in": "ring 0046701234567",
+      "in": "ring 0046701740645",
       "out": "ring [phone]"
     },
     {
-      "in": "+46 (0)70 123 45 67",
+      "in": "+46 (0)70 174 06 45",
       "out": "[phone]"
     },
     {
@@ -130,11 +130,11 @@
       "out": "tel=[redacted]"
     },
     {
-      "in": "msisdn: 46701234567",
+      "in": "msisdn: 46701740645",
       "out": "msisdn: [redacted]"
     },
     {
-      "in": "mobile: 0701234567",
+      "in": "mobile: 0701740645",
       "out": "mobile: [redacted]"
     },
     {
@@ -250,7 +250,7 @@
       "out": "adress=[redacted]"
     },
     {
-      "in": "telefon: 0701234567",
+      "in": "telefon: 0701740645",
       "out": "telefon: [redacted]"
     },
     {
@@ -270,7 +270,7 @@
       "out": "ring [phone]"
     },
     {
-      "in": "msisdn 46701234567",
+      "in": "msisdn 46701740645",
       "out": "msisdn [phone]"
     },
     {
@@ -378,7 +378,7 @@
       "out": "adress=[redacted]"
     },
     {
-      "in": "telefon: 0701234567",
+      "in": "telefon: 0701740645",
       "out": "telefon: [redacted]"
     },
     {
@@ -398,7 +398,7 @@
       "out": "ring [phone]"
     },
     {
-      "in": "msisdn 46701234567",
+      "in": "msisdn 46701740645",
       "out": "msisdn [phone]"
     },
     {
@@ -479,7 +479,7 @@
         },
         "lat": 59.3,
         "n": 3,
-        "note": "+46701234567"
+        "note": "+46701740645"
       },
       "out": {
         "riderName": "[redacted]",

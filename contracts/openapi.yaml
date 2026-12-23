@@ -1,11 +1,11 @@
-# Movera API v0.18.251 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.252 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.251
+  version: 0.18.252
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.251 in this folder; this file must agree with them.
+    v0.18.252 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.251
+  version: 0.18.252
   source: contract.json
 paths:
   /auth/otp/request:
@@ -1244,7 +1244,7 @@ paths:
         an Apple Pay or Google Pay ride without a saved agreement (walletAgreement) cannot take a price above what is held.
         On POST /trips/{tripId}/raise-price (only from an app that sends X-Contract-Version 0.18.245 or later) and on PATCH
         /trips/{tripId} with routeQuoteId. No bank is asked, nothing is counted as a refused card, and the price and the route
-        stay.'
+        stay. v0.18.252: also on POST /trips/{tripId}/reschedule to a dearer ride (bookLater.rider.changeCardHold).'
   /trips/{tripId}/route-quote:
     post:
       operationId: quoteRouteChange
@@ -2999,7 +2999,10 @@ paths:
         also sends a push to every push device of the callee that has no open trip stream (no SSE connection for that trip):
         kind call_ringing, data { tripId, callId }, deepLink movera://trips/{tripId}/call (rider) / movera-driver://trips/{tripId}/call
         (driver), not stored in GET /notifications, sent even with Rider.consents.rideUpdates false (a service message). The
-        app opens on the incoming-call sheet while the call still rings; a call that is no longer ringing shows nothing. iPhone
+        app opens on the incoming-call sheet while the call still rings; a call that is no longer ringing shows nothing. v0.18.252
+        (leading session 2026-12-23 01:29, L-RING-CLOCK-AHEAD; only added): data also carries occurredAt (when the call started
+        ringing, server clock, UTC) and serverTime (when the push was made). The app judges whether the call may still ring
+        from serverTime − occurredAt against ringSeconds, never from its own clock. Absent (an older server): as before. iPhone
         (apns tokens): owner Q79: a plain notification first (the text below); the real call screen (CallKit with a VoIP push)
         comes later (G13). During an answered call the microphone stays on with the screen locked: Android a microphone foreground
         service (FOREGROUND_SERVICE_MICROPHONE, type phoneCall / microphone) with a "Movera call" notification while the call
@@ -12037,7 +12040,8 @@ paths:
         is held: 402 conflict, reason wallet_no_higher_price, no raise. v0.18.245: HTTP 402, code conflict: an Apple Pay or
         Google Pay ride without a saved agreement (walletAgreement) cannot take a price above what is held. On POST /trips/{tripId}/raise-price
         (only from an app that sends X-Contract-Version 0.18.245 or later) and on PATCH /trips/{tripId} with routeQuoteId.
-        No bank is asked, nothing is counted as a refused card, and the price and the route stay.'
+        No bank is asked, nothing is counted as a refused card, and the price and the route stay. v0.18.252: also on POST
+        /trips/{tripId}/reschedule to a dearer ride (bookLater.rider.changeCardHold).'
       tags:
       - Rider · Booking
       x-actor:
@@ -18251,7 +18255,14 @@ paths:
         POST /driver/reservations/{tripId}/keep { keep }); Yes keeps it (rider told reservation_driver_found), No or no answer
         within changeAnswerMin (default 15) puts it back on the list (transition release, push reservation_changed) and the
         ride is planned again (bookLater.plan). Later → 409 conflict, reason change_too_late. Not a scheduled trip, or not
-        before pickup → 409 not_a_reservation.'
+        before pickup → 409 not_a_reservation. v0.18.252 (ANSWERS-D 2026-12-23 01:03, L-RESCHEDULE-HOLD; server 3ec2a145):
+        POST /trips/{tripId}/reschedule on a ride paid by card, Apple Pay or Google Pay: when the new price needs more on
+        the card than the ride holds, the server first holds the rest, as for a dearer route change or a raised offer (cardPayments.routeChangeHold).
+        Refused: 402 payment_declined; the bank wants a check: 402 payment_action_required (the same answers as a booking,
+        code conflict, decide by reason); an Apple Pay or Google Pay ride without a saved agreement: 402 wallet_no_higher_price
+        (cardPayments.errors); nothing changes. The same change sent again after the bank''s check finds its own waiting hold.
+        A change to a cheaper ride gives the extra hold back. A hold made again before pickup is for the price of that moment,
+        less the extra holds that last to the ride''s end.'
       tags:
       - Trips
       x-actor:
@@ -18284,6 +18295,18 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthenticated'
+        '402':
+          description: 'v0.18.252: a change to a dearer ride on a card ride: payment_declined | payment_action_required |
+            wallet_no_higher_price (code conflict; decide by reason); nothing changes.'
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -27707,7 +27730,9 @@ paths:
         off_session. A renewal the bank refuses because it wants the rider to confirm (authentication_required) sends her
         ONE push + bell notice per ride (kind card_confirm_needed, renewalConfirm texts, opens movera-rider://trips/{tripId});
         that renewal is NOT tried again blindly (the payment_failed alert renewal_refused is raised at once) and the server
-        waits for the rider (holdReconfirm); without her the end charges off-session as before.'
+        waits for the rider (holdReconfirm); without her the end charges off-session as before. v0.18.252 (owner decision
+        122, 2026-12-23): when that new hold is refused, cardPayments.renewalRefused applies: the rider is told at once, may
+        choose another card, and the ride becomes pay in the car 2 hours before pickup if no card holds it; never cancelled.'
       tags:
       - Rider · Payments
       x-actor:
@@ -33288,7 +33313,9 @@ components:
             (details cardHold:<amountMinor>, nothing held, nothing booked). The rider app shows holdShownTexts above the confirm
             button (booking), on an added stop and on a payment switch. v0.18.245: when Movera credit covers the whole price
             there is no reserve line: holdShownCredit is shown in its place. v0.18.247: on a payment switch the amount is
-            TripProjection.switchCardHold (cardPayments.switchCardHold).'
+            TripProjection.switchCardHold (cardPayments.switchCardHold). v0.18.252 (L-HOLD-SUM, ANSWERS-D 2026-12-23 01:22):
+            TripProjection.cardHold.amount is the sum of everything held on the card now: the main hold and the extra holds
+            (route change, raised offer, booked ride changed to a dearer one).'
         driverRefundTaken:
           allOf:
           - $ref: '#/components/schemas/Money'
@@ -33357,6 +33384,48 @@ components:
             smallest charge: the app shows holdShownCredit, never a reserve line) and on an older server (the app shows no
             amount and never works one out). Not in the driver''s or the admin''s view and not promised in stream events:
             the app reads GET /trips/{tripId} when the payment sheet opens and shows that number.'
+        callsOn:
+          type: boolean
+          description: 'v0.18.252 (L-CALLS-HIDDEN, JOBS-2026-12-23): optional TripProjection.callsOn (boolean) = CountryRules.calls.on
+            of the trip''s zone (inAppCalls.settings: the zone''s own country_rules, else the country standard, else the default
+            true), read each time the server builds the projection, for the rider and the driver: the trip read, the trip
+            stream and the answer of POST /offers/{offerId}/accept (a TripProjection). false: the apps hide the call button
+            on the ride screens and at the top of the chat, and POST /trips/{tripId}/call stays 403 forbidden, reason calls_off.
+            Absent (an older server): the apps do as before (the button inside the window; a calls_off answer shows ''Call
+            failed'').'
+        cardRenewal:
+          type: object
+          description: 'v0.18.252 (owner decision 122, 2026-12-23, row L-REHOLD-SILENT; contract first, H builds the server,
+            E the rider app, B the admin): a booked ride paid by card, Apple Pay or Google Pay whose ONE new hold before pickup
+            (holdRenewal, about 24 hours before) is refused by the bank is never cancelled. The rider is told at once and
+            may choose another card or wallet, or confirm the same card again; if no hold covers the ride 2 hours before pickup,
+            the server changes the ride to pay in the car, at the same price. Before this the refusal was silent (only the
+            admin alert renewal_refused). At payInCarAt, when no hold covers the ride: the server changes the trip''s payment
+            method to cash (pay in the car) at the same price: the same fare, lines, discount and wallet part; nothing is
+            charged to the card; the trip''s version + 1 and a trip event go out as for any change; cardRenewal.state becomes
+            moved_to_pay_in_car. ONE push + bell notice: kind card_renewal_pay_in_car, data { tripId }, opens movera-rider://trips/{tripId}.
+            methodLocked (never from a card method to pay in car) binds the rider, not this server change. The driver is told
+            as in driverNotice. The payment_failed alert renewal_refused stays for the admin.'
+          required:
+          - state
+          - payInCarAt
+          properties:
+            state:
+              type: string
+              enum:
+              - refused
+              - confirm_needed
+              - moved_to_pay_in_car
+              description: 'optional TripProjection.cardRenewal { state, payInCarAt } (rider and admin views, never the driver''s):
+                state refused (the bank refused the new hold), confirm_needed (the bank wants the rider to confirm, holdRenewal)
+                or moved_to_pay_in_car (the server changed the ride to pay in the car); payInCarAt = the pickup time less
+                2 hours. Absent while the ride''s hold is fine, and on every ride that is not a booked card ride. It goes
+                away when a new hold covers the ride (the rider''s change or confirm); moved_to_pay_in_car stays for the rest
+                of the ride.'
+            payInCarAt:
+              type: string
+              format: date-time
+              description: 'The pickup time less 2 hours: without a hold by then the ride becomes pay in the car.'
     DriverSilentAlert:
       type: object
       description: 'v0.7.0: documents the server''s alert of 2026-10-26: no position for 30 min with the rider on board; the
@@ -33721,7 +33790,9 @@ components:
             (details cardHold:<amountMinor>, nothing held, nothing booked). The rider app shows holdShownTexts above the confirm
             button (booking), on an added stop and on a payment switch. v0.18.245: when Movera credit covers the whole price
             there is no reserve line: holdShownCredit is shown in its place. v0.18.247: on a payment switch the amount is
-            TripProjection.switchCardHold (cardPayments.switchCardHold).'
+            TripProjection.switchCardHold (cardPayments.switchCardHold). v0.18.252 (L-HOLD-SUM, ANSWERS-D 2026-12-23 01:22):
+            TripProjection.cardHold.amount is the sum of everything held on the card now: the main hold and the extra holds
+            (route change, raised offer, booked ride changed to a dearer one).'
         cardDebt:
           allOf:
           - $ref: '#/components/schemas/Money'
@@ -33802,7 +33873,9 @@ components:
             (details cardHold:<amountMinor>, nothing held, nothing booked). The rider app shows holdShownTexts above the confirm
             button (booking), on an added stop and on a payment switch. v0.18.245: when Movera credit covers the whole price
             there is no reserve line: holdShownCredit is shown in its place. v0.18.247: on a payment switch the amount is
-            TripProjection.switchCardHold (cardPayments.switchCardHold).'
+            TripProjection.switchCardHold (cardPayments.switchCardHold). v0.18.252 (L-HOLD-SUM, ANSWERS-D 2026-12-23 01:22):
+            TripProjection.cardHold.amount is the sum of everything held on the card now: the main hold and the extra holds
+            (route change, raised offer, booked ride changed to a dearer one).'
     Rider:
       type: object
       required:
@@ -44834,7 +44907,10 @@ components:
             server refuses a hold higher than that with HTTP 409 conflict reason card_hold_changed (details cardHold:<amountMinor>,
             nothing held, nothing booked). The rider app shows holdShownTexts above the confirm button (booking), on an added
             stop and on a payment switch. v0.18.245: when Movera credit covers the whole price there is no reserve line: holdShownCredit
-            is shown in its place. v0.18.247: on a payment switch the amount is TripProjection.switchCardHold (cardPayments.switchCardHold).'
+            is shown in its place. v0.18.247: on a payment switch the amount is TripProjection.switchCardHold (cardPayments.switchCardHold).
+            v0.18.252 (L-HOLD-SUM, ANSWERS-D 2026-12-23 01:22): TripProjection.cardHold.amount is the sum of everything held
+            on the card now: the main hold and the extra holds (route change, raised offer, booked ride changed to a dearer
+            one).'
         walletAgreement:
           allOf:
           - $ref: '#/components/schemas/WalletAgreementAccept'
@@ -47606,15 +47682,15 @@ components:
         ("Your fleet has no approved car yet…"). no_vehicle: blocks_online: the fleet has a car that can be picked but this
         driver has none picked (fix: pick_vehicle). admin_check_waiting: waiting: a custom admin_check document not marked
         yet; status waiting_for_movera (no fix). vehicle_photos_needed: blocks_online: a car''s four photos are not all uploaded
-        and approved (fix: document, the first photo missing); text "Add 4 photos of your car". fleet_invitation: v0.18.5
-        (G2-D5.6): waiting: an owner invited this driver (invitationId, fleetName); actions accept_invitation and decline_invitation;
-        text texts.fleet_invitation; the line goes when he answers or it expires. email_not_verified: v0.18.76 (G30, owner
-        Q3 "show on sheet home screen as no verify"): the driver has an e-mail without emailVerifiedAt; no expiresAt; fix
-        verify_email (Account › E-mail, the code check with his address filled); the line goes once emailVerifiedAt is set.
-        Level (owner 2026-11-12 ~14:10, S2): blocks_online (red) with text texts.email_not_verified_approval ("needed for
-        approval") when his country''s OnboardingSettings.emailVerifiedForApproval is on and he was never active before (pending
-        or on_hold, or suspended without ever having been active; contract.json#emailVerified.neverActive), because Movera
-        cannot approve him until it is verified; otherwise due_soon (orange, still works) with text texts.email_not_verified.
+        and approved (fix: document, the first photo missing); text "Add 4 photos of your car" v0.18.252: also documentTypes,
+        every photo still to do (driverOnboarding.reminders.photosList).. fleet_invitation: v0.18.5 (G2-D5.6): waiting: an
+        owner invited this driver (invitationId, fleetName); actions accept_invitation and decline_invitation; text texts.fleet_invitation;
+        the line goes when he answers or it expires. email_not_verified: v0.18.76 (G30, owner Q3 "show on sheet home screen
+        as no verify"): the driver has an e-mail without emailVerifiedAt; no expiresAt; fix verify_email (Account › E-mail,
+        the code check with his address filled); the line goes once emailVerifiedAt is set. Level (owner 2026-11-12 ~14:10,
+        S2): blocks_online (red) with text texts.email_not_verified_approval ("needed for approval") when his country''s OnboardingSettings.emailVerifiedForApproval
+        is on and he was never active before (pending or on_hold, or suspended without ever having been active; contract.json#emailVerified.neverActive),
+        because Movera cannot approve him until it is verified; otherwise due_soon (orange, still works) with text texts.email_not_verified.
         Sent only to driver apps whose X-Contract-Version is 0.18.76 or higher (an older app would show an unknown line).
         The line itself never blocks going online: a red one is only sent to a driver who is not active yet.. owes_movera_over_limit:
         v0.18.84 (owner Q-S5-1 ''Both'' + 2026-11-13 14:54, contract.json#debtModel.driverOwes.homeLine): due_soon (orange
@@ -47728,6 +47804,16 @@ components:
           allOf:
           - $ref: '#/components/schemas/Money'
           description: 'v0.18.84: owes_movera_over_limit lines: his country''s owes-limit.'
+        documentTypes:
+          type: array
+          items:
+            $ref: '#/components/schemas/DocumentType'
+          description: 'v0.18.252 (L-PHOTOS-LIST-SERVER, JOBS-2026-12-23): optional DriverReminder.documentTypes (array of
+            document types), only on a vehicle_photos_needed line: every one of the car''s four photo types that still needs
+            a photo (none uploaded, rejected or expired; not the approved ones and not the ones in review), in the order of
+            the required list. documentType and fix.documentType stay the first of them, as before. An app that reads the
+            list names only the photos that are missing; an app that does not reads documentType as before. Absent (an older
+            server): the app does as before.'
     DriverReminderList:
       type: object
       description: 'v0.18.0 (owner items 2 and 3: "add on the home page sheet that reminder ! Dont copy it''s only example";
@@ -62136,7 +62222,9 @@ components:
         reason card_hold_changed (details cardHold:<amountMinor>, nothing held, nothing booked). The rider app shows holdShownTexts
         above the confirm button (booking), on an added stop and on a payment switch. v0.18.245: when Movera credit covers
         the whole price there is no reserve line: holdShownCredit is shown in its place. v0.18.247: on a payment switch the
-        amount is TripProjection.switchCardHold (cardPayments.switchCardHold).'
+        amount is TripProjection.switchCardHold (cardPayments.switchCardHold). v0.18.252 (L-HOLD-SUM, ANSWERS-D 2026-12-23
+        01:22): TripProjection.cardHold.amount is the sum of everything held on the card now: the main hold and the extra
+        holds (route change, raised offer, booked ride changed to a dearer one).'
       required:
       - amount
       properties:
