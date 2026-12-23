@@ -136,6 +136,11 @@ export async function placeCardHold(ex: Executor, trip: HoldInput, now: Date, po
     if (!own) throw badRequest("This card is not one of your saved cards.", "card_not_found");
   }
   const holdMinor = holdAmountOf(Math.max(0, trip.amountMinor), await holdPercentOf(ex, trip.zoneId));
+  // Fable L leftover: a "pi_" id names a finished bank check, which exists only for a hold; with nothing to hold there
+  // is none to adopt, so it is never written as the ride's card.
+  if (trip.paymentMethodId.startsWith("pi_") && (holdMinor <= 0 || !chargeable(trip.amountMinor, trip.currency))) {
+    throw badRequest("This card is not one of your saved cards.", "card_not_found");
+  }
   if (holdMinor <= 0) return null; // the wallet pays it all: nothing to hold
   // Payment audit 10: a card part under Stripe's smallest charge is never sent (Stripe would refuse it, and the rider would
   // read "declined" and be counted for the card block). Nothing is held; at the end Movera carries it (cardDebtSmall.ts).

@@ -1121,3 +1121,25 @@ describe("R9: waiting, a raise and what only grew around the ride part leave the
     await endedWith(tripId, method, discount, before);
   });
 });
+
+describe("the price-rise ask counts the discount (priceChangeAsk)", () => {
+  it("the discount she saw is gone at booking (same full price): asked like any rise; with her yes it books", async () => {
+    await driver.moveTo(PLACES.nearSergels);
+    const seen = await price("cash");
+    const discount = minor(seen["appliedDiscount"]?.["amount"]) ?? 0;
+    expect(discount, "setup: the discount is shown").toBeGreaterThan(0);
+    await sql`UPDATE promotions SET status = 'paused', paused_reason = 'admin' WHERE promotion_id = ${promotionId}`.execute(sim.db);
+    try {
+      const fresh = await price("cash");
+      expect(fresh["appliedDiscount"], "setup: the promotion stopped, no discount").toBeUndefined();
+      expect(minor(fresh["total"]), "setup: the same full price").toBe(minor(seen["total"]));
+      const asked = await book(fresh, "cash", NEW, { agreedQuoteId: seen["quoteId"] });
+      expect([asked.status, asked.body["reason"]], JSON.stringify(asked.body)).toEqual([409, "price_changed_ask"]);
+      const yes = await book(fresh, "cash", NEW, { agreedQuoteId: seen["quoteId"], priceAccepted: true });
+      expect(yes.status, JSON.stringify(yes.body)).toBe(201);
+      await rider.command(yes.body["tripId"] as string, "cancel", { reasonCode: "plans_changed" });
+    } finally {
+      await sql`UPDATE promotions SET status = 'running', paused_reason = NULL WHERE promotion_id = ${promotionId}`.execute(sim.db);
+    }
+  });
+});

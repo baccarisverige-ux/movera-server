@@ -1,7 +1,7 @@
 import { markRiderSeen } from "../riders/presence.js";
 import { dropUnusedSwitchHold, prepareSwitchHold, switchPaymentMethod } from "../payments/switchMethod.js";
 import { dropUnusedExtraHold, prepareExtraHold } from "../payments/extraHold.js";
-import { isCardMethod } from "../payments/cardZone.js";
+import { isPaidInApp } from "../payments/appMethods.js";
 import { wantsLegacyGeometry } from "../maps/routes.js";
 import { confirmUpgrade, upgradeQuote } from "./upgrade.js";
 import { appClientOf } from "../config/appUpdate.js";
@@ -147,7 +147,8 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     if (raw["payExtraInCar"] !== undefined || typeof raw["paymentMethod"] === "string") {
       const row = await readOwnTrip(deps.db, id, { actor: "rider", subjectId: who.subjectId });
       const wanted = raw["payExtraInCar"] !== undefined ? "cash" : String(raw["paymentMethod"]);
-      if (isCardMethod(row.payment_method) && wanted === "cash") {
+      // F 2026-12-23: Klarna, Revolut Pay and Link (paid in the app) are locked like card.
+      if (isPaidInApp(row.payment_method) && wanted === "cash") {
         throw badRequest("A ride paid by card, Apple Pay or Google Pay is always paid that way.", "payment_method_locked");
       }
     }
