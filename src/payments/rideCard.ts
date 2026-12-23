@@ -8,7 +8,7 @@ import { moneyText, type CurrencyCode } from "../rules/money.js";
 import { CARD_METHODS, cardSettingsOf, holdAmountOf, isCardMethod } from "./cardZone.js";
 import { cardPays, NO_HOLD_CHARGE_MS, noHoldFrom, paidEnd, settlesWithoutHold } from "./cardPays.js";
 import { CardDeclined, StripeRefused, STRIPE_CURRENCIES, chargeable, type CardIntent, type StripeApi, type StripeCardApi } from "./stripe.js";
-import { claimOp, noteFailure, noteSuccess, notBackedOff, plannedOp, stripeOnce, type OpAnswer } from "./cardOps.js";
+import { claimOp, noteFailure, noteSuccess, notBackedOff, plannedOp, recordOp, stripeOnce, type OpAnswer } from "./cardOps.js";
 import { queueCardRefund, queueRefundOn, sendQueuedRefunds } from "./cardRefund.js";
 import { alertOnce } from "./cardEvents.js";
 import "./cardSchema.js";
@@ -432,7 +432,7 @@ async function captureOnce(db: Db, card: StripeCardApi, key: string, ref: string
  * and key, never charges again after a refusal, and a new off-session charge has its own key per amount
  * (ride_extra:<trip>:<amount>). Fable 2 M1: a refund made while the card was held lowers what is taken.
  */
-export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, now: Date): Promise<"captured" | "released" | "debt" | "skipped"> {
+export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, now: Date, may: { charge: boolean } = { charge: true }): Promise<"captured" | "released" | "debt" | "skipped"> {
   // Null = nothing was held (settlesWithoutHold): the whole card part is charged off-session below.
   const intentId = trip.payment_intent_id;
   // A hold past its deadline (or cancelled by Stripe) captures nothing: the whole price is charged off-session.
@@ -542,7 +542,7 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
   }
   const rest = (await dueAgain()) - captured;
   // A rest under Stripe's smallest charge is never sent (cardDebtSmall.ts: Movera carries it).
-  if (chargeable(rest, trip.currency) && !refused && trip.payment_method_id && (await tripWalletOffSessionAllowed(db, trip.trip_id))) {
+  if (may.charge && chargeable(rest, trip.currency) && !refused && trip.payment_method_id && (await tripWalletOffSessionAllowed(db, trip.trip_id))) {
     const extra = await chargeOnceOp(db, card, `ride_extra:${trip.trip_id}:${rest}`, trip.trip_id, { amountMinor: rest, currency: trip.currency, customerId, paymentMethodId: trip.payment_method_id, metadata: { purpose: "ride_extra", tripId: trip.trip_id } }, now);
     if (extra.status === "done") {
       captured += rest;
@@ -823,6 +823,26 @@ async function releaseLeftExtras(db: Db, now: Date, limit: number): Promise<void
         ORDER BY h.created_at LIMIT ${limit} FOR UPDATE OF h SKIP LOCKED)`.execute(db);
 }
 
+/**
+ * L-7-DAYS: the off-session charge of a ride with nothing held got no answer from Stripe until the 7 days were over
+ * (NO_HOLD_CHARGE_MS), and nobody asked again. Stripe is now asked ONE thing: was it made? Made = the ride is paid by it.
+ * Not made = the charge is closed, so it is never sent late (F22 5D), and lateCardChecks tells the admin. No answer = asked
+ * again later. An hour after the 7 days, so a charge sent in the last minute is already in Stripe's search.
+ */
+async function closeUnansweredCharges(db: Db, card: StripeCardApi, now: Date, limit: number): Promise<void> {
+  const open = await db.selectFrom("card_ops as o").innerJoin("trips as t", "t.trip_id", "o.ref_id").select(["o.op_key", "t.trip_id"])
+    .where("o.kind", "=", "charge").where("o.status", "=", "pending").where(sql<boolean>`starts_with(o.op_key, 'ride_extra:')`)
+    .where("t.card_state", "is", null).where("t.payment_intent_id", "is", null).where("t.ended_at", "<", new Date(now.getTime() - NO_HOLD_CHARGE_MS - HOUR_MS))
+    .where(notBackedOff(sql<string>`t.trip_id`, now)).orderBy("o.created_at").limit(limit).execute();
+  await each(db, now, open, (o) => o.trip_id, async (o) => {
+    const found = await card.findIntentByOp(o.op_key);
+    await recordOp(db, o.op_key, found ? chargeAnswer(found) : null, now);
+    if (found?.status !== "succeeded") return false;
+    const trip = await db.selectFrom("trips").select(HELD_COLUMNS).where("trip_id", "=", o.trip_id).executeTakeFirstOrThrow();
+    return (await settleTrip(db, card, trip as HeldTrip, now, { charge: false })) !== "skipped";
+  });
+}
+
 /** F22 4A: a ride whose card is still held this long after its end gets ONE alert. */
 export const HELD_LATE_MS = 60 * 60 * 1000;
 /** F22 4A (ANSWERS-F 18:57): the alert's title (sv "En resas kortbetalning är inte klar", fr "Le paiement par carte d'une course n'est pas terminé"). */
@@ -903,6 +923,7 @@ export async function cardSweep(db: Db, now: Date, limit = 50): Promise<{ settle
   const from = await noHoldFrom(db); // only rides that ended after this rule was deployed; not known = none
   const bare = from === null ? [] : await db.selectFrom("trips").select([...HELD_COLUMNS, "payment_method", "card_state"]).where((eb) => eb.or([eb("status", "=", "completed"), eb("payment_status", "in", ["captured", "partially_refunded", "refunded"])])).where("card_state", "is", null).where("payment_intent_id", "is", null).where("payment_method", "in", [...CARD_METHODS]).where("ended_at", ">", new Date(Math.max(from.getTime(), now.getTime() - NO_HOLD_CHARGE_MS))).where(sql<boolean>`fare_minor - coalesce(wallet_applied_minor, 0) - refunded_minor > 0`).where(notBackedOff(sql<string>`trips.trip_id`, now)).orderBy("ended_at").limit(limit).execute();
   out.settled += await each(db, now, bare.filter((t) => settlesWithoutHold(t, now, from)), (t) => t.trip_id, async (trip) => (await settleTrip(db, card, trip as HeldTrip, now)) !== "skipped");
+  await closeUnansweredCharges(db, card, now, limit);
   await lateCardChecks(db, now, limit);
   // The same ride while it is going, once it has a driver: the card part is held as soon as there is one.
   await holdMissing(db, card, now, limit);

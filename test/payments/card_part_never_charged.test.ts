@@ -109,3 +109,56 @@ describe("5D: at the 7-day edge, one alert per ride whose card part never came i
     expect(await cardStillToCharge(sim.db, await trip(id), at(end, 3 * DAY))).toBe(true);
   });
 });
+
+describe("L-7-DAYS: the charge got no answer until the 7 days were over", () => {
+  const HOUR = 3_600_000;
+  const states = async (id: string) => (await sim.db.selectFrom("card_ops").select("status").where("ref_id", "=", id).where("kind", "=", "charge").execute()).map((o) => o.status);
+  /** Every charge of the 7 days has no answer; `made` = Stripe did make the first one. */
+  async function unanswered(made: boolean) {
+    const { id, end } = await bareRide();
+    const real = fake.card.charge;
+    let first = made;
+    fake.card.charge = async (i) => {
+      if (first) await real(i);
+      first = false;
+      throw new Error("no answer");
+    };
+    try {
+      await cardSweep(sim.db, at(end, MIN));
+    } finally {
+      fake.card.charge = real;
+    }
+    expect(await states(id), "setup").toEqual(["pending"]);
+    return { id, end };
+  }
+
+  it("Stripe did make it: the ride is paid by it, nothing is charged again, no alert, no debt", async () => {
+    const { id, end } = await unanswered(true);
+    await cardSweep(sim.db, at(end, 7 * DAY + 2 * HOUR));
+    expect([fake.totalPaid(), fake.ops("charge").length]).toEqual([3_000, 1]);
+    expect([(await trip(id)).card_state, Number((await trip(id)).card_captured_minor), await states(id)]).toEqual(["captured", 3_000, ["done"]]);
+    expect([await alerts(id), await debts(id)]).toEqual([[], []]);
+  });
+
+  it("Stripe never made it: closed and never sent late, no debt, and the admin gets the one alert", async () => {
+    const { id, end } = await unanswered(false);
+    await cardSweep(sim.db, at(end, 7 * DAY + 2 * HOUR));
+    await cardSweep(sim.db, at(end, 9 * DAY));
+    expect([fake.totalPaid(), await states(id), await debts(id), (await trip(id)).card_state]).toEqual([0, ["declined"], [], null]);
+    expect((await alerts(id)).map((a) => a.alert_key)).toEqual([`card_part_never_charged:${id}`]);
+  });
+
+  it("Stripe still does not answer: nothing is decided; asked again later", async () => {
+    const { id, end } = await unanswered(true);
+    const real = fake.card.findIntentByOp;
+    fake.card.findIntentByOp = async () => { throw new Error("no answer"); };
+    try {
+      await cardSweep(sim.db, at(end, 7 * DAY + 2 * HOUR));
+    } finally {
+      fake.card.findIntentByOp = real;
+    }
+    expect([await states(id), await alerts(id)]).toEqual([["pending"], []]);
+    await cardSweep(sim.db, at(end, 8 * DAY));
+    expect([(await trip(id)).card_state, fake.totalPaid()]).toEqual(["captured", 3_000]);
+  });
+});
