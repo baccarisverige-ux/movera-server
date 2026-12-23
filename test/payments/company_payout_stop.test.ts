@@ -455,7 +455,8 @@ describe("money earned in the company, when the driver leaves (owner 2026-10-29:
     expect((await release()).status).toBe(200);
     await transferRun(db(), later(MIN));
     expect((await payout(payoutId)).status).toBe("pending");
-    expect(await alerts()).toMatchObject([{ solved_at: null, detail: expect.stringMatching(/drives for the company/) }]);
+    // Supervisor NO on #482: the leaving's alert (same key) stays open while the company's money waits; either text is true.
+    expect(await alerts()).toMatchObject([{ solved_at: null, detail: expect.stringMatching(/drives for the company|left the company/) }]);
   });
 
   it("a blocked company and an erased account keep the driver in the company: the money waits", async () => {
@@ -562,10 +563,12 @@ describe("a driver who left: the company is paid outside and the payout is close
     await refused(payoutId, { reason: WHY }, 409, REASON);
     await inCompany(member, null);
     await release();
-    await refused(payoutId, { reason: WHY }, 409, "paid_by_card_transfer");
+    // Supervisor NO on #482 (2): after the release it is still the company's money: closed as paid to the company
+    // (before: 409 paid_by_card_transfer, the company could not be paid any more).
     sim.clock.now = later(5 * MIN);
     expect((await admin.post(`/admin/drivers/${member.id}/payout-hold`, { held: true, reason: "papers" })).status).toBe(200);
-    await refused(payoutId, { reason: WHY }, 409, "paid_by_card_transfer");
+    expect((await paid(payoutId)).status).toBe(200);
+    expect(await notices(payoutId)).toEqual([]);
   });
 });
 
