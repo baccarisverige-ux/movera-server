@@ -183,3 +183,34 @@ export async function cardRenewalOf(ex: Executor, trip: Pick<TripRow, "trip_id" 
   const check = refused.some((o) => (o.result as { declineCode?: string } | null)?.declineCode === "authentication_required");
   return { state: check ? "confirm_needed" : "refused", payInCarAt };
 }
+
+type RenewalRow = Pick<TripRow, "trip_id" | "kind" | "scheduled_at" | "card_state" | "hold_expires_at" | "payment_method">;
+/**
+ * Supervisor NO on decision 122: TripProjection.cardRenewal on a list page (GET /rider/trips, GET /admin/trips), the same
+ * answer as cardRenewalOf for each booked ride, in at most two reads for the whole page.
+ */
+export async function cardRenewalsOf(ex: Executor, rows: readonly RenewalRow[]): Promise<Map<string, { state: "refused" | "confirm_needed" | "moved_to_pay_in_car"; payInCarAt: string }>> {
+  const out = new Map<string, { state: "refused" | "confirm_needed" | "moved_to_pay_in_car"; payInCarAt: string }>();
+  const booked = rows.filter((r) => r.kind === "scheduled" && r.scheduled_at);
+  if (booked.length === 0) return out;
+  const ids = booked.map((r) => r.trip_id);
+  const [moves, refusals] = await Promise.all([
+    ex.selectFrom("trip_card_holds").select("trip_id").where("trip_id", "in", ids).where("change_id", "like", "to_car:%").execute(),
+    ex.selectFrom("card_ops").select(["ref_id", "op_key", "result"]).where("ref_id", "in", ids).where("kind", "=", "hold").where("status", "=", "declined").where("op_key", "like", "ride_hold:%").execute(),
+  ]);
+  const moved = new Set(moves.map((m) => m.trip_id));
+  for (const trip of booked) {
+    const payInCarAt = payInCarAtOf(trip.scheduled_at!).toISOString();
+    const onCard = CARD_METHODS.includes(trip.payment_method as never);
+    if (moved.has(trip.trip_id) && !onCard) { out.set(trip.trip_id, { state: "moved_to_pay_in_car", payInCarAt }); continue; }
+    if (trip.card_state !== "held" || !trip.hold_expires_at || !onCard) continue;
+    if (trip.hold_expires_at.getTime() >= trip.scheduled_at!.getTime() + 12 * 60 * 60 * 1000) continue;
+    const prefix = `ride_hold:${trip.trip_id}:${trip.hold_expires_at.getTime()}`;
+    const refused = refusals.filter((o) => o.ref_id === trip.trip_id && o.op_key.startsWith(prefix));
+    if (refused.length === 0) continue;
+    const check = refused.some((o) => (o.result as { declineCode?: string } | null)?.declineCode === "authentication_required");
+    out.set(trip.trip_id, { state: check ? "confirm_needed" : "refused", payInCarAt });
+  }
+  return out;
+}
+

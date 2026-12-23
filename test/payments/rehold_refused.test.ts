@@ -344,5 +344,20 @@ describe("decision 122: a refused new hold before pickup", () => {
       await owner.post(`/admin/promotions/${promotionId}/end`, { expectedVersion: p.body["version"] });
     }
   });
+
+  it("decision 122 repair: cardRenewal is on the booked-ride lists too (rider and admin, kind=scheduled), refused then moved", async () => {
+    const { id, pickup } = await booked(72);
+    refuse();
+    await sweep(at(pickup, 23));
+    const inList = async () => {
+      const mine = ((await rider.get("/rider/trips?kind=scheduled&limit=50")).body["items"] as Json[]).find((t) => t["tripId"] === id);
+      const admin = ((await sim.request("GET", "/admin/trips?kind=scheduled&limit=50", owner.token)).body["items"] as Json[]).find((t) => t["tripId"] === id);
+      return [mine?.["cardRenewal"], admin?.["cardRenewal"]];
+    };
+    const payInCarAt = at(pickup, 2).toISOString();
+    expect(await inList(), "refused").toEqual([{ state: "refused", payInCarAt }, { state: "refused", payInCarAt }]);
+    await sweep(at(pickup, 1.9));
+    expect(await inList(), "moved").toEqual([{ state: "moved_to_pay_in_car", payInCarAt }, { state: "moved_to_pay_in_car", payInCarAt }]);
+  });
 });
 

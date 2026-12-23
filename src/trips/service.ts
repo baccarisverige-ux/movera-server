@@ -9,7 +9,7 @@ import { appendTripEvent } from "../db/tripLog.js";
 import { checkPaymentMethod } from "./finish.js";
 import { cancelHoldQuietly, cardHoldAtBooking, placeCardHold, holdChanged, shownHoldPercentOf, type PlacedHold } from "../payments/rideCard.js";
 import { switchCardHoldOf } from "../payments/switchMethod.js";
-import { cardRenewalOf } from "../payments/reholdRefused.js";
+import { cardRenewalOf, cardRenewalsOf } from "../payments/reholdRefused.js";
 import { isCardRefusal } from "../payments/cardLimits.js";
 import { holdAmountOf, isCardMethod, laterRideRefuses } from "../payments/cardZone.js";
 import { extraHoldForChange, prepareRaiseHold, type PreparedExtra } from "../payments/extraHold.js";
@@ -703,8 +703,14 @@ export async function riderTrips(
   const last = page[page.length - 1];
   // v0.18.113 BQ-S13: each completed item carries callOpenUntil (call settings read once per zone of the page).
   const callSettings = new Map<string, Promise<CallSettings>>();
+  // Decision 122 repair (TripProjection.cardRenewal): on the list too, one read for the page.
+  const renewals = await cardRenewalsOf(ex, page);
   return {
-    items: await Promise.all(page.map((row) => withCallOpenUntil(ex, row, tripProjection(row, "rider"), callSettings))),
+    items: await Promise.all(page.map(async (row) => {
+      const item = await withCallOpenUntil(ex, row, tripProjection(row, "rider"), callSettings);
+      const renewal = renewals.get(row.trip_id);
+      return renewal ? { ...item, cardRenewal: renewal } : item;
+    })),
     nextCursor: rows.length > input.limit && last ? Buffer.from(`${last.created_at.toISOString()}|${last.trip_id}`).toString("base64url") : null,
   };
 }
