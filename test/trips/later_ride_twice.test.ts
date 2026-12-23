@@ -1,3 +1,4 @@
+import { setLaterRideCards } from "../../src/payments/cardZone.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { setCardStripe } from "../../src/payments/rideCard.js";
 import { cardFake } from "../payments/cardFake.js";
@@ -137,9 +138,15 @@ describe("one more car for the same time and place: anotherCar", () => {
   it("with a card: the second car has its own hold", async () => {
     const pm = `pm_card__${rider.id}`;
     const when = at(180);
-    await book({ when });
-    await book({ when, body: { paymentMethod: "card", paymentMethodId: pm, anotherCar: true } });
-    expect(await open()).toBe(2);
+    // 8c7971e1 (cardPayments.laterRides): a later ride takes a card only where later-ride cards are open.
+    setLaterRideCards(true);
+    try {
+      await book({ when });
+      await book({ when, body: { paymentMethod: "card", paymentMethodId: pm, anotherCar: true } });
+      expect(await open()).toBe(2);
+    } finally {
+      setLaterRideCards(false);
+    }
   });
 
   it("false is the same as nothing; another kind of value is refused", async () => {
