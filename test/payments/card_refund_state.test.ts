@@ -189,6 +189,58 @@ describe("Stripe could not give it back: she gets it another way", () => {
     expect((await sim.db.selectFrom("card_alerts").select("solved_at").where("trip_id", "=", id).executeTakeFirstOrThrow()).solved_at).not.toBeNull();
   });
 
+  // v0.18.254 (cardRefundFailedAdmin.givenBack, row L-REFUND-GIVEN-BY-HAND; leading Q42).
+  const givenBack = (failureId: string, body: Json = { note: "paid by Swish" }) => owner.post(`/admin/refunds/card-failed/${encodeURIComponent(failureId)}/given-back`, body);
+  const setMax = async (maxMinor: number | null) => {
+    await sim.db.deleteFrom("admin_approval_settings").execute();
+    if (maxMinor !== null) await sim.db.insertInto("admin_approval_settings").values({ id: 1, on_switch: true, max_minor: JSON.stringify({ SEK: maxMinor }), updated_at: sim.clock.now }).execute();
+  };
+  it("given back outside Movera: the admin says so; she is told sent, the row and its alert go, audited; a second press is 409 settled", async () => {
+    const id = await refusedRequest("charge_already_refunded");
+    const [item] = await failedList(id);
+    const res = await givenBack(item!["failureId"] as string);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toEqual({ failureId: item!["failureId"], tripId: id, amount: sek(8_000), givenBackAt: sim.clock.now.toISOString() });
+    expect(await mine(id)).toMatchObject([{ amount: sek(8_000), cardRefund: { state: "sent", sentAt: sim.clock.now.toISOString() } }]);
+    expect(await failedList(id)).toEqual([]);
+    expect((await sim.db.selectFrom("card_alerts").select("solved_at").where("trip_id", "=", id).executeTakeFirstOrThrow()).solved_at).not.toBeNull();
+    const audits = await sim.db.selectFrom("admin_audit").select(["action", "detail"]).where("target_id", "=", id).where("action", "=", "refund.given_back").execute();
+    expect(audits).toHaveLength(1);
+    expect(audits[0]!.detail).toMatchObject({ note: "paid by Swish" });
+    for (let i = 0; i < 3; i++) await sweep();
+    expect(fake.refunds, "never sent to the card again").toEqual([]);
+    const again = await givenBack(item!["failureId"] as string);
+    expect([again.status, again.body["reason"]]).toEqual([409, "card_refund_failure_settled"]);
+    expect([(await givenBack("no_such_failure")).status, (await givenBack("no_such_failure")).body["reason"]]).toEqual([404, "card_refund_failure_not_found"]);
+  });
+  it("given back after the admin let her choose: 409 settled, nothing changes", async () => {
+    const id = await refusedRequest("charge_disputed");
+    const [item] = await failedList(id);
+    expect((await owner.post(`/admin/refunds/card-failed/${encodeURIComponent(item!["failureId"])}/let-rider-choose`, { reason: "looked in Stripe" })).status).toBe(200);
+    const res = await givenBack(item!["failureId"] as string);
+    expect([res.status, res.body["reason"]]).toEqual([409, "card_refund_failure_settled"]);
+    expect(await mine(id)).toMatchObject([{ destination: null, cardRefund: { state: "failed" } }]);
+  });
+  it("counted once as money out (Q42): 80 kr under a 100 kr maximum runs at once (not 160); over the maximum it waits", async () => {
+    try {
+      await setMax(10_000);
+      const id = await refusedRequest("charge_already_refunded");
+      const [item] = await failedList(id);
+      const res = await givenBack(item!["failureId"] as string);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(await sim.db.selectFrom("approvals").select("approval_id").where("action", "=", "refund.given_back").execute()).toEqual([]);
+      const id2 = await refusedRequest("charge_already_refunded");
+      const [item2] = await failedList(id2);
+      await setMax(5_000); // after her refund was made: the given-back alone is over the maximum
+      const over = await givenBack(item2!["failureId"] as string);
+      expect(over.status, JSON.stringify(over.body)).not.toBe(200);
+      expect(await failedList(id2), "nothing changed while it waits").toHaveLength(1);
+      expect(await mine(id2)).toMatchObject([{ cardRefund: { state: "on_its_way" } }]);
+    } finally {
+      await setMax(null);
+    }
+  });
+
   it("refused because it was already given back outside the server: never hers to choose by itself", async () => {
     const id = await refusedRequest("charge_already_refunded");
     for (let i = 0; i < 3; i++) await sweep();
@@ -345,6 +397,13 @@ describe("card refunds that failed before this: a list, one button per row", () 
     expect((await list()).some((x) => x["failureId"] === o.failureId)).toBe(false);
     expect((await sim.db.selectFrom("admin_audit").select("action").where("target_id", "=", o.id).where("action", "=", "refund.let_rider_choose").execute())).toHaveLength(1);
     expect([(await press(o.failureId)).status, (await mine(o.id)).length]).toEqual([404, 1]);
+  });
+  it("given back, but Stripe says the card has it after all: 409 card_refund_sent, nothing changes", async () => {
+    const o = await old();
+    fake.refundStatuses.set(o.stripeId, "succeeded");
+    const res = await owner.post(`/admin/refunds/card-failed/${encodeURIComponent(o.failureId)}/given-back`, { note: "paid by Swish" });
+    expect([res.status, res.body["reason"]]).toEqual([409, "card_refund_sent"]);
+    expect(await sim.db.selectFrom("admin_audit").select("action").where("target_id", "=", o.id).where("action", "=", "refund.given_back").execute()).toEqual([]);
   });
   it("Stripe says the card has it: refused, nothing changes", async () => {
     const o = await old();

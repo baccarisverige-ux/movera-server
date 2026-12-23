@@ -1,7 +1,7 @@
 import { addTripNote, flagTrip, openTripCase, revealTripContact, tripNotes } from "./tripTools.js";
 import { needStripe, serverStripeStatus, type StripeApi } from "../payments/stripe.js";
 import { cardAdminRoutes, cardPaymentOf } from "./cardAdmin.js";
-import { checkCardRefundNotSent, failedCardRefunds, letRiderChoose } from "../payments/cardRefundOutcome.js";
+import { checkCardRefundNotSent, failedCardRefunds, givenBackCheck, letRiderChoose } from "../payments/cardRefundOutcome.js";
 import { cardServer } from "../payments/rideCard.js";
 import { listFeePayments, refundFeePayment, startFeePayment, StripeRefundBody } from "../riders/feeStripe.js";
 import { adminReceipt, resendReceipt } from "../trips/finish.js";
@@ -24,7 +24,7 @@ import { withDriverPosition } from "../trips/service.js";
 import { activeSendOf } from "../dispatch/radarSends.js";
 import { listAudit, listDrivers, listPayments, listRiders, listTrips, setDriverStatus, setRiderStatus, moderateRider } from "./lists.js";
 import { audit } from "./audit.js";
-import { adminAdjust, adminAssign, adminCancel, adminComplete, adminDriverBonus, adminNoShow, adminPinUnlock, adminRadarGroup, adminReassign, adminStopRadarZone, adminRefund, REFUND_REASON_CODES, adminTrip, markRefundPaid, nearbyDrivers, tripOffers } from "./trips.js";
+import { markGivenBack, adminAdjust, adminAssign, adminCancel, adminComplete, adminDriverBonus, adminNoShow, adminPinUnlock, adminRadarGroup, adminReassign, adminStopRadarZone, adminRefund, REFUND_REASON_CODES, adminTrip, markRefundPaid, nearbyDrivers, tripOffers } from "./trips.js";
 import { feeRefundGate, SecondFactorBody } from "./secondApproval.js";
 import { withSecondFactorFailures } from "./secondFactor.js";
 import { entriesForApp, withCardDebtView } from "../payments/cardDebtWallet.js";
@@ -233,6 +233,16 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
     const { reason } = parseBody(z.object({ reason: z.string().trim().min(1).max(1000) }), request.body ?? {});
     const run = await letRiderChoose(deps.db, cardServer(), who, failureId, reason, now());
     return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await run(trx) }))).body;
+  });
+
+  // v0.18.254 (cardRefundFailedAdmin.givenBack, row L-REFUND-GIVEN-BY-HAND): the money already reached her outside Movera.
+  app.post(`${API_PREFIX}/admin/refunds/card-failed/:failureId/given-back`, async (request, reply) => {
+    const who = await authenticateAdmin(request, guard, "finance.edit");
+    const { failureId } = parseBody(z.object({ failureId: z.string().regex(/^[A-Za-z0-9_:-]{1,300}$/) }), request.params);
+    const body = parseBody(z.object({ note: z.string().trim().min(1).max(1000), secondFactor: SecondFactorBody, approvalAware: z.boolean().optional() }), request.body ?? {});
+    const failure = await givenBackCheck(deps.db, cardServer(), who, failureId, now());
+    const result = await withSecondFactorFailures(deps.db, who.subjectId, request.ip, now(), () => runIdempotent(deps.db, idem(request, who), async (trx) => markGivenBack(trx, who, failure, clean(body), now())));
+    return reply.status(result.status).send(result.body);
   });
 
   app.get(`${API_PREFIX}/admin/trips/:tripId/notes`, async (request) => {
