@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.255",
+  "version": "0.18.258",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -4702,7 +4702,10 @@
       "minDelayMinutes": 10,
       "maxRaisePercent": 50,
       "reminderMinutes": 3
-    }
+    },
+    "walkToPickupOn": true,
+    "walkToPickupMaxMeters": 2000,
+    "topRatedRowOn": true
   },
   "realtime": {
     "envelope": [
@@ -11992,6 +11995,17 @@
     "driver": "No change: the driver app calls no share route and its document gets no shareTrip key; the car and plate the page shows are already on the trip. The driver's own share is a later job (owner Q5).",
     "admin": "Dispatch › Safety per zone (and the country standard): the 'Share trip link' card; the Dispatch publish writes the rider document's shareTrip { on }. Config › Features 'Share trip' is read-only with the line 'Set per zone in Dispatch › Safety'."
   },
+  "walkToPickup": {
+    "note": "v0.18.257 (WAY TO WALK; Owner decision 180 (Rules RULE0 point 22 and the pickup screen), leading session 2026-12-23 11:30; Rule 0; additive, optional; X-Api-Version stays 0.5.) On the rider's pickup screen, while the driver is on the way and the rider still has to walk to the pickup point, the app shows the way to walk as a line on the map and the walking minutes.",
+    "setting": "Per zone in the zone's rider document (rider_app_config; its own, else its country standard): RiderAppConfig.walkToPickup { on (boolean, default configDefaults.walkToPickupOn = true), maxMeters (integer 100-5000, default configDefaults.walkToPickupMaxMeters = 2000: the longest straight distance from the rider to the pickup point for which a way is shown) }, saved and published with PUT /admin/config/rider_app_config + POST /admin/config/rider_app_config/publish (settings.edit / settings.publish), like shareTrip. Absent (an older server or document): on, 2000. The admin card's words are the admin app's.",
+    "call": "GET /trips/{tripId}/pickup-walk?lat=<rider latitude>&lng=<rider longitude> (the trip's rider only; the rider's current point from the phone) → 200 PickupWalk { polyline (encoded polyline of the walking way from that point to TripProjection.pickup), distanceMeters, durationSeconds }. The server asks its routing provider for a walking route (no key in the app). Only in the pickup phase: trip status one of accepted, driver_to_pickup, arrived (the same list as onTrip.routeChange.beforePickupStatuses); not while searching. The app asks when the pickup screen opens and again after the rider moved more than 50 m, never more than once per 30 s.",
+    "refusals": "409 conflict, reason walk_to_pickup_off: the zone's walkToPickup.on is false. 409 conflict, reason walk_too_far: the straight distance from the point to the pickup is above walkToPickup.maxMeters. 409 invalid_transition, reason trip_not_live: the trip is not in its pickup phase (accepted, driver_to_pickup, arrived). 429 rate_limited, reason walk_too_soon: more than one call per 30 s for the trip; the Retry-After header carries retryAfterSeconds, the whole seconds to wait (as voucher_tries_limit; Error has no field of its own for it). 503 unavailable, reason walk_route_unavailable: the routing provider failed, has no key, or its budget is used up; never a straight-line guess in its place. Each refusal: the app shows no line and no minutes, nothing else.",
+    "app": "Rider app: the line in the walking style of the map and 'N min' from durationSeconds in the app's existing minutes format (no new words). No line when walkToPickup.on is false, the rider is farther than maxMeters, or any refusal. The driver app is not changed.",
+    "privacy": "The point is used for this one route and is not stored with the trip; it is never sent to the driver."
+  },
+  "topRatedRow": {
+    "rule": "v0.18.257 (TOP-RATED DRIVERS ROW; RULE0 point 22, Owner decision 180 (Rules RULE0 point 22 and the pickup screen), leading session 2026-12-23 11:30; Rule 0; additive, optional; X-Api-Version stays 0.5. No rating rule: decision 152 stays): RiderAppConfig.topRatedRow { on (boolean, default configDefaults.topRatedRowOn = true) }, per zone in the zone's rider document (rider_app_config), saved and published like walkToPickup. When the field is absent (an older server or document) it counts as on. While it is off the rider app hides the top-rated drivers row and its page; nothing else changes. The admin card's words are the admin app's."
+  },
   "driverTripHistory": {
     "note": "v0.18.124 (C10 / S21 / D18 empty driver history; owner G11 Q10 \"Load from server (Recommended)\" and full-audit Q9 \"Yes, on the server (Recommended)\", Rules decisions/driver-g11.md, audits/impact/findings-g18-g23-2026-11-17.md): the driver app's ride history is read from the server, so a reinstall or a new phone shows the same trips; the phone copy is only for offline. Additive; X-Api-Version stays 0.5; no migration; no admin setting; rider app and admin panel unchanged.",
     "endpoint": "GET /driver/trips?cursor&limit&status&from&to (driver bearer token): the caller's own ended trips, newest first (createdAt, then tripId), paged with the opaque nextCursor (null on the last page). limit 1-50, default 20 (above 50: 400 invalid_request). from / to (RFC 3339) bound createdAt, any past month; no lower limit on how far back.",
@@ -16426,6 +16440,18 @@
         "en": "The rest lowered what you owed for this ride.",
         "sv": "Resten minskade det du var skyldig för resan.",
         "fr": "Le reste a réduit ce que vous deviez pour cette course."
+      },
+      "method": {
+        "rule": "v0.18.258 (CRITICAL, L-REFUND-SAME-METHOD H4, decision 192; Rule 0; only added, optional; X-Api-Version stays 0.5): RiderRefund.paymentMethod (PaymentMethod, optional) = the method the ride was paid with, to which the card part of the refund goes back (card, apple_pay, google_pay, as the server knows it). Absent (an older server) = card, as today. The row's title: card (or absent, or any other value) keeps today's words (title above); apple_pay and google_pay use the words below with {method} = the brand name, never translated. The money path does not change: only the row's words.",
+        "title": {
+          "en": "{amount} refunded to {method}.",
+          "sv": "{amount} har återbetalats till {method}.",
+          "fr": "{amount} remboursés sur {method}."
+        },
+        "names": {
+          "apple_pay": "Apple Pay",
+          "google_pay": "Google Pay"
+        }
       }
     },
     "refundsBefore": "Replaced in v0.18.223 (Fable 2 M1; kept, Rule 21): Admin only (existing refund flow); the rider's card is refunded by Movera. The driver's share is taken back only when the admin ticks 'Take from driver': it is then a line on his next weekly payout (subtracted from the transfer); with no later payout it becomes a drivers.owes debt. Never a Stripe transfer reversal.",
@@ -18376,7 +18402,7 @@
       "line": "The part above the agreed price is one fare line, code delay (fareLines.rider), in fareLines, the complete preview, the finish, the receipt and the invoice. It is there only when it is above 0. Its VAT is the country's own rule (sellerDetails.invoice lineRules.delay); it must be set before mode on, or the invoice of such a ride answers 409 invoice_vat_rules_missing. v0.18.245: the VAT rule for the line `delay` cannot be removed while a zone of the country is On. Mode on is refused while the country has no rule for the line `delay`, or no invoice settings at all (settings.save). A ride with that line and no rule cannot get an invoice (409); this cannot arise while the rule above holds.",
       "promotion": "The discount stays the same amount; no new percent. (Advice, waits for the owner.)",
       "commission": "The zone's normal rule on the final price. (Advice, waits for the owner.)",
-      "routeChange": "A route change by the rider while the question is open closes it (state closed): the agreed price is then the new route's price. After an Accept, maxPrice moves by the same difference as the fare.",
+      "routeChange": "A route change by the rider while the question is open closes it (state closed): the agreed price is then the new route's price. After an Accept, maxPrice moves by the same difference as the fare. v0.18.256 (WORDS ONLY, leading session 2026-12-23 11:06; the same rule as longRide.price.max, owner: at most +50 %): after the Accept maxPrice moves by that difference, and never above agreedPrice + maxRaisePercent percent (agreedPrice after the change); a cheaper destination can therefore lower the highest price, never raise it past that limit.",
       "earlyEnd": "End the ride = the existing POST /trips/{tripId}/end-early: the driven part, never above the agreed price, no fee. The same after an Accept."
     },
     "payment": {
@@ -18836,5 +18862,9 @@
     "companyPay.stamp": "Each earnings entry written from this step on carries whom it is paid to: the company when the driver is a member and not its owner at that moment, else the driver; only card-ride money is stamped to the company: a pay-in-car ride (the driver holds the cash) and a payment to Movera are always the driver's own (his debt, Q40). A later correction of a ride (a refund taken back from the driver, a lost dispute) takes the stamp of that ride's entry. An entry written before this step stays unstamped (H's flag): it is NOT stamped by itself when this ships; it keeps today's way (one payout, not split) until it is stamped by hand after a count in production; a joining moment that cannot be known counts as the company's. An old mixed payout is never guessed. The stamp never changes after it is written.",
     "companyPay.companyPayout": "Release 1: one company payout per member, company, currency and week (Payout.driverId = the member, one memberLines row). Release 2: one per company, currency and week (Payout.driverId = the owner), lines per member in Payout.memberLines [{ driverId, driverName, amount, tripCount }] (Σ amount = Payout.amount). Its amount = the sum of the company entries. A member's pay-in-car money he still owes Movera stays HIS debt: the owes limit is per driver as today (leading Q40), only his own payout takes it, and the debt is shown per driver. A company payout below 0 is carried to its next payouts (owner rule 2026-11-12, as for a driver).",
     "companyPay.releases": "Two releases (L, 2026-12-23, H's plan). Release 1: the stamp and the split only, sending OFF; a company payout is then one per member, company and week (Payout.driverId = the member; its only memberLines row is that member); the server may ship only Payout.payee (memberView and ownerView may wait). Release 2, a later release of its own with the owner's own yes: company payouts grouped one per company, currency and week (Payout.driverId = the company owner) and the sending (sending). Each rule below says when it differs between the two."
+  },
+  "textsBefore0_18_256": {
+    "note": "Rule 21: texts of v0.18.255 changed in v0.18.256; the new text keeps the old one at its start.",
+    "longRide.price.routeChange": "A route change by the rider while the question is open closes it (state closed): the agreed price is then the new route's price. After an Accept, maxPrice moves by the same difference as the fare."
   }
 }
