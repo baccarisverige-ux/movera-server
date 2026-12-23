@@ -48,9 +48,9 @@ const MIN = 60_000;
 const later = (ms: number) => new Date(sim.clock.now.getTime() + ms);
 const account = (d: Driver, status: "pending" | "active" = "active") =>
   db().insertInto("driver_payout_accounts").values({ driver_id: d.id, account_id: `acct_cs_${d.id}`, status, created_at: sim.clock.now, updated_at: sim.clock.now }).onConflict((oc) => oc.column("driver_id").doUpdateSet({ status })).execute();
-async function pendingPayout(d: Driver, amountMinor = 5000, currency = "SEK"): Promise<string> {
+async function pendingPayout(d: Driver, amountMinor = 5000, currency = "SEK", on?: Date): Promise<string> {
   const payoutId = newId("pyt", sim.clock.now.getTime() + ++n);
-  const day = new Date(Date.UTC(2026, 0, 1 + n));
+  const day = on ?? new Date(Date.UTC(2026, 0, 1 + n));
   await db().insertInto("payouts").values({ payout_id: payoutId, driver_id: d.id, zone_id: "Z001", currency, amount_minor: amountMinor, lines: JSON.stringify([]), trip_count: 1, source: "manual", status: "pending", period_start: day, period_end: new Date(day.getTime() + 86_400_000), created_at: sim.clock.now }).execute();
   return payoutId;
 }
@@ -314,7 +314,7 @@ describe("money earned in the company, when the driver leaves (owner 2026-10-29:
     expect(res.status, JSON.stringify(res.body)).toBe(200);
   };
 
-  it("leaves with a payout waiting: nothing is sent, the hold is set, the alert stays open; an admin releases it: sent once", async () => {
+  it("leaves with a payout waiting: nothing is sent, the hold is set, the alert stays open; an admin releases it: the company's payout still waits (L-COMPANY-RELEASE-ALL)", async () => {
     await account(member);
     const payoutId = await pendingPayout(member);
     await transferRun(db(), sim.clock.now);
@@ -327,9 +327,24 @@ describe("money earned in the company, when the driver leaves (owner 2026-10-29:
     expect([open[0]!.solved_at, open[0]!.detail]).toEqual([null, expect.stringMatching(/left the company/)]);
     expect((await release()).status).toBe(200);
     for (const m of [3, 4]) await transferRun(db(), later(m * MIN));
-    expect(await payout(payoutId)).toEqual({ status: "paid", paid_by: "stripe_connect" });
-    expect(sent(payoutId)).toHaveLength(1);
-    expect((await alerts())[0]!.solved_at).not.toBeNull();
+    // Before L-COMPANY-RELEASE-ALL the release sent it to the driver; it is the company's money and keeps waiting.
+    expect(await payout(payoutId)).toEqual({ status: "pending", paid_by: null });
+    expect(sent(payoutId)).toEqual([]);
+  });
+
+  it("L-COMPANY-RELEASE-ALL: after the leaving, a release sends only the driver's own money; the company's share stays waiting", async () => {
+    await account(member);
+    const company = await pendingPayout(member, 5000);
+    const own = await pendingPayout(member, 3000, "SEK", new Date("2025-01-10T00:00:00Z")); // before the joining (LONG_AGO)
+    await leave();
+    expect((await release()).status).toBe(200);
+    for (const m of [3, 4]) await transferRun(db(), later(m * MIN));
+    expect(sent(own)).toHaveLength(1);
+    expect(sent(company)).toEqual([]);
+    expect((await payout(company)).status).toBe("pending");
+    // Mark as paid for the company's share stays refused to the driver.
+    const byHand = await admin.post(`/admin/payouts/${company}/paid`, {});
+    expect(byHand.status).toBeGreaterThanOrEqual(400);
   });
 
   it.each([
@@ -428,7 +443,8 @@ describe("a driver who left: the company is paid outside and the payout is close
   it.each(["active", "none"] as const)("bank %s: without a reason refused; with one it is paid, the driver gets no notice and the audit names the company; after the release only the other one is sent", async (bank) => {
     if (bank === "active") await account(member);
     const toCompany = await pendingPayout(member, 5000);
-    const own = await pendingPayout(member, 3000);
+    // The driver's own money: before the joining (L-COMPANY-RELEASE-ALL: money of the stay is never released to the driver).
+    const own = await pendingPayout(member, 3000, "SEK", new Date("2025-01-10T00:00:00Z"));
     await leave();
     await refused(toCompany, {}, 400, "reason_required");
     expect((await paid(toCompany, {})).body["details"]).toEqual(["company"]);
