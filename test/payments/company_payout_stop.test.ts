@@ -1103,4 +1103,21 @@ describe("second supervisor NO on #482: decided by the payout's own earnings, wi
     expect([res.status, res.body["reason"]]).toEqual([409, "holds_own_money"]);
     expect((await leavingAlert())?.solved_at).toBeNull();
   });
+
+  it("L NO on 591a3784: the admin does nothing that week: the weekly job closes TWO payouts, the company's (70,00) and his own (12,00), cut at the leaving; his own is sent", async () => {
+    await earn(7000, new Date(left.getTime() - HOUR));
+    await leave();
+    await release();
+    await earn(1200, new Date(left.getTime() + HOUR));
+    jobAt = new Date(left.getTime() + 15 * DAY);
+    await weekly();
+    const rows = await waiting();
+    expect(rows.map((p) => Number(p.amount_minor)).sort((a, b) => a - b)).toEqual([1200, 7000]);
+    await jobs(0);
+    const own = rows.find((p) => Number(p.amount_minor) === 1200)!;
+    const company = rows.find((p) => Number(p.amount_minor) === 7000)!;
+    expect(sent(own.payout_id)).toHaveLength(1);
+    expect(sent(company.payout_id)).toEqual([]);
+    expect((await markCompany(company.payout_id)).status).toBe(200);
+  });
 });
