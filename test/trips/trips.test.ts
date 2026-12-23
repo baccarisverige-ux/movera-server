@@ -112,7 +112,8 @@ describe("reading a trip", () => {
     const trip = (await book(await economyQuote())).json();
     const mine = await call(app, "GET", `/trips/${trip.tripId}`, rider);
     // route-eta-2026-12-01: the trip reads also carry the booked trip time (TripProjection.tripSeconds).
-    const read = { ...trip, tripSeconds: expect.any(Number) };
+    // v0.18.252 (inAppCalls.callsOn): and whether calls are on in the trip's zone (no country rules here: on).
+    const read = { ...trip, tripSeconds: expect.any(Number), callsOn: true };
     expect(mine.json()).toEqual(read);
     expect((await call(app, "GET", `/rides/${trip.tripId}`, rider)).json()).toEqual(read);
     expect((await call(app, "GET", `/trips/${trip.tripId}`, other)).json()).toMatchObject({ code: "not_found", reason: "trip_not_found" });
