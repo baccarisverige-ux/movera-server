@@ -35,7 +35,8 @@ const DRIVER_BELL_KINDS = [
 const AFTER_BACKFILL = ["bank_changed"];
 /** Push only (bell false): never in the list or the counts, so they need no group. */
 // v0.18.220 (contract.json#silentWhileOnline.push): + still_online, the one push to a driver who went silent while online.
-const PUSH_ONLY = ["new_offer", "call_ringing", "biometric_invite", "still_online"];
+// v0.18.246 (bookedRide.cancelledByBlock): + reservation_rider_blocked, to the rider, push only.
+const PUSH_ONLY = ["new_offer", "call_ringing", "biometric_invite", "still_online", "reservation_rider_blocked"];
 /** Rider-only kinds (rider notices never get a group). */
 // Fable security H3 (contract.json#cardPayments.holdRenewal): card_confirm_needed, the rider is asked to confirm a renewed hold.
 // v0.18.228 (contract.json#debtWallet.notices): card_debt_paid_by_credit, Movera credit paid a card debt.

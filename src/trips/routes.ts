@@ -330,7 +330,7 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     const who = await authenticate(request, guard, ["rider"]);
     const query = parseBody(ListQuery, request.query);
     const statuses = query.status === undefined ? undefined : Array.isArray(query.status) ? query.status : [query.status];
-    return riderTrips(deps.db, who.subjectId, { limit: query.limit, ...(query.cursor ? { cursor: query.cursor } : {}), ...(statuses ? { statuses } : {}), ...(query.kind ? { kind: query.kind } : {}), ...(query.from ? { from: query.from } : {}), ...(query.to ? { to: query.to } : {}) });
+    return riderTrips(deps.db, who.subjectId, { bookedOnly: who.limited === true, limit: query.limit, ...(query.cursor ? { cursor: query.cursor } : {}), ...(statuses ? { statuses } : {}), ...(query.kind ? { kind: query.kind } : {}), ...(query.from ? { from: query.from } : {}), ...(query.to ? { to: query.to } : {}) });
   });
 
   app.get(`${API_PREFIX}/rider/profile`, async (request) => {
