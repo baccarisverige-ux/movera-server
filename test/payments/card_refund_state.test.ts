@@ -213,6 +213,45 @@ describe("Stripe could not give it back: she gets it another way", () => {
     expect([again.status, again.body["reason"]]).toEqual([409, "card_refund_failure_settled"]);
     expect([(await givenBack("no_such_failure")).status, (await givenBack("no_such_failure")).body["reason"]]).toEqual([404, "card_refund_failure_not_found"]);
   });
+  // Row L-GIVEN-BACK-TWICE: money given back by hand and then by the card as well is never silent.
+  const paidTwice = async (id: string) => (await sim.db.selectFrom("card_alerts").select("alert_key").where("trip_id", "=", id).where("alert_key", "like", "refund_paid_twice:%").execute()).length;
+  async function chargeRefunded(id: string, refundedMinor: number) {
+    const r = await sim.db.selectFrom("trips").select(["payment_intent_id"]).where("trip_id", "=", id).executeTakeFirstOrThrow();
+    const { raw, header } = fake.signed({ id: `evt_cr_${++n}`, type: "charge.refunded", data: { object: { id: `ch_${id}`, object: "charge", payment_intent: r.payment_intent_id, amount: 20_000, amount_captured: 20_000, captured: true, amount_refunded: refundedMinor, currency: "sek" } } }, sim.clock.now);
+    const res = await sim.app.inject({ method: "POST", url: "/api/v1/webhooks/stripe", headers: { "stripe-signature": header, "content-type": "application/json" }, payload: raw });
+    expect(res.statusCode, res.body).toBe(200);
+  }
+  it("L-GIVEN-BACK-TWICE: given back, then Stripe says the card refund succeeded after all: alarm refund_paid_twice, once", async () => {
+    const id = await refusedRequest("charge_already_refunded");
+    const [item] = await failedList(id);
+    expect((await givenBack(item!["failureId"] as string)).status).toBe(200);
+    await stripeSays(id, "charge.refund.updated", "succeeded");
+    await stripeSays(id, "charge.refund.updated", "succeeded");
+    expect(await paidTwice(id)).toBe(1);
+  });
+  it("L-GIVEN-BACK-TWICE: given back, then the same amount refunded by hand in Stripe's dashboard: alarm refund_paid_twice", async () => {
+    const id = await refusedRequest("charge_already_refunded");
+    const [item] = await failedList(id);
+    expect((await givenBack(item!["failureId"] as string)).status).toBe(200);
+    await chargeRefunded(id, 8_000);
+    expect(await paidTwice(id)).toBe(1);
+  });
+  it("L-GIVEN-BACK-TWICE: refunded in Stripe's dashboard first (that IS the money given back), then marked: no paid-twice alarm", async () => {
+    const id = await refusedRequest("charge_already_refunded");
+    await chargeRefunded(id, 8_000);
+    const [item] = await failedList(id);
+    expect((await givenBack(item!["failureId"] as string)).status).toBe(200);
+    await chargeRefunded(id, 8_000); // Stripe sends the same charge again
+    expect(await paidTwice(id)).toBe(0);
+  });
+  it("L-GIVEN-BACK-TWICE: the audit line carries the amount and the currency", async () => {
+    const id = await refusedRequest("charge_already_refunded");
+    const [item] = await failedList(id);
+    expect((await givenBack(item!["failureId"] as string)).status).toBe(200);
+    const line = await sim.db.selectFrom("admin_audit").select("detail").where("target_id", "=", id).where("action", "=", "refund.given_back").executeTakeFirstOrThrow();
+    expect(line.detail).toMatchObject({ amountMinor: 8_000, currency: "SEK", note: "paid by Swish" });
+  });
+
   it("given back after the admin let her choose: 409 settled, nothing changes", async () => {
     const id = await refusedRequest("charge_disputed");
     const [item] = await failedList(id);
