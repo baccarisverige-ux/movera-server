@@ -1,4 +1,5 @@
 import { dropUnusedExtraHold } from "../payments/extraHold.js";
+import { withHoldSum } from "../payments/holdSum.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { adminCoversZone, authenticate, authenticateAdmin } from "../auth/guard.js";
@@ -131,7 +132,7 @@ export async function reservationRoutes(app: FastifyInstance, deps: ReservationD
     // L-RESCHEDULE-HOLD: the extra card hold first, with no transaction open; not recorded with the change = cancelled at once.
     const placed = await prepareReschedule(deps.db, who.subjectId, tripId, body, now(), request.headers["x-contract-version"]);
     try {
-      return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await rescheduleTrip(trx, who.subjectId, tripId, body, now(), request.headers["x-contract-version"], placed), "rider") }))).body;
+      return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await withHoldSum(trx, tripProjection(await rescheduleTrip(trx, who.subjectId, tripId, body, now(), request.headers["x-contract-version"], placed), "rider")) }))).body;
     } finally {
       await dropUnusedExtraHold(deps.db, placed);
     }

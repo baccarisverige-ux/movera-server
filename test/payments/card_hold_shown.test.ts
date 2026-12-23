@@ -73,6 +73,33 @@ describe("M1: the hold amount is shown before the rider confirms", () => {
     expect((await rider.get(`/trips/${ok.body["tripId"]}`)).body["cardHold"]).toEqual({ amount: quote.cardHold.amount });
   });
 
+  it("L-HOLD-SUM (v0.18.252): after a dearer route, every rider answer with a cardHold carries the SUM of the holds", async () => {
+    await cardOn(true);
+    const pm = await savedCard();
+    const quotes = await rider.quote({ categoryIds: ["economy"] });
+    const booked = await rider.post("/trips", { quoteId: quotes.body["quotes"][0].quoteId, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: "card", paymentMethodId: pm });
+    expect(booked.status, JSON.stringify(booked.body)).toBe(201);
+    const tripId = booked.body["tripId"] as string;
+    const held = Number((await db().selectFrom("trips").select("hold_amount_minor").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).hold_amount_minor);
+    const v = (await rider.get(`/trips/${tripId}`)).body["version"];
+    const rq = await rider.post(`/trips/${tripId}/route-quote`, { expectedVersion: v, dropoff: FAR, stops: [] });
+    expect(rq.status, JSON.stringify(rq.body)).toBe(201);
+    const extra = (rq.body["cardHold"] as { amount: { amountMinor: number } }).amount.amountMinor;
+    const changed = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, routeQuoteId: rq.body["routeQuoteId"] });
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+    const extras = await db().selectFrom("trip_card_holds").select("amount_minor").where("trip_id", "=", tripId).where("status", "=", "held").execute();
+    expect(extras.map((x) => Number(x.amount_minor)), "setup: one extra hold").toEqual([extra]);
+    const sum = { amount: { amountMinor: held + extra, currency: "SEK" } };
+    expect(changed.body["cardHold"], "PATCH /trips/{id}").toEqual(sum);
+    expect((await rider.get(`/trips/${tripId}`)).body["cardHold"], "GET /trips/{id}").toEqual(sum);
+    expect((await rider.get("/rider/trips/active")).body["cardHold"], "GET /rider/trips/active").toEqual(sum);
+    const listed = ((await rider.get("/rider/trips")).body["items"] as Array<Record<string, unknown>>).find((t) => t["tripId"] === tripId);
+    expect(listed?.["cardHold"], "GET /rider/trips").toEqual(sum);
+    const last = await db().selectFrom("trip_events").select("projection").where("trip_id", "=", tripId).orderBy("sequence", "desc").executeTakeFirstOrThrow();
+    expect((last.projection as Record<string, unknown>)["cardHold"], "the stream event").toEqual(sum);
+    expect(Number((await db().selectFrom("trips").select("hold_amount_minor").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).hold_amount_minor), "no money read changes").toBe(held);
+  });
+
   it("a dearer route change on a card ride names the extra amount it would hold", async () => {
     await cardOn(true);
     const pm = await savedCard();

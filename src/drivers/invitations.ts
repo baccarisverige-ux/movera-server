@@ -268,7 +268,7 @@ export async function requestJoin(trx: Trx, deps: InviteDeps, driverId: string, 
  * of this very fleet. An invitation nobody could accept is saved, tells nobody and runs out.
  */
 export async function inviteByPhone(trx: Trx, deps: InviteDeps, ownerId: string, body: { phone: string }, now: Date, later: SmsLater) {
-  if (!PHONE.test(body.phone)) throw badRequest("Send the phone number in international form, e.g. +46701234567.", "invalid_phone");
+  if (!PHONE.test(body.phone)) throw badRequest("Send the phone number in international form, e.g. +46701740674.", "invalid_phone");
   // BQ-FLEETCUR MF1: the fleet row first, then the drivers (one lock order).
   const fleet = await ownedFleet(trx, ownerId, true);
   const owner = await loadDriver(trx, ownerId, true);

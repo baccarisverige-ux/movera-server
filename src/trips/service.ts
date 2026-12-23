@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { withHoldSum } from "../payments/holdSum.js";
 import { namedOnTrip, resolveAirportPlaces } from "../airports/service.js";
 import { discountAllowsMethod, discountCanBeHeld, holdAtBooking, quoteDiscountMinor } from "../promotions/wire.js";
 import { maxRiderDebtOf, riderDebt } from "../riders/debt.js";
@@ -379,7 +380,7 @@ export async function getTrip(ex: Executor, tripId: string, who: MessageWho, now
   // Step 25 (Q34): an admin reads a trip (and its live events) only with trips.read and the trip's zone.
   assertAdminTripScope(who, trip, "trips.read");
   // v0.18.113 BQ-S13 (contract.json#inAppCalls.callOpenUntil): the call window after a completed drop-off.
-  const out = await withDriverPosition(ex, trip, await withCallOpenUntil(ex, trip, tripProjection(trip, who.actor, { now, routeLine: who.actor === "rider", leg: true })), now);
+  const out = await withDriverPosition(ex, trip, await withCallOpenUntil(ex, trip, await withHoldSum(ex, tripProjection(trip, who.actor, { now, routeLine: who.actor === "rider", leg: true }))), now);
   // v0.18.252 (inAppCalls.callsOn): the rider's and the driver's read say whether calls are on in the trip's zone.
   if (who.actor === "rider" || who.actor === "driver") Object.assign(out, await withCallsOn(ex, trip, {}));
   // Contract 0.18.247 (Fable 1): what a card would hold if she moved the ride to it now; her own read only.
@@ -707,7 +708,7 @@ export async function riderTrips(
   const renewals = await cardRenewalsOf(ex, page);
   return {
     items: await Promise.all(page.map(async (row) => {
-      const item = await withCallOpenUntil(ex, row, tripProjection(row, "rider"), callSettings);
+      const item = await withCallOpenUntil(ex, row, await withHoldSum(ex, tripProjection(row, "rider")), callSettings);
       const renewal = renewals.get(row.trip_id);
       return renewal ? { ...item, cardRenewal: renewal } : item;
     })),

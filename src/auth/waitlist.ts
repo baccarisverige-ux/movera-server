@@ -25,7 +25,7 @@ export async function joinWaitlist(
   client: { ip?: string | undefined },
   now: Date,
 ): Promise<WaitlistReceipt> {
-  if (!PHONE.test(input.phone)) throw badRequest("Send the phone number in international form, e.g. +46701234567.", "invalid_phone");
+  if (!PHONE.test(input.phone)) throw badRequest("Send the phone number in international form, e.g. +46701740674.", "invalid_phone");
   await db.transaction().execute(async (trx) => {
     if (client.ip !== undefined) {
       await sql`SELECT pg_advisory_xact_lock(hashtext(${`waitlist:${client.ip}`}))`.execute(trx);
