@@ -359,5 +359,42 @@ describe("decision 122: a refused new hold before pickup", () => {
     await sweep(at(pickup, 1.9));
     expect(await inList(), "moved").toEqual([{ state: "moved_to_pay_in_car", payInCarAt }, { state: "moved_to_pay_in_car", payInCarAt }]);
   });
+
+  it("decision 122 repair: after the move paymentStatus is empty (not authorized) and the live event carries cardRenewal; the driver's does not", async () => {
+    const { id, pickup } = await booked(72);
+    await db().updateTable("trips").set({ driver_id: driver.id }).where("trip_id", "=", id).execute();
+    expect((await rider.trip(id))["paymentStatus"], "setup: the card hold").toBe("authorized");
+    refuse();
+    await sweep(at(pickup, 23));
+    await sweep(at(pickup, 1.9));
+    expect((await rider.trip(id))["paymentStatus"] ?? null, "after the move").toBeNull();
+    const payInCarAt = at(pickup, 2).toISOString();
+    const lastOf = async (token: string) => {
+      const items = (await sim.request("GET", `/trips/${id}/events?after=0&limit=500`, token)).body["items"] as Json[];
+      return items.filter((e) => e["projection"]).at(-1)!["projection"] as Json;
+    };
+    const mine = await lastOf(rider.token);
+    expect([mine["paymentMethod"], mine["cardRenewal"]]).toEqual(["cash", { state: "moved_to_pay_in_car", payInCarAt }]);
+    expect(mine["paymentStatus"] ?? null).toBeNull();
+    expect((await lastOf(driver.token))["cardRenewal"], "never the driver's").toBeUndefined();
+  });
+
+  it("decision 122 repair: in a zone without pay in the car the first notice does not say 'Otherwise you pay in the car'", async () => {
+    await methods(["card"]);
+    try {
+      const { id, pickup } = await booked(72);
+      refuse();
+      await sweep(at(pickup, 23));
+      const n = await db().selectFrom("notifications").select(["body"]).where("trip_id", "=", id).where("kind", "=", "card_renewal_refused").executeTakeFirstOrThrow();
+      const t = words("card_renewal_refused");
+      // Her notice, in her language (sv): only the contract's first sentence, up to the time.
+      const car = t.body.sv.split("{time}")[1]!.replace(/^\.\s*/, "");
+      expect(car.length, "setup: the second sentence").toBeGreaterThan(5);
+      expect(n.body).not.toContain(car);
+      expect(n.body).toMatch(new RegExp("^" + t.body.sv.split("{time}")[0] + ".+\\.$"));
+    } finally {
+      await methods(["cash", "card"]);
+    }
+  });
 });
 

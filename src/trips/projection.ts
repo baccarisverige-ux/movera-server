@@ -137,6 +137,8 @@ export function hidePinFromDriver(out: Record<string, unknown>): Record<string, 
   hideReversalDetails(rest);
   // v0.18.89 §90 (priceDisplay.cancelPreview): the rider's cancel fee preview is the rider's and the admin's.
   delete rest["cancelPreview"];
+  // v0.18.252 (cardPayments.renewalRefused.state): cardRenewal is the rider's and the admin's, never the driver's.
+  delete rest["cardRenewal"];
   // What is held on the rider's card is the rider's and the admin's (contract.json#cardPayments.holdShown).
   delete rest["cardHold"];
   // v0.18.92: the lost-driver payment is admin only; the driver's moveraKeepsNow only on a paid end (the stored admin

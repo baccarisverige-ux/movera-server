@@ -63,13 +63,15 @@ async function tellDriver(db: Db, trip: { trip_id: string; zone_id: string; driv
 }
 
 /** One notice of this kind per ride, in her language, opening the ride (the row is written before the push goes). */
-async function tellOnce(db: Db, trip: RideRef, kind: RiderKind, data: Record<string, string>, now: Date, time?: Date): Promise<void> {
+async function tellOnce(db: Db, trip: RideRef, kind: RiderKind, data: Record<string, string>, now: Date, time?: Date, upToTime = false): Promise<void> {
   const sent = await db.selectFrom("notifications").select("notification_id").where("subject_id", "=", trip.rider_id).where("kind", "=", kind).where("trip_id", "=", trip.trip_id).executeTakeFirst();
   if (sent) return;
   const lang = await noticeLanguage(db, { actor: "rider", id: trip.rider_id }, trip.zone_id);
   const zone = time ? await db.selectFrom("zones").select("time_zone").where("zone_id", "=", trip.zone_id).executeTakeFirst() : undefined;
   const clock = time ? pickupTimeText(time, now, zone?.time_zone ?? "Europe/Stockholm", lang) : "";
-  const { texts: _texts, ...text } = noticeTexts(lang, (l) => ({ title: TEXTS[kind].title[l], body: TEXTS[kind].body[l].replace("{time}", clock) }));
+  // upToTime: the body only up to its first sentence ending at {time} (the contract's own words, the rest left out).
+  const bodyOf = (b: string) => (upToTime && b.includes("{time}.") ? b.slice(0, b.indexOf("{time}.") + "{time}.".length) : b);
+  const { texts: _texts, ...text } = noticeTexts(lang, (l) => ({ title: TEXTS[kind].title[l], body: bodyOf(TEXTS[kind].body[l]).replace("{time}", clock) }));
   await notify(db, { audience: "rider", subjectId: trip.rider_id, kind, ...text, deepLink: `movera-rider://trips/${trip.trip_id}`, tripId: trip.trip_id, data }, now);
 }
 
@@ -79,7 +81,10 @@ export async function tellHoldRefused(db: Db, trip: RideRef, now: Date): Promise
   if (ride?.kind !== "scheduled" || !ride.scheduled_at) return;
   const payInCarAt = payInCarAtOf(ride.scheduled_at);
   if (payInCarAt.getTime() <= now.getTime()) return; // the move tells her
-  await tellOnce(db, trip, "card_renewal_refused", { tripId: trip.trip_id, payInCarAt: payInCarAt.toISOString() }, now, payInCarAt);
+  // Supervisor NO on decision 122: a zone without pay in the car never moves the ride, so the notice does not say
+  // "Otherwise you pay in the car" (the first sentence of the contract's words only).
+  const noCar = (await paymentMethodProblem(db, trip.zone_id, "cash", ["cash"])) !== null;
+  await tellOnce(db, trip, "card_renewal_refused", { tripId: trip.trip_id, payInCarAt: payInCarAt.toISOString() }, now, payInCarAt, noCar);
 }
 
 /**
@@ -122,7 +127,10 @@ export async function moveRefusedToCar(db: Db, now: Date, limit: number): Promis
         }
         await trx.updateTable("trip_card_holds").set({ status: "to_release" }).where("trip_id", "=", trip.trip_id).where("status", "=", "held").execute();
         held = { driver_id: trip.driver_id, fare_minor: trip.fare_minor, currency: trip.currency };
-        await touchTrip(trx, trip, { payment_method: "cash", payment_method_id: null, card_state: null, payment_intent_id: null, hold_amount_minor: null, hold_expires_at: null }, now);
+        // Supervisor NO on decision 122: nothing is held any more, so no paymentStatus (not "authorized"); the live
+        // event carries cardRenewal like the reads (moved_to_pay_in_car).
+        const payInCarAt = payInCarAtOf(trip.scheduled_at!).toISOString();
+        await touchTrip(trx, trip, { payment_method: "cash", payment_method_id: null, card_state: null, payment_intent_id: null, hold_amount_minor: null, hold_expires_at: null, payment_status: null }, now, { cardRenewal: { state: "moved_to_pay_in_car", payInCarAt } });
         return true;
       });
       if (!done) continue;

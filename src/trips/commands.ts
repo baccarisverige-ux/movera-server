@@ -134,7 +134,8 @@ async function expireStaleRouteChange(trx: Trx, before: TripRow, now: Date): Pro
   await releaseRise(trx, { tripId: before.trip_id, toMinor: moveraDiscountOf(linesNow), now });
 }
 
-export async function touchTrip(trx: Trx, trip: TripRow, set: Updateable<TripsTable>, now: Date): Promise<TripRow> {
+/** eventExtra: fields the stored event projection carries besides the trip's own (read from other tables), e.g. cardRenewal. */
+export async function touchTrip(trx: Trx, trip: TripRow, set: Updateable<TripsTable>, now: Date, eventExtra: Record<string, unknown> = {}): Promise<TripRow> {
   const version = trip.version + 1;
   // v0.18.213 (contract.json#promotions.counting): as applyCommand, for a change that is not a lifecycle step.
   if (isTripStatus(trip.status) && !TERMINAL.has(trip.status)) await keepTripDiscount(trx, trip, set, now);
@@ -143,6 +144,6 @@ export async function touchTrip(trx: Trx, trip: TripRow, set: Updateable<TripsTa
   const updated = await trx.selectFrom("trips").selectAll().where("trip_id", "=", trip.trip_id).executeTakeFirstOrThrow();
   const sequence = Number(updated.sequence) + 1;
   const kind = isTripStatus(updated.status) && TERMINAL.has(updated.status) ? "payment_updated" : "trip_projection";
-  await appendTripEvent(trx, { tripId: trip.trip_id, kind, version, occurredAt: now, projection: tripProjection(updated, "admin", { forEvent: true, sequence }), reservations: listChange(trip.status, updated.status) });
+  await appendTripEvent(trx, { tripId: trip.trip_id, kind, version, occurredAt: now, projection: { ...tripProjection(updated, "admin", { forEvent: true, sequence }), ...eventExtra }, reservations: listChange(trip.status, updated.status) });
   return { ...updated, sequence: String(sequence) };
 }
