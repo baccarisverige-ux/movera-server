@@ -156,8 +156,8 @@ describe("promotions admin rules", () => {
     expect(promotionProblem({ ...base, audience: "everyone" })).toBeNull();
   });
 
-  it("look_defaults_black_blue, colours checked, designs carry a media id only", () => {
-    expect(LOOK_DEFAULTS).toEqual({ bandColour: "#000000", tagColour: "#2563EB" });
+  it("look_defaults_black_green, colours checked, designs carry a media id only", () => {
+    expect(LOOK_DEFAULTS).toEqual({ bandColour: "#000000", tagColour: "#347F54" });
     expect(promotionProblem({ ...base, tagColour: "blue" })).toBe("colour_invalid");
     expect(promotionProblem({ ...base, designs: [{ mediaId: "med_1" }] })).toBeNull();
     expect(promotionProblem({ ...base, designs: [{ mediaId: "med_1", url: "https://x/y.png" } as never] })).toBe("design_media_id_only");

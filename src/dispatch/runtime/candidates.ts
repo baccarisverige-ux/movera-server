@@ -13,6 +13,7 @@ import { isOldPosition, positionCounts } from "../../drivers/fixAge.js";
 
 import { zoneChecker } from "../../drivers/presence.js";
 import { dispatchKm, type Candidate, type DispatchDoc } from "../engine.js";
+import { radarLimitOf } from "../radarLimit.js";
 import { type Place, PICKUP_KMH, RADAR_LIST_MAX } from "./shared.js";
 import { driversWithCategoryOff } from "../../accounts/phoneData.js";
 import { NOT_HELD } from "../../reservations/view.js";
@@ -160,7 +161,7 @@ export async function poolRows(trx: Trx, trip: TripRow, doc: DispatchDoc | null,
     .selectFrom("drivers")
     .innerJoin("driver_locations", "driver_locations.driver_id", "drivers.driver_id")
     .leftJoin("vehicles", "vehicles.vehicle_id", "drivers.vehicle_id")
-    .select(["drivers.driver_id", "drivers.online_status", "drivers.category_ids", "drivers.zone_ids", "drivers.rating_sum", "drivers.rating_count", "drivers.last_free_at", "drivers.driving_since", "driver_locations.lat", "driver_locations.lng", "driver_locations.measured_at", "vehicles.category_ids as vehicle_category_ids", "vehicles.status as vehicle_status", "drivers.country", "drivers.account_type", "drivers.vehicle_id"])
+    .select(["drivers.driver_id", "drivers.online_status", "drivers.category_ids", "drivers.zone_ids", "drivers.rating_sum", "drivers.rating_count", "drivers.last_free_at", "drivers.driving_since", "driver_locations.lat", "driver_locations.lng", "driver_locations.measured_at", "driver_locations.moving", "vehicles.category_ids as vehicle_category_ids", "vehicles.status as vehicle_status", "drivers.country", "drivers.account_type", "drivers.vehicle_id"])
     .where("drivers.account_status", "=", "active")
     // Next trips (an offer to a driver who still has a rider) are a later round (owner decision 10): only free
     // (online) drivers get live offers. v0.18.33 (owner Q7): a booked ride within bookedNext.withinMin also reads the
@@ -282,6 +283,7 @@ export async function candidatesFrom(trx: Trx, trip: TripRow, now: Date, base: P
       ...facts.score(d.driver_id, d.rating_sum, d.rating_count),
       // v0.18.219 (contract.json#oldPositionOffers.oldPosition): in the pool only by the re-send rule; never a driver on a trip.
       ...(!next && isOldPosition(d.measured_at, now) ? { oldPosition: true } : {}),
+      ...(facts.radarFull(d.driver_id) ? { radarFull: true } : {}),
     };
     pool.candidates.push(candidate);
     pool.meta.set(d.driver_id, { ...metaOf(d.km), ...(candidate.oldPosition ? { oldPosition: true } : {}) });
@@ -293,13 +295,22 @@ export async function candidatesFrom(trx: Trx, trip: TripRow, now: Date, base: P
 const metaOf = (km: number) => ({ km, etaSeconds: Math.max(60, Math.round((km / PICKUP_KMH) * 3600)), meters: Math.round(km * 1000) });
 
 /** The per-driver checks of a round, each one query for all `drivers`. */
-async function roundFacts(trx: Trx, trip: TripRow, drivers: Array<{ driver_id: string; zone_ids: string[]; driving_since: Date | null; country: string | null; account_type: string | null; vehicle_id: string | null; km: number }>, now: Date, onTrip: Set<string> = new Set()) {
+async function roundFacts(trx: Trx, trip: TripRow, drivers: Array<{ driver_id: string; zone_ids: string[]; driving_since: Date | null; country: string | null; account_type: string | null; vehicle_id: string | null; km: number; moving: boolean; measured_at: Date }>, now: Date, onTrip: Set<string> = new Set()) {
   const ids = drivers.map((d) => d.driver_id);
   const out = new Set<string>();
+  const radarFull = new Set<string>();
   if (ids.length > 0) {
-    // A free driver holds at most one open Exclusive (§3.6) and at most RADAR_LIST_MAX open Radar offers.
+    // A free driver holds at most one open Exclusive (§3.6). Job 34 A3: and at most the zone's number of open Radar offers
+    // for what he is doing (radarLimit.ts): then no more Radar, an Exclusive as before. With the full list he gets nothing.
+    const app = (await liveDocument(trx, "driver_app_config", trip.zone_id))?.document;
+    const limit = new Map(drivers.map((d) => [d.driver_id, radarLimitOf(app, d.moving && !isOldPosition(d.measured_at, now))])); // an old position counts as stopped
+    for (const [id, max] of limit) if (max === 0) radarFull.add(id);
     const open = await trx.selectFrom("offers").select(["driver_id", sql<string>`count(*) FILTER (WHERE kind IN ('exclusive', 'assigned'))`.as("ex"), sql<string>`count(*) FILTER (WHERE kind = 'radar')`.as("radar")]).where("driver_id", "in", ids).where("status", "=", "open").groupBy("driver_id").execute();
-    for (const o of open) if (Number(o.ex) >= 1 || Number(o.radar) >= RADAR_LIST_MAX) out.add(o.driver_id);
+    for (const o of open) {
+      const max = limit.get(o.driver_id)!;
+      if (Number(o.ex) >= 1 || Number(o.radar) >= Math.max(max, RADAR_LIST_MAX)) out.add(o.driver_id);
+      else if (Number(o.radar) >= max) radarFull.add(o.driver_id);
+    }
     // v0.18.17: a booked ride he holds for later (scheduled, accepted) is not his current trip.
     // v0.18.33 (owner Q7): a driver on a trip who reaches this booked ride in time (onTripReach) is not left out for it.
     for (const id of await driversWithCurrentTrip(trx, ids)) if (!onTrip.has(id)) out.add(id);
@@ -331,6 +342,7 @@ async function roundFacts(trx: Trx, trip: TripRow, drivers: Array<{ driver_id: s
   const cancelOf = new Map(cancels.map((c) => [c.driver_id, Number(c.n)]));
   return {
     free: (id: string) => !out.has(id),
+    radarFull: (id: string) => radarFull.has(id),
     score: (id: string, ratingSum: number | string | null, ratingCount: number | string | null) => {
       const o = offerOf.get(id);
       return scoreInputs(performanceFromCounts(since, Number(o?.all ?? 0), Number(o?.took ?? 0), cancelOf.get(id) ?? 0, Number(ratingSum ?? 0), Number(ratingCount ?? 0)));

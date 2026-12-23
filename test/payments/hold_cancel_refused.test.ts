@@ -90,4 +90,14 @@ describe("supervisor NO on #478: the amount, and an end to the tries", () => {
     expect((await holdRow(pi)).status).toBe("taken_outside");
     expect(await alerts(pi)).toHaveLength(1);
   });
+  it("L-HOLD-TAKEN-NO-AMOUNT: Stripe does not say how much it took: the alert names no amount (never the hold's size)", async () => {
+    const pi = await queued();
+    const h = stripeHold(pi) as unknown as { status: string; amountMinor: number; amountReceivedMinor?: number };
+    h.status = "succeeded";
+    delete h.amountReceivedMinor;
+    await run();
+    const [alert] = await alerts(pi);
+    expect(alert?.detail).toContain("amount not known");
+    expect(alert?.detail).not.toMatch(/\d+,\d\d kr|in minor units/);
+  });
 });
