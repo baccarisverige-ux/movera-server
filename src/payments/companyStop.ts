@@ -27,8 +27,13 @@ export const companyMemberSql = (driverId: RawBuilder<unknown>) =>
  * joined (drivers.fleet_linked_at). The week of joining is mixed and waits; so does every payout when no joining time is
  * known. A held share follows its payout.
  */
+// L-COMPANY-PAY release 1 (0227): a split payout says whose money it is: the company's (payee_fleet_id) always waits,
+// sending to a company is off (no switch yet), also after the driver left; the driver's own goes as any other, also
+// while they are a member (the week of joining is cut at that moment). A payout from before the split: today's rule.
 export const companyPayoutSql = (payoutId: RawBuilder<unknown>) =>
-  sql<boolean>`EXISTS (SELECT 1 FROM payouts cp JOIN drivers cj ON cj.driver_id = cp.driver_id WHERE cp.payout_id = ${payoutId} AND (cp.period_end <= cj.fleet_linked_at) IS NOT TRUE AND ${companyMemberSql(sql.ref("cp.driver_id"))})`;
+  sql<boolean>`EXISTS (SELECT 1 FROM payouts cp JOIN drivers cj ON cj.driver_id = cp.driver_id WHERE cp.payout_id = ${payoutId} AND (
+    (cp.payee_split AND cp.payee_fleet_id IS NOT NULL)
+    OR (NOT cp.payee_split AND (cp.period_end <= cj.fleet_linked_at) IS NOT TRUE AND ${companyMemberSql(sql.ref("cp.driver_id"))})))`;
 
 export async function isCompanyPayout(ex: Executor, payoutId: string): Promise<boolean> {
   return (await sql<{ company: boolean }>`SELECT ${companyPayoutSql(sql`${payoutId}`)} AS company`.execute(ex)).rows[0]!.company;
@@ -186,6 +191,12 @@ export async function companyOfPayout(ex: Executor, payout: { driver_id: string;
   const stay = left.find((c) => c.at > payout.period_start);
   if (!stay || payout.period_end > stay.at || (stay.joinedAt && payout.period_start < stay.joinedAt)) throw new ApiError("conflict", "This payout also holds money the driver earned outside the company, before joining or after leaving: it is the driver's own, so it is not closed as paid to the company.", { reason: "holds_own_money" });
   return stay;
+}
+
+/** L-COMPANY-PAY release 1: the company a split payout belongs to, for "Mark as paid" to it outside. */
+export async function splitCompanyOf(ex: Executor, fleetId: string): Promise<LeftCompany> {
+  const f = await ex.selectFrom("fleets").select("name").where("fleet_id", "=", fleetId).executeTakeFirst();
+  return { fleetId, name: f?.name ?? null, joinedAt: null, at: new Date(0) };
 }
 
 /** DriverPayoutAccount.payoutPause: why the driver's payouts are paused; nothing when they are not. Never the admin's own words. */

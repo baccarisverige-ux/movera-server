@@ -110,6 +110,11 @@ const stampOf = (id: string) => db().selectFrom("earnings_entries").select(["pay
 const memberPayouts = () => db().selectFrom("payouts").select(["payout_id", "amount_minor", "payee_fleet_id", "payee_split"]).where("driver_id", "=", member.id).where("status", "=", "pending").orderBy("amount_minor").execute();
 const DAY = 86_400_000;
 
+// This file's own entries of earlier tests are not part of a later test's week: removed (the stop file only zeroes them).
+beforeEach(async () => {
+  await db().deleteFrom("earnings_entries").where("driver_id", "=", member.id).where("payout_id", "is", null).execute();
+});
+
 describe("release 1: the payee stamp", () => {
   it("a member's new entry is the company's; the owner's and a driver's without a company are their own", async () => {
     const a = await entry(member, 100, later(-DAY));
@@ -147,7 +152,8 @@ describe("release 1: the split (L-COMPANY-MIXED-WEEK), sending off", () => {
     expect(sent(rows[1]!.payout_id)).toEqual([]);
     expect((await payout(rows[1]!.payout_id)).status).toBe("pending");
     // Mark as paid of the company payout stays as today while the driver is a member: refused.
-    expect((await admin.post(`/admin/payouts/${rows[1]!.payout_id}/paid`, { reason: "x" })).status).toBe(409);
+    const mark = await admin.post(`/admin/payouts/${rows[1]!.payout_id}/paid`, { reason: "Paid the company by bank transfer" });
+    expect([mark.status, mark.body["reason"]], JSON.stringify(mark.body)).toEqual([409, REASON]);
   });
 
   it("old entries without a stamp keep today's way: one payout, not split, it waits", async () => {
@@ -162,5 +168,24 @@ describe("release 1: the split (L-COMPANY-MIXED-WEEK), sending off", () => {
     expect(rows.map((r) => [Number(r.amount_minor), r.payee_fleet_id, r.payee_split])).toEqual([[2000, null, false]]);
     for (const m of [0, 1]) await cardJobRun(db(), later(m * MIN));
     expect(sent(rows[0]!.payout_id)).toEqual([]);
+  });
+
+  it("after the leaving, the company's split payout is still the company's: never sent; Mark as paid needs a reason, names the company, tells the driver nothing", async () => {
+    await account(member);
+    await entry(member, 6000, later(-15 * DAY));
+    await db().transaction().execute((trx) => closePeriods(trx, sim.clock.now));
+    const [company] = await memberPayouts();
+    expect(company!.payee_fleet_id).toBe(fleetId);
+    await inCompany(member, null);
+    for (const m of [0, 1]) await cardJobRun(db(), later(m * MIN));
+    expect(sent(company!.payout_id)).toEqual([]);
+    const bare = await admin.post(`/admin/payouts/${company!.payout_id}/paid`, {});
+    expect([bare.status, bare.body["reason"]], JSON.stringify(bare.body)).toEqual([400, "reason_required"]);
+    const res = await admin.post(`/admin/payouts/${company!.payout_id}/paid`, { reason: "Paid the company by bank transfer" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const line = await db().selectFrom("admin_audit").select("detail").where("action", "=", "payout.paid").where("target_id", "=", company!.payout_id).executeTakeFirstOrThrow();
+    expect(line.detail).toMatchObject({ fleetId, reason: "Paid the company by bank transfer" });
+    const told = await db().selectFrom("notifications").select("data").where("subject_id", "=", member.id).where("kind", "=", "payout_sent").execute();
+    expect(told.filter((r) => JSON.stringify(r.data).includes(company!.payout_id))).toEqual([]);
   });
 });
