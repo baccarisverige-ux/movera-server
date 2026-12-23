@@ -14,11 +14,13 @@ import { windowOf } from "./time.js";
  * v0.18.213 draft (contract.json#promotions.admin; Fable §1 form steps 1-8, P7, P11-P14): create / change a promotion,
  * start, pause, end, change its budget. Fraud limits are REQUIRED on every promotion (cap per ride, rides per rider,
  * total budget); "everyone" without a budget is blocked; a promotion starts only with its name and rider text in the
- * three languages. Look: band BLACK, price tag BLUE #2563EB by default. Home designs store only the media id of the
+ * three languages. Look: band BLACK, price tag GREEN #347F54 by default (owner 2026-12-22; was BLUE #2563EB). Home designs store only the media id of the
  * Home cards upload (no own upload). Every save, start, pause, end and budget change is audited.
  */
 
-export const LOOK_DEFAULTS = { bandColour: "#000000", tagColour: "#2563EB" } as const;
+export const LOOK_DEFAULTS = { bandColour: "#000000", tagColour: "#347F54" } as const;
+/** The default before 2026-12-22: an older admin page still sends it, so it needs no colour right either. */
+const OLD_TAG_COLOUR = "#2563EB";
 const HEX = /^#[0-9A-Fa-f]{6}$/;
 const MEDIA_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const LANGS = ["sv", "en", "fr"] as const;
@@ -78,10 +80,12 @@ export function languagesMissing(p: { names: Partial<Names>; texts: Partial<Name
   return LANGS.filter((l) => (p.names[l] ?? "").trim() === "" || (p.texts[l] ?? "").trim() === "");
 }
 
-export function checkRoles(who: Who, input: PromotionInput): void {
+/** `now`: the promotion being edited. Its own colours, sent back or left out, need no colour right. */
+export function checkRoles(who: Who, input: PromotionInput, now?: { band_colour: string; tag_colour: string }): void {
   requireMay(who, "draft");
   if (input.audience === "everyone") requireMay(who, "everyone");
-  const colours = (input.bandColour ?? LOOK_DEFAULTS.bandColour).toUpperCase() !== LOOK_DEFAULTS.bandColour || (input.tagColour ?? LOOK_DEFAULTS.tagColour).toUpperCase() !== LOOK_DEFAULTS.tagColour;
+  const free = (colour: string | undefined, ...allowed: Array<string | undefined>) => colour === undefined || allowed.some((c) => c?.toUpperCase() === colour.toUpperCase());
+  const colours = !free(input.bandColour, LOOK_DEFAULTS.bandColour, now?.band_colour) || !free(input.tagColour, LOOK_DEFAULTS.tagColour, OLD_TAG_COLOUR, now?.tag_colour);
   if (colours) requireMay(who, "look");
 }
 
