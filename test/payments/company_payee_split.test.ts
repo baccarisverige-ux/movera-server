@@ -128,6 +128,14 @@ describe("release 1: the payee stamp", () => {
     ]);
   });
 
+  it("0.18.254 companyPay: a pay-in-car ride and a payment to Movera stay the member's own (his debt stays his, Q40)", async () => {
+    const cashId = newId("ern", sim.clock.now.getTime() + ++n);
+    await db().insertInto("earnings_entries").values({ entry_id: cashId, driver_id: member.id, trip_id: null, kind: "trip", currency: "SEK", amount_minor: 17000, gross_minor: 20000, commission_minor: 3000, cash_minor: 20000, payout_id: null, at: later(-DAY) }).execute();
+    const paidId = newId("ern", sim.clock.now.getTime() + ++n);
+    await db().insertInto("earnings_entries").values({ entry_id: paidId, driver_id: member.id, trip_id: null, kind: "paid_to_movera", currency: "SEK", amount_minor: 3000, gross_minor: null, commission_minor: null, cash_minor: null, payout_id: null, at: later(-DAY) }).execute();
+    expect([await stampOf(cashId), await stampOf(paidId)]).toEqual([{ payee_fleet_id: null, payee_stamped: true }, { payee_fleet_id: null, payee_stamped: true }]);
+  });
+
   it("a later correction of a ride follows that ride's payee, also after the leaving", async () => {
     const { tripId } = await (await sim.rider(0)).book();
     await entry(member, 4000, later(-2 * DAY), tripId);
