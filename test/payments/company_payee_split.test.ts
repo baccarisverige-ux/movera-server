@@ -4,6 +4,7 @@ import { closePeriods } from "../../src/admin/payouts.js";
 import { NET_PER_DRIVER } from "../../src/admin/driversOwing.js";
 import { netByDriver } from "../../src/drivers/owes.js";
 import { olderOwes } from "../../src/payments/connect.js";
+import { companyStopAlerts } from "../../src/payments/companyStop.js";
 import { newId } from "../../src/ids.js";
 import { cardJobRun } from "../../src/jobs/cardSweep.js";
 import { setCardStripe } from "../../src/payments/rideCard.js";
@@ -308,5 +309,50 @@ describe("release 1b, supervisor point 3: the company's money and debt are never
     await db().insertInto("earnings_entries").values({ entry_id: mixedId, driver_id: member.id, trip_id: null, kind: "trip", currency: "SEK", amount_minor: 19520, gross_minor: 24400, commission_minor: 4880, cash_minor: 19400, payout_id: null, at: later(-DAY) }).execute();
     expect(await net()).toBe(-3880);
     expect(await owingRow()).toEqual([-3880]);
+  });
+});
+
+describe("release 1b, supervisor point 5: company money never waits without an open alert", () => {
+  const openAlerts = async () => (await db().selectFrom("card_alerts").select(["alert_key", "title"]).where("driver_id", "=", member.id).where("solved_at", "is", null).execute()).map((a) => a.alert_key);
+  const companyWaits = async () => {
+    await db().transaction().execute((trx) => closePeriods(trx, sim.clock.now));
+    for (const m of [0, 1]) await cardJobRun(db(), later(m * MIN));
+    await companyStopAlerts(db(), later(2 * MIN));
+  };
+
+  it("(a) he leaves with the company's money (70,00) and a bigger cash debt of his own (100,00): an alert is open while it waits", async () => {
+    await account(member);
+    await add(member, "trip", 7000, later(-15 * DAY + 3_600_000)); // the company's card ride
+    await add(member, "trip", 10000, later(-15 * DAY + 7_200_000), { cash: 20000 }); // his own: he owes 100,00
+    expect((await member.post("/driver/fleet/leave", {})).status).toBe(200);
+    await companyWaits();
+    const company = await db().selectFrom("payouts").select(["payout_id", "status"]).where("driver_id", "=", member.id).where("payee_fleet_id", "=", fleetId).where("status", "=", "pending").execute();
+    expect(company).toHaveLength(1);
+    expect(sent(company[0]!.payout_id)).toEqual([]);
+    expect(await openAlerts()).toEqual([`company_payout_stop:${member.id}:${fleetId}`]);
+  });
+
+  it("(b) a card tip on a company ride after he left with nothing waiting: the tip is the company's and an alert opens", async () => {
+    await account(member);
+    const tripId = await aRide();
+    await add(member, "trip", 17000, later(-20 * DAY), { cash: 20000, tripId }); // his own cash ride, nothing for the company
+    expect((await member.post("/driver/fleet/leave", {})).status).toBe(200);
+    expect(await openAlerts()).toEqual([]);
+    const tip = await add(member, "tip", 1500, later(-15 * DAY + 3_600_000), { tripId });
+    expect((await stampOf(tip)).payee_fleet_id).toBe(fleetId);
+    await companyWaits();
+    expect(await openAlerts()).toEqual([`company_payout_stop:${member.id}:${fleetId}`]);
+  });
+
+  it("(c) a member becomes the owner: the company's money waiting with him is now his as owner and is sent; no alert", async () => {
+    await account(member);
+    const ride = await add(member, "trip", 7000, later(-15 * DAY + 3_600_000)); // stamped for the company while a member
+    await companyOwner(member);
+    await companyWaits();
+    const { payout_id } = await db().selectFrom("earnings_entries").select("payout_id").where("entry_id", "=", ride).executeTakeFirstOrThrow();
+    const payout = await db().selectFrom("payouts").select(["payout_id", "payee_fleet_id"]).where("payout_id", "=", payout_id!).executeTakeFirstOrThrow();
+    expect(payout.payee_fleet_id).toBe(fleetId);
+    expect(sent(payout.payout_id)).toHaveLength(1);
+    expect(await openAlerts()).toEqual([]);
   });
 });
