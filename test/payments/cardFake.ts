@@ -42,6 +42,8 @@ export function cardFake() {
     chargeRequiresAction: false,
     /** v0.18.228: the next N cancels fail with an outage. */
     cancelOutages: 0,
+    /** Like Stripe: a cancel of a hold already taken (succeeded) or cancelled is refused (400 payment_intent_unexpected_state). Opt-in. */
+    refuseCancelWhenDone: false,
     /** The next N reads of a PaymentIntent fail with an outage. */
     retrieveOutages: 0,
     /** v0.18.228: the decline code / advice code of a declined charge. */
@@ -147,6 +149,7 @@ export function cardFake() {
         throw noAnswer();
       }
       const h = holds.find((x) => x.id === id);
+      if (state.refuseCancelWhenDone && h && (h.status === "succeeded" || h.status === "canceled")) throw new StripeRefused("payment_intent_unexpected_state");
       if (h) h.status = "canceled";
     },
     async retrieveIntent(id) {
@@ -236,7 +239,7 @@ export function cardFake() {
     refundStatuses.clear();
     resets++;
     paid.clear();
-    Object.assign(state, { scheduleOutages: 0, scheduleRefusals: 0, scheduleLostAnswers: 0, declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeRequiresAction: false, cancelOutages: 0, retrieveOutages: 0, chargeDeclineCode: "card_declined", chargeAdviceCode: null, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, deleteOutages: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
+    Object.assign(state, { scheduleOutages: 0, scheduleRefusals: 0, scheduleLostAnswers: 0, declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeRequiresAction: false, cancelOutages: 0, refuseCancelWhenDone: false, retrieveOutages: 0, chargeDeclineCode: "card_declined", chargeAdviceCode: null, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, deleteOutages: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
     refusedTransferKeys.clear();
   };
   const totalPaid = () => [...paid.values()].reduce((a, b) => a + b, 0);
