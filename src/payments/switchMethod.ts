@@ -139,5 +139,7 @@ export async function switchPaymentMethod(trx: Trx, riderId: string, tripId: str
     await trx.updateTable("trip_card_holds").set({ status: "to_release" }).where("trip_id", "=", trip.trip_id).where("status", "=", "held").execute();
   }
   const fresh = await trx.selectFrom("trips").selectAll().where("trip_id", "=", trip.trip_id).executeTakeFirstOrThrow();
-  return touchTrip(trx, fresh, { payment_method: wanted }, now);
+  // Row L-METHOD-CARD-EMPTY-ID: with no hold (the wallet pays it all, or the card part is under Stripe's smallest charge)
+  // the card the rider chose is still the ride's card, as at booking (service.ts); a placed hold wrote it already.
+  return touchTrip(trx, fresh, { payment_method: wanted, ...(placed ? {} : { payment_method_id: body.paymentMethodId ?? fresh.payment_method_id }) }, now);
 }
