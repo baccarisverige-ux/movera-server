@@ -236,6 +236,7 @@ describe("a route change: the discount on the price is the one she gets", () => 
     await driverSaysYes(tripId);
     const trip = await rider.trip(tripId);
     expect(trip["routeChange"]["status"], "not made: it ends as run out").toBe("expired");
+    expect(trip["routeChange"]["answeredBy"], "the driver's yes ended it (the rider app's words key on it)").toBe("driver");
     expect([minor(trip["fare"]), lineOf(trip["fareLines"])], "the route and price she had").toEqual([full, discount]);
     expect(await totals(), "the rise is back").toEqual({ paid: before.paid, held: before.held + discount });
     // She asks again: the new price shows the discount fixed at boarding, and that is what she pays.
