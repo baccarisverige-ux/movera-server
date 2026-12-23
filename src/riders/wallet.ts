@@ -1,3 +1,4 @@
+import { isCardMethod } from "../payments/cardZone.js";
 import { lockRiderRow, settleFeesToWallet } from "./debt.js";
 import { sql } from "kysely";
 import { z } from "zod";
@@ -151,10 +152,15 @@ async function choicesOfTrip(ex: Executor, tripId: string, now: Date): Promise<{
 export async function riderRefunds(ex: Executor, riderId: string, now: Date) {
   const rows = await ex.selectFrom("refunds").selectAll().where("rider_id", "=", riderId).where("status", "=", "done").orderBy("created_at", "desc").limit(100).execute();
   const card = await cardRefundStates(ex, rows);
+  // v0.18.258 (cardPayments.refundDestinationCardRow.method, H4): a row going back to the card names the method the ride
+  // was paid with (card, apple_pay, google_pay); the money path is the same.
+  const toCard = [...new Set(rows.filter((r) => r.destination === "card").map((r) => r.trip_id))];
+  const methods = new Map((toCard.length ? await ex.selectFrom("trips").select(["trip_id", "payment_method"]).where("trip_id", "in", toCard).execute() : []).map((t) => [t.trip_id, t.payment_method]));
   const items = [];
   for (const r of rows) {
     const cardRefund = card.get(r.refund_id);
-    const view = { ...riderRefundView(r), ...(cardRefund ? { cardRefund } : {}) };
+    const method = r.destination === "card" ? methods.get(r.trip_id) : undefined;
+    const view = { ...riderRefundView(r), ...(cardRefund ? { cardRefund } : {}), ...(method && isCardMethod(method) ? { paymentMethod: method } : {}) };
     if ("choices" in view) view.choices = (await choicesOfTrip(ex, r.trip_id, now)).choices;
     items.push(view);
   }

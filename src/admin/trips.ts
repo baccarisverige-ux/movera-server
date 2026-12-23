@@ -430,7 +430,10 @@ export async function adminReverseNoShow(trx: Trx, who: Principal, tripId: strin
     // are flagged paidTwice (overpaid = what they took off) for the admin's Refund; the wallet gets the rest only.
     // Review of 2c918ac6 (1): only the succeeded payments go back by card (flagged); what a refunded or refund-pending
     // payment settled was not given back, so it goes to the wallet with the rest.
-    const byCard = (await cardPaidOfFees(trx, [fee.trip_id], undefined, ["succeeded"])).get(fee.trip_id) ?? 0;
+    // L-REFUND-SAME-METHOD H3: a payment that was NOT paid twice and is refunded at Stripe (refund_pending or refunded)
+    // gave the fee itself back by card already; counted as given back, so it never goes into the wallet too.
+    const backAtStripe = await trx.selectFrom("stripe_payments").select(sql<string>`coalesce(sum(amount_minor - overpaid_minor), 0)`.as("n")).where("purpose", "=", "rider_fee").where("ref_id", "=", fee.trip_id).where("status", "in", ["refund_pending", "refunded"]).where("paid_twice", "=", false).executeTakeFirst();
+    const byCard = ((await cardPaidOfFees(trx, [fee.trip_id], undefined, ["succeeded"])).get(fee.trip_id) ?? 0) + Number(backAtStripe?.n ?? 0);
     await flagCardPaymentsForRefund(trx, fee.trip_id);
     const toWallet = Math.max(0, Number(fee.amount_minor) - byCard);
     if (toWallet > 0) await creditWallet(trx, trip.rider_id, { amountMinor: toWallet, currency: fee.currency }, trip.trip_id, now);
