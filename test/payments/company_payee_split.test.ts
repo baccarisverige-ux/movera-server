@@ -266,3 +266,23 @@ describe("release 1a's code on release 1b's database (new index, old one gone, s
     }
   });
 });
+
+describe("L-COMPANY-PAY-MIXED-CORRECTION (in 0230 before it runs): a correction on a member's mixed ride is stamped like the ride", () => {
+  it("L's ride 244,00 (194,00 cash, 50,00 wallet), 40,00 taken back: the company's, with -31,80 his own (the cash share)", async () => {
+    await account(member);
+    const tripId = await aRide();
+    await db().deleteFrom("earnings_entries").where("trip_id", "=", tripId).execute();
+    await db().insertInto("earnings_entries").values({ entry_id: newId("ern", sim.clock.now.getTime() + ++n), driver_id: member.id, trip_id: tripId, kind: "trip", currency: "SEK", amount_minor: 19520, gross_minor: 24400, commission_minor: 4880, cash_minor: 19400, payout_id: null, at: later(-7_200_000) }).execute();
+    const back = await add(member, "adjustment", -4000, later(-3_600_000), { tripId });
+    const row = await db().selectFrom("earnings_entries").select(["payee_fleet_id", "earned_fleet_id", "own_net_minor", "payee_stamped"]).where("entry_id", "=", back).executeTakeFirstOrThrow();
+    expect(row).toEqual({ payee_fleet_id: fleetId, earned_fleet_id: fleetId, own_net_minor: -3180, payee_stamped: true });
+  });
+  it("a correction on a card ride of a member stays wholly the company's; on his all-cash ride wholly his own", async () => {
+    await account(member);
+    const card = await aRide();
+    await db().deleteFrom("earnings_entries").where("trip_id", "=", card).execute();
+    await add(member, "trip", 16000, later(-7_200_000), { tripId: card });
+    const back = await add(member, "adjustment", -4000, later(-3_600_000), { tripId: card });
+    expect(await db().selectFrom("earnings_entries").select(["payee_fleet_id", "own_net_minor"]).where("entry_id", "=", back).executeTakeFirstOrThrow()).toEqual({ payee_fleet_id: fleetId, own_net_minor: null });
+  });
+});
