@@ -267,6 +267,23 @@ describe("the customer", () => {
     expect(fake.ops("charge")).toHaveLength(1);
   });
 
+  it("two Pays at the same moment (the same key, and a second press with another key): ONE charge", async () => {
+    const { tripId, claimId } = await approvedClaim(30_000);
+    const key = newKey("pay");
+    const answers = await Promise.all([
+      rider.post(`/rider/cleaning-claims/${claimId}/pay`, {}, key),
+      rider.post(`/rider/cleaning-claims/${claimId}/pay`, {}, key),
+      rider.post(`/rider/cleaning-claims/${claimId}/pay`, {}),
+      rider.post(`/rider/cleaning-claims/${claimId}/pay`, {}),
+    ]);
+    // Each press is paid, already settled, or asked to try again in a moment; never a second charge.
+    for (const a of answers) expect([200, 409, 503]).toContain(a.status);
+    expect(answers.some((a) => a.status === 200 && a.body["state"] === "paid")).toBe(true);
+    expect(fake.ops("charge")).toHaveLength(1);
+    expect((await claimRow(claimId)).state).toBe("paid");
+    expect(await db().selectFrom("earnings_entries").select("entry_id").where("trip_id", "=", tripId).where("kind", "=", "cleaning_fee" as never).execute()).toHaveLength(1);
+  });
+
   it("the bank check: 402 with the intent id only; the secret from /rider/cards/intents; Pay again uses the waiting intent", async () => {
     const { claimId } = await approvedClaim(30_000);
     fake.state.chargeRequiresAction = true;
