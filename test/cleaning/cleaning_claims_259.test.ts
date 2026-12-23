@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cleaningClaimsProblem } from "../../src/cleaning/settings.js";
 import { payoutLines } from "../../src/admin/payouts.js";
 import { cardJobRun } from "../../src/jobs/cardSweep.js";
+import { cleaningClaimsJob } from "../../src/cleaning/service.js";
 import { setCardStripe } from "../../src/payments/rideCard.js";
 import { newKey, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 import { insertTrip } from "../support/seed.js";
@@ -317,6 +318,20 @@ describe("the customer", () => {
     expect(await db().selectFrom("card_alerts").select("alert_key").where("alert_key", "=", `cleaning_no_answer:${claimId}`).execute()).toHaveLength(0);
     expect(fake.ops("charge")).toHaveLength(1);
     expect((await finance.post(`/admin/cleaning-claims/${claimId}/refuse`, { note: "no" })).body["reason"]).toBe("cleaning_claim_settled");
+  });
+
+  it("L small: a refused claim with a finished charge leaves the job's repair list once its alert is raised (never blocks others)", async () => {
+    // A: refused while its charge went through (alerted, never booked). B: a normal stop after the charge.
+    const a = await stoppedAfterCharge();
+    await db().updateTable("cleaning_claims").set({ state: "refused" }).where("claim_id", "=", a.claimId).execute();
+    const b = await stoppedAfterCharge();
+    await db().updateTable("card_ops").set({ created_at: new Date(sim.clock.now.getTime() + 1000) }).where("ref_id", "=", b.claimId).execute();
+    // One claim per run: the first run raises A's alert, the second must reach B.
+    await cleaningClaimsJob(db(), fake.api.card!, sim.clock.now, 1);
+    expect(await db().selectFrom("card_alerts").select("alert_key").where("alert_key", "=", `cleaning_paid_after_refusal:${a.claimId}`).execute()).toHaveLength(1);
+    await cleaningClaimsJob(db(), fake.api.card!, sim.clock.now, 1);
+    expect((await claimRow(b.claimId)).state).toBe("paid");
+    expect((await claimRow(a.claimId)).state).toBe("refused");
   });
 
   it("L (3): a charge call still in flight: support's refuse waits (503, nothing changed); a dead one is closed first", async () => {
