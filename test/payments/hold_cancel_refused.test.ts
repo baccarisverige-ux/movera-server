@@ -67,3 +67,27 @@ describe("a refused hold cancel in the release queue", () => {
     expect((await holdRow(pi)).status).toBe("released");
   });
 });
+
+describe("supervisor NO on #478: the amount, and an end to the tries", () => {
+  it("the alert names the amount Stripe really took (amount_received), in money words", async () => {
+    const pi = await queued();
+    const h = stripeHold(pi) as { status: string; amountMinor: number; amountReceivedMinor?: number };
+    h.status = "succeeded";
+    h.amountReceivedMinor = 1234;
+    await run();
+    const [alert] = await alerts(pi);
+    expect(alert?.detail).toContain("12.34 kr");
+    expect(alert?.detail).not.toContain(String(h.amountMinor) + " ");
+  });
+  it("a hold taken outside leaves the queue: Stripe is asked once, never again, whatever the back-off", async () => {
+    const pi = await queued();
+    stripeHold(pi).status = "succeeded";
+    for (let i = 0; i < 4; i++) {
+      await run();
+      await db().deleteFrom("card_job_failures").execute(); // no back-off: only the end of the tries stops it
+    }
+    expect(fake.ops("cancel").filter((c) => c["id"] === pi)).toHaveLength(1);
+    expect((await holdRow(pi)).status).toBe("taken_outside");
+    expect(await alerts(pi)).toHaveLength(1);
+  });
+});
