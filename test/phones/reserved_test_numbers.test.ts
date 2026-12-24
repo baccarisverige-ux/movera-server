@@ -44,6 +44,6 @@ describe("L-TEST-PHONES-SHARED: written-out Swedish numbers are reserved test nu
 
   it("the reserved ranges are read right", () => {
     expect(["+46701740605", "+46701740699", "+46846500400", "+46846500449", "0046701740674"].every(reserved)).toBe(true);
-    expect(["+46701740604", "+46701740600", "+46846500450", "+46812345678", "+46701112233"].some(reserved)).toBe(false);
+    expect(["+46701740604", "+46701740600", "+46846500450", "+46812345678", "+46701112233"].every((n) => !reserved(n))).toBe(true);
   });
 });
