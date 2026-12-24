@@ -12,7 +12,7 @@ import { airportRoutes } from "./airports/routes.js";
 import { blockedPairRoutes } from "./blockedPairs/routes.js";
 import { bonusRoutes } from "./bonuses/routes.js";
 import { randomBytes, randomUUID } from "node:crypto";
-import Fastify, { type FastifyReply, type FastifyInstance, type FastifyError } from "fastify";
+import Fastify, { type FastifyReply, type FastifyRequest, type FastifyInstance, type FastifyError } from "fastify";
 import { sql } from "kysely";
 import { isDatabaseBusy, type Db } from "./db/db.js";
 import { API_VERSION, CONTRACT_VERSION } from "./contract/contract.js";
@@ -245,6 +245,16 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
   // B11: the general write limit (contract.json#rateLimit), before any route reads the body or the database.
   const unreadBody = registerWriteLimit(app, writeLimitsFrom(env), { jwtSecret: db !== undefined ? (env.JWT_SECRET ?? DEV_JWT_SECRET) : env.JWT_SECRET, db, defaultZoneId: env.DEFAULT_ZONE_ID, exemptPaths: env.MOVERA_ENV === "production" ? [] : SIGN_IN_PATHS, ...(clock ? { clock } : {}) });
 
+  // Small find 2026-12-24 08:20 (1): every 4xx writes one line with why: status, code, reason and the route's PATTERN.
+  // Codes only: never the real path (ids), the message, the details or the body (personal data).
+  const refuse = (request: FastifyRequest, reply: FastifyReply, error: ApiError) => {
+    const body = error.body(request.id);
+    if (error.status >= 400 && error.status < 500) {
+      request.log.info({ status: error.status, code: body.code, reason: body.reason ?? null, method: request.method, route: request.routeOptions.url ?? null }, "request refused");
+    }
+    return reply.status(error.status).send(body);
+  };
+
   app.setErrorHandler(async (thrown: FastifyError | ApiError, request, reply) => {
     // Q117 follow-up SF-2: a sign-in / refresh body that never parsed is counted on the address (429 when full).
     const error = unreadBody?.(request) ?? thrown;
@@ -254,19 +264,19 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
       if (request.method === "POST" && request.routeOptions.url === `${API_PREFIX}/trips`) {
         request.log.info({ status: error.status, code: error.code, reason: error.options.reason ?? null }, "booking refused");
       }
-      return reply.status(error.status).send(error.body(request.id));
+      return refuse(request, reply, error);
     }
     if (error.validation) {
-      return reply.status(400).send(badRequest(error.message, "invalid_body").body(request.id));
+      return refuse(request, reply, badRequest(error.message, "invalid_body"));
     }
     if (error.statusCode === 415 || error.code === "FST_ERR_CTP_INVALID_MEDIA_TYPE") {
-      return reply.status(400).send(badRequest("Send application/json.", "unsupported_media_type").body(request.id));
+      return refuse(request, reply, badRequest("Send application/json.", "unsupported_media_type"));
     }
     if (error.code === "FST_ERR_CTP_INVALID_JSON_BODY" || error.code === "FST_ERR_CTP_EMPTY_JSON_BODY" || error.statusCode === 400) {
-      return reply.status(400).send(badRequest("The body is not valid JSON.", "invalid_json").body(request.id));
+      return refuse(request, reply, badRequest("The body is not valid JSON.", "invalid_json"));
     }
     if (error.statusCode === 413) {
-      return reply.status(400).send(badRequest("The body is too large.", "body_too_large").body(request.id));
+      return refuse(request, reply, badRequest("The body is too large.", "body_too_large"));
     }
     // Job 1 (fix plan R22): an overloaded database is not a bug: 503 server_busy, retry in a moment (contract.json#errors).
     if (isDatabaseBusy(error)) {
@@ -292,7 +302,7 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
       : notFound();
     // v0.18.116 §94 (supervisor SF-4): a share path that matches no route (an over-long token) is not cached or indexed either.
     if (isSharePath(request.url)) setShareHeaders(reply);
-    return reply.status(404).send(error.body(request.id));
+    return refuse(request, reply, error);
   });
 
   app.addHook("preClose", async () => closeAllStreams(app));
