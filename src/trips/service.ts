@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { withHoldSum } from "../payments/holdSum.js";
 import { namedOnTrip, resolveAirportPlaces } from "../airports/service.js";
 import { discountAllowsMethod, discountCanBeHeld, holdAtBooking, quoteDiscountMinor } from "../promotions/wire.js";
-import { maxRiderDebtOf, riderDebt } from "../riders/debt.js";
+import { refuseCashOverDebt, riderDebt } from "../riders/debt.js";
 import { writeAutoMessage } from "./messages.js";
 import { checkOpenBookedCap, checkWindow, planBookedRide } from "../reservations/service.js";
 import { LIST_HELD } from "../reservations/view.js";
@@ -11,6 +11,7 @@ import { checkPaymentMethod } from "./finish.js";
 import { cancelHoldQuietly, cardHoldAtBooking, placeCardHold, holdChanged, shownHoldPercentOf, type PlacedHold } from "../payments/rideCard.js";
 import { switchCardHoldOf } from "../payments/switchMethod.js";
 import { cardRenewalOf, cardRenewalsOf } from "../payments/reholdRefused.js";
+import { payInCarUntilOf } from "../payments/bookedToCar.js";
 import { isCardRefusal } from "../payments/cardLimits.js";
 import { holdAmountOf, isCardMethod, laterRideRefuses } from "../payments/cardZone.js";
 import { extraHoldForChange, prepareRaiseHold, type PreparedExtra } from "../payments/extraHold.js";
@@ -270,13 +271,7 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   // rider's debt in the trip's currency is at or above the country's Max rider debt is refused; card, Apple Pay and wallet
   // bookings stay allowed (the debt is added to that payment). Checked only here: fees of rides already running are saved.
   const debt = await riderDebt(trx, riderId, quote.currency);
-  if (debt > 0 && body.paymentMethod === "cash") {
-    const country = (await trx.selectFrom("zones").select("country").where("zone_id", "=", quote.zone_id).executeTakeFirstOrThrow()).country;
-    const max = await maxRiderDebtOf(trx, country, quote.currency);
-    if (max !== null && debt >= max.amountMinor) {
-      throw new ApiError("conflict", "Trips paid in the car are paused until your unpaid fees are paid.", { reason: "rider_debt_above_max", details: [`debt:${debt} ${quote.currency}`, `max:${max.amountMinor} ${quote.currency}`] });
-    }
-  }
+  if (body.paymentMethod === "cash") await refuseCashOverDebt(trx, { riderId, zoneId: quote.zone_id, currency: quote.currency }, debt);
   const tripId = newId("trp", now.getTime());
   const driverEarnings = Number(quote.driver_earnings_minor);
   // v0.8.0 (contract.json#bookingSnapshot): the trip keeps every rule of booking time; v0.18.8 also the zone's PIN switch.
@@ -385,9 +380,11 @@ export async function getTrip(ex: Executor, tripId: string, who: MessageWho, now
   if (who.actor === "rider" || who.actor === "driver") Object.assign(out, await withCallsOn(ex, trip, {}));
   // Contract 0.18.247 (Fable 1): what a card would hold if she moved the ride to it now; her own read only.
   const hold = who.actor === "rider" ? await switchCardHoldOf(ex, trip) : null;
+  // Contract 0.18.277 (cardPayments.bookedToPayInCar): until when she may change the ride to pay in the car; her own read only.
+  const inCarUntil = who.actor === "rider" ? await payInCarUntilOf(ex, trip, now) : null;
   // Contract 0.18.252 (owner decision 122): a booked card ride whose new hold was refused; rider and admin, never the driver.
   const renewal = who.actor === "rider" || who.actor === "admin" ? await cardRenewalOf(ex, trip) : null;
-  return { ...out, ...(hold ? { switchCardHold: { amount: hold } } : {}), ...(renewal ? { cardRenewal: renewal } : {}) };
+  return { ...out, ...(hold ? { switchCardHold: { amount: hold } } : {}), ...(inCarUntil ? { payInCarUntil: inCarUntil.toISOString() } : {}), ...(renewal ? { cardRenewal: renewal } : {}) };
 }
 
 /**
@@ -504,7 +501,7 @@ export async function movePickup(trx: Trx, riderId: string, tripId: string, body
  */
 export const RAISE_HOLD_SINCE = "0.18.245";
 export const asksRaiseHold = (contractVersion: unknown): boolean => contractAtLeast(contractVersion, RAISE_HOLD_SINCE);
-type RaiseBody = { expectedVersion: number; increase: { amountMinor: number; currency: string } };
+type RaiseBody = { expectedVersion: number; increase: { amountMinor: number; currency: string }; /** Contract 0.18.277: a new wallet sheet's pm_ (bookedDearerWallet). */ paymentMethodId?: string };
 
 /** What a raise makes of the price, or why it is not allowed (contract.json#dispatch.raisePrice). */
 async function raisedPrice(ex: Executor, trip: TripRow, body: RaiseBody) {
@@ -540,7 +537,7 @@ export async function prepareRaise(db: Db, riderId: string, tripId: string, body
     if (error instanceof ApiError) return null;
     throw error;
   }
-  return prepareRaiseHold(db, trip, to.fareMinor, to.lines, now);
+  return prepareRaiseHold(db, trip, to.fareMinor, to.lines, now, body.paymentMethodId);
 }
 
 /**

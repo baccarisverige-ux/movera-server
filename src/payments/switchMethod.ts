@@ -4,7 +4,8 @@ import type { TripRow } from "../db/tripLog.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { expectVersion, lockOwnTrip, readOwnTrip, touchTrip } from "../trips/commands.js";
 import { checkPaymentMethod } from "../trips/finish.js";
-import { holdAmountOf, isCardMethod } from "./cardZone.js";
+import { changeToPayInCar, OWN_TO_CAR, payInCarUntilOf } from "./bookedToCar.js";
+import { holdAmountOf, isCardMethod, laterRideRefuses } from "./cardZone.js";
 import { isPaidInApp } from "./appMethods.js";
 import { cardPays } from "./cardPays.js";
 import { cancelHoldQuietly, holdChanged, placeCardHold, recordCardHold, renewalRefusals, shownHoldPercentOf, type PlacedHold } from "./rideCard.js";
@@ -19,6 +20,7 @@ import "./cardSchema.js";
  *     request is the same hold). Refused = 402 payment_declined, 3-D Secure = 402 payment_action_required; the ride
  *     keeps its old method. On success the trip's method, card and hold change; the old holds are released by the card job.
  *   - to cash: never from card / apple_pay / google_pay / an app method (400 payment_method_locked, routes.ts); from the wallet: allowed.
+ *     Contract 0.18.277: a ride booked for later by card / apple_pay / google_pay may, until 2 h before pickup (bookedToCar.ts).
  * The same method and card again: nothing changes. An ended ride cannot switch (409 invalid_transition).
  * Fable 2 M10: the hold is placed by prepareSwitchHold with NO transaction open and no row lock; the transaction then
  * locks the trip, checks its version is still the one the hold was priced on, and records it. A hold whose transaction
@@ -51,6 +53,15 @@ async function switchesOf(ex: Executor, tripId: string): Promise<number> {
   const row = await ex.selectFrom("trip_card_holds").select((eb) => eb.fn.countAll<string>().as("n")).where("trip_id", "=", tripId).where("change_id", "like", "switch:%").executeTakeFirstOrThrow();
   return Number(row.n);
 }
+/**
+ * No card hold is placed any more: MAX_SWITCHES moves to another card while one is held. Contract 0.18.277: a booked ride's
+ * moves from the card to pay in the car count too, so going to and fro never makes a pile of holds; live rides as before.
+ */
+async function atSwitchLimit(ex: Executor, trip: TripRow): Promise<boolean> {
+  const own = Number((await ex.selectFrom("trip_card_holds").select((eb) => eb.fn.countAll<string>().as("n")).where("trip_id", "=", trip.trip_id).where("change_id", "like", `${OWN_TO_CAR}%`).executeTakeFirstOrThrow()).n);
+  if (trip.card_state !== "held" && own === 0) return false;
+  return own + (await switchesOf(ex, trip.trip_id)) >= MAX_SWITCHES;
+}
 const limitReached = () => new ApiError("conflict", "The payment method of this ride cannot be changed again.", { reason: "payment_switch_limit" });
 
 const holdFor = (trip: TripRow, percent: number): number => (chargeable(cardPays(trip), trip.currency) ? holdAmountOf(cardPays(trip), percent) : 0);
@@ -58,14 +69,14 @@ const holdFor = (trip: TripRow, percent: number): number => (chargeable(cardPays
 /**
  * TripProjection.switchCardHold (contract 0.18.247, Fable 1): what a move to card, Apple Pay or Google Pay would hold now, the
  * same for each of them. Null when the ride has ended, the zone has no card, no switch is possible (the limit; a ride booked
- * for later is paid in the car), or nothing would be held.
+ * for later while cardPayments.laterRides is closed), or nothing would be held.
  */
 export async function switchCardHoldOf(ex: Executor, trip: TripRow): Promise<{ amountMinor: number; currency: string } | null> {
-  if (trip.ended_at !== null || (trip.kind === "scheduled" && !isCardMethod(trip.payment_method))) return null;
+  if (trip.ended_at !== null || laterRideRefuses({ kind: trip.kind, has: trip.payment_method }, "card")) return null;
   const percent = await shownHoldPercentOf(ex, trip.zone_id);
   if (percent === null) return null;
   const amountMinor = holdFor(trip, percent);
-  if (amountMinor <= 0 || (trip.card_state === "held" && (await switchesOf(ex, trip.trip_id)) >= MAX_SWITCHES)) return null;
+  if (amountMinor <= 0 || (await atSwitchLimit(ex, trip))) return null;
   return { amountMinor, currency: trip.currency };
 }
 
@@ -78,7 +89,7 @@ export async function prepareSwitchHold(db: Db, riderId: string, tripId: string,
   const reconfirm = (sameMethod(trip, body) || reconfirmAdopt(trip, body)) && (await needsReconfirm(db, trip, now));
   if (sameMethod(trip, body) && !reconfirm) return null;
   await checkPaymentMethod(db, trip.zone_id, body.paymentMethod, supported, { ride: { kind: trip.kind, has: trip.payment_method } });
-  if (!reconfirm && trip.card_state === "held" && (await switchesOf(db, trip.trip_id)) >= MAX_SWITCHES) throw limitReached();
+  if (!reconfirm && (await atSwitchLimit(db, trip))) throw limitReached();
   // As at booking (holdShown): never more than she saw, and asked before the bank is.
   const shown = body.cardHoldShown;
   const percent = shown ? await shownHoldPercentOf(db, trip.zone_id) : null;
@@ -122,6 +133,7 @@ export async function switchPaymentMethod(trx: Trx, riderId: string, tripId: str
   if (sameMethod(trip, body) && !reconfirm) return trip;
   if (trip.ended_at !== null) throw new ApiError("invalid_transition", "This ride has ended.", { reason: "trip_ended" });
   if (wanted === "cash") {
+    if ((await payInCarUntilOf(trx, trip, now)) !== null) return changeToPayInCar(trx, trip, now);
     // F 2026-12-23: Klarna, Revolut Pay and Link (paid in the app) are locked like card.
     if (isPaidInApp(trip.payment_method)) throw badRequest("A ride paid by card, Apple Pay or Google Pay is always paid that way.", "payment_method_locked");
     await checkPaymentMethod(trx, trip.zone_id, "cash", supported);
@@ -130,7 +142,7 @@ export async function switchPaymentMethod(trx: Trx, riderId: string, tripId: str
   if (!isCardMethod(wanted)) throw badRequest("This payment method cannot be used. Choose another one.", "payment_method_not_available");
   await checkPaymentMethod(trx, trip.zone_id, wanted, supported, { ride: { kind: trip.kind, has: trip.payment_method } });
   const oldIntent = trip.card_state === "held" ? trip.payment_intent_id : null;
-  if (!reconfirm && oldIntent && (await switchesOf(trx, trip.trip_id)) >= MAX_SWITCHES) throw limitReached();
+  if (!reconfirm && (await atSwitchLimit(trx, trip))) throw limitReached();
   const oldHold = Number(trip.hold_amount_minor ?? 0);
   // The hold placed before this transaction (prepareSwitchHold, same version = same price) is recorded on the trip.
   if (placed) await recordCardHold(trx, trip.trip_id, placed);

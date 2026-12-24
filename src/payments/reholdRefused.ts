@@ -1,5 +1,5 @@
 import { sql } from "kysely";
-import type { Db, Executor } from "../db/db.js";
+import type { Db, Executor, Trx } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
 import { hhmm } from "../alerts/kinds.js";
 import { contract } from "../contract/contract.js";
@@ -29,7 +29,7 @@ import type { StripeCardApi } from "./stripe.js";
  * Words: contract.json#cardPayments.renewalRefused.texts. The driver who holds the ride is told at the change only.
  */
 /** The rider is in the car: the ride is under way (Q39). */
-const UNDER_WAY = ["rider_onboard", "in_trip", "approaching_dropoff"] as const;
+export const UNDER_WAY = ["rider_onboard", "in_trip", "approaching_dropoff"] as const;
 export const MOVE_TO_CAR_BEFORE_MS = 2 * 60 * 60 * 1000;
 type Lang = "en" | "sv" | "fr";
 type Words = { title: Record<Lang, string>; body: Record<Lang, string> };
@@ -49,8 +49,22 @@ function pickupTimeText(at: Date, now: Date, timeZone: string, lang: Lang): stri
   return `${new Intl.DateTimeFormat(locale, { timeZone, weekday: "short", day: "numeric", month: "short" }).format(at)} ${clock}`;
 }
 
+/**
+ * A booked card ride becomes pay in the car, in the caller's transaction (the trip locked): same price; every hold goes to the
+ * release queue; nothing is held any more, so no paymentStatus. `mark` names why (trip_card_holds.change_id): "to_car:" = the
+ * bank refused the new hold (decision 122), "rider_to_car:" = the rider's own change (bookedToCar.ts).
+ */
+export async function leaveCard(trx: Trx, trip: TripRow, mark: string, now: Date, event?: Record<string, unknown>): Promise<TripRow> {
+  if (trip.payment_intent_id) {
+    const live = trip.hold_expires_at !== null && trip.hold_expires_at.getTime() > now.getTime();
+    await trx.insertInto("trip_card_holds").values({ payment_intent_id: trip.payment_intent_id, trip_id: trip.trip_id, change_id: `${mark}${trip.version}`, amount_minor: Math.max(1, Number(trip.hold_amount_minor ?? 1)), hold_expires_at: trip.hold_expires_at ?? now, status: live ? "to_release" : "released", created_at: now }).onConflict((oc) => oc.column("payment_intent_id").doNothing()).execute();
+  }
+  await trx.updateTable("trip_card_holds").set({ status: "to_release" }).where("trip_id", "=", trip.trip_id).where("status", "=", "held").execute();
+  return touchTrip(trx, trip, { payment_method: "cash", payment_method_id: null, card_state: null, payment_intent_id: null, hold_amount_minor: null, hold_expires_at: null, payment_status: null }, now, event);
+}
+
 /** The driver who holds the booked ride, at the change only: driver_trip_update, moment rider_pays_in_car, the booked price. */
-async function tellDriver(db: Db, trip: { trip_id: string; zone_id: string; driver_id: string }, now: Date): Promise<void> {
+export async function tellDriver(db: Executor, trip: { trip_id: string; zone_id: string; driver_id: string }, now: Date): Promise<void> {
   const sent = await db.selectFrom("notifications").select("notification_id").where("subject_id", "=", trip.driver_id).where("kind", "=", DRIVER_TRIP_PUSH.kind).where("trip_id", "=", trip.trip_id).where(sql<boolean>`data->>'moment' = 'rider_pays_in_car'`).executeTakeFirst();
   if (sent) return;
   const lang: Lang = await noticeLanguage(db, { actor: "driver", id: trip.driver_id }, trip.zone_id);
@@ -121,16 +135,11 @@ export async function moveRefusedToCar(db: Db, now: Date, limit: number): Promis
       const done = await db.transaction().execute(async (trx) => {
         const trip = await trx.selectFrom("trips").selectAll().where("trip_id", "=", t.trip_id).forUpdate().executeTakeFirstOrThrow();
         if (trip.card_state !== "held" || trip.ended_at !== null || trip.payment_intent_id !== t.payment_intent_id || UNDER_WAY.includes(trip.status as never)) return false;
-        if (trip.payment_intent_id) {
-          const live = trip.hold_expires_at !== null && trip.hold_expires_at.getTime() > now.getTime();
-          await trx.insertInto("trip_card_holds").values({ payment_intent_id: trip.payment_intent_id, trip_id: trip.trip_id, change_id: `to_car:${trip.version}`, amount_minor: Math.max(1, Number(trip.hold_amount_minor ?? 1)), hold_expires_at: trip.hold_expires_at ?? now, status: live ? "to_release" : "released", created_at: now }).onConflict((oc) => oc.column("payment_intent_id").doNothing()).execute();
-        }
-        await trx.updateTable("trip_card_holds").set({ status: "to_release" }).where("trip_id", "=", trip.trip_id).where("status", "=", "held").execute();
         held = { driver_id: trip.driver_id, fare_minor: trip.fare_minor, currency: trip.currency };
         // Supervisor NO on decision 122: nothing is held any more, so no paymentStatus (not "authorized"); the live
         // event carries cardRenewal like the reads (moved_to_pay_in_car).
         const payInCarAt = payInCarAtOf(trip.scheduled_at!).toISOString();
-        await touchTrip(trx, trip, { payment_method: "cash", payment_method_id: null, card_state: null, payment_intent_id: null, hold_amount_minor: null, hold_expires_at: null, payment_status: null }, now, { cardRenewal: { state: "moved_to_pay_in_car", payInCarAt } });
+        await leaveCard(trx, trip, "to_car:", now, { cardRenewal: { state: "moved_to_pay_in_car", payInCarAt } });
         return true;
       });
       if (!done) continue;

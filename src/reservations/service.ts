@@ -598,7 +598,7 @@ export async function startReservation(trx: Trx, driverId: string, tripId: strin
 
 /* ---------------------------------------------------------------- rider */
 
-type RescheduleBody = { quoteId: string; expectedVersion: number; agreedQuoteId?: string; priceAccepted?: boolean };
+type RescheduleBody = { quoteId: string; expectedVersion: number; agreedQuoteId?: string; priceAccepted?: boolean; paymentMethodId?: string };
 /** Every rule of a change, then the money columns of the new price (without the new time's discount). The quote row is locked in the change itself. */
 async function checkedReschedule(ex: Executor, riderId: string, trip: TripRow, body: RescheduleBody, now: Date, lock: boolean) {
   expectVersion(trip, body.expectedVersion, "rider");
@@ -644,7 +644,7 @@ export async function prepareReschedule(db: Db, riderId: string, tripId: string,
   // Sized from the price WITH the new time's discount (read only here; held inside the move), so a discount that makes
   // the move not dearer for the card asks the bank nothing (L's medium find).
   const lines = await previewDiscountForNewTime(db, { quote: to.quote, paymentMethod: trip.payment_method, contractVersion });
-  return prepareBookedChangeHold(db, trip, to.quote.quote_id, { total_minor: to.quote.total_minor, fare_lines: lines }, now);
+  return prepareBookedChangeHold(db, trip, to.quote.quote_id, { total_minor: to.quote.total_minor, fare_lines: lines }, now, body.paymentMethodId);
 }
 
 /** POST /trips/{tripId}/reschedule (contract.json#bookLater.rider.change). `hold`: the card step above. */

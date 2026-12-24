@@ -112,12 +112,16 @@ describe("a later ride already booked with a card keeps its rules", () => {
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(fake.ops("hold")).toHaveLength(1);
   });
-  it("from card to Google Pay: allowed as before; to pay in the car: still payment_method_locked", async () => {
+  it("from card to Google Pay: allowed as before; to pay in the car: payment_method_locked in the last 2 hours, allowed before (owner 2026-12-24 22:50 UTC, contract 0.18.277)", async () => {
     const id = await oldCardRide();
     const res = await change(id, pay("google_pay"));
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(await row(id)).toMatchObject({ payment_method: "google_pay", card_state: "held" });
+    const at = (await row(id)).scheduled_at!;
+    await sim.db.updateTable("trips").set({ scheduled_at: new Date(sim.clock.now.getTime() + 2 * HOUR) }).where("trip_id", "=", id).execute();
     expect((await change(id, { paymentMethod: "cash" })).body["reason"]).toBe("payment_method_locked");
+    await sim.db.updateTable("trips").set({ scheduled_at: at }).where("trip_id", "=", id).execute();
+    expect((await change(id, { paymentMethod: "cash" })).status).toBe(200);
   });
   it("its hold is renewed about a day before pickup", async () => {
     const id = await oldCardRide();

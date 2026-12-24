@@ -1,6 +1,7 @@
 import { markRiderSeen } from "../riders/presence.js";
 import { withHoldSum } from "../payments/holdSum.js";
 import { dropUnusedSwitchHold, prepareSwitchHold, switchPaymentMethod } from "../payments/switchMethod.js";
+import { payInCarUntilOf } from "../payments/bookedToCar.js";
 import { dropUnusedExtraHold, prepareExtraHold } from "../payments/extraHold.js";
 import { isPaidInApp } from "../payments/appMethods.js";
 import { wantsLegacyGeometry } from "../maps/routes.js";
@@ -46,7 +47,7 @@ const NearbyQuery = z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.c
 
 const SwitchMethodBody = z.object({ expectedVersion: z.number().int().min(1), paymentMethod: z.string().max(40), paymentMethodId: z.string().max(200).optional(), walletAgreement: z.object({ version: z.number().int().min(1), accepted: z.boolean() }).optional(), cardHoldShown: z.object({ amountMinor: z.number().int().min(0), currency: z.string().length(3) }).optional() });
 // Fable security M3: paymentIntentId = the extra hold whose bank check the app finished (402 payment_action_required).
-const RouteChangeBody = z.object({ expectedVersion: z.number().int().min(1), routeQuoteId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), paymentIntentId: z.string().regex(/^pi_[A-Za-z0-9_]{1,120}$/).optional() });
+const RouteChangeBody = z.object({ expectedVersion: z.number().int().min(1), routeQuoteId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), paymentIntentId: z.string().regex(/^pi_[A-Za-z0-9_]{1,120}$/).optional(), /** Contract 0.18.277 bookedDearerWallet: a new wallet sheet. */ paymentMethodId: z.string().max(200).optional().catch(undefined) });
 const RouteChangeAnswer = z.object({ expectedVersion: z.number().int().min(1), changeId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) });
 
 export type TripDeps = { db: Db; router?: Router; traffic?: Router; jwtSecret: string; paymentMethods: readonly string[]; currency: string; hub?: NotificationHub; clock?: () => Date; telephony?: TelephonyProvider; nearbyCacheMs?: number; nearbyRoads?: NearbyRoads };
@@ -151,7 +152,9 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
       const row = await readOwnTrip(deps.db, id, { actor: "rider", subjectId: who.subjectId });
       const wanted = raw["payExtraInCar"] !== undefined ? "cash" : String(raw["paymentMethod"]);
       // F 2026-12-23: Klarna, Revolut Pay and Link (paid in the app) are locked like card.
-      if (isPaidInApp(row.payment_method) && wanted === "cash") {
+      // Contract 0.18.277: the whole of a booked card ride may, until 2 h before pickup (payments/bookedToCar.ts).
+      const mayMove = raw["payExtraInCar"] === undefined && (await payInCarUntilOf(deps.db, row, now())) !== null;
+      if (isPaidInApp(row.payment_method) && wanted === "cash" && !mayMove) {
         throw badRequest("A ride paid by card, Apple Pay or Google Pay is always paid that way.", "payment_method_locked");
       }
     }
@@ -171,7 +174,7 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     // lock; the transaction below locks the trip and only records it. Not recorded (an error, a changed trip) =
     // cancelled at once (and by the orphan sweep).
     const placed = switchBody ? await prepareSwitchHold(deps.db, who.subjectId, id, switchBody, deps.paymentMethods, now()) : null;
-    const extra = routeBody ? await prepareExtraHold(deps.db, who.subjectId, id, routeBody.routeQuoteId, now(), routeBody.paymentIntentId) : null;
+    const extra = routeBody ? await prepareExtraHold(deps.db, who.subjectId, id, routeBody.routeQuoteId, now(), routeBody.paymentIntentId, routeBody.paymentMethodId) : null;
     // The road line of a moved pickup is asked here too: no row lock while Google answers.
     const line = switchBody || routeBody ? null : await prepareMovedPickup(deps.db, who.subjectId, id, raw, now(), deps.traffic);
     const run = (trx: Parameters<typeof movePickup>[0]) =>

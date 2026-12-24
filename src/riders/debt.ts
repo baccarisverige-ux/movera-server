@@ -2,6 +2,7 @@ import { sql } from "kysely";
 import type { ColumnType } from "kysely";
 import { contract } from "../contract/contract.js";
 import type { Executor, Trx } from "../db/db.js";
+import { ApiError } from "../http/errors.js";
 import type { TripRow } from "../db/tripLog.js";
 import { newId } from "../ids.js";
 import { closeOpenIntents } from "../payments/stripe.js";
@@ -259,4 +260,19 @@ export async function cardPaidOfFees(ex: Executor, tripIds: readonly string[], e
   if (except) q = q.where("payment_intent_id", "<>", except);
   for (const r of await q.execute()) out.set(r.ref_id, (out.get(r.ref_id) ?? 0) + Number(r.amount_minor) - Number(r.overpaid_minor));
   return out;
+}
+
+/**
+ * contract debtModel.maxRiderDebt (owner Q-S5-4 "Block only cash trip"): paying in the car while the rider's debt in this
+ * currency is at or above the country's Max rider debt is refused: at a booking, and when a booked card ride is changed to
+ * pay in the car (cardPayments.bookedToPayInCar, leading session 2026-12-24 22:56 UTC: the same rule, the same words).
+ */
+export async function refuseCashOverDebt(ex: Executor, ask: { riderId: string; zoneId: string; currency: string }, known?: number): Promise<void> {
+  const debt = known ?? (await riderDebt(ex, ask.riderId, ask.currency));
+  if (debt <= 0) return;
+  const country = (await ex.selectFrom("zones").select("country").where("zone_id", "=", ask.zoneId).executeTakeFirstOrThrow()).country;
+  const max = await maxRiderDebtOf(ex, country, ask.currency);
+  if (max !== null && debt >= max.amountMinor) {
+    throw new ApiError("conflict", "Trips paid in the car are paused until your unpaid fees are paid.", { reason: "rider_debt_above_max", details: [`debt:${debt} ${ask.currency}`, `max:${max.amountMinor} ${ask.currency}`] });
+  }
 }

@@ -24,12 +24,12 @@ const Release = z.object({ reasonCode: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/
 // v0.18.174 (contract.json#priceChangeAsk): agreedQuoteId + priceAccepted; a client amount is refused (noClientAmount).
 const NO_CLIENT_AMOUNT = (contract as unknown as { priceChangeAsk: { noClientAmount: { fields: string[] } } }).priceChangeAsk.noClientAmount.fields;
 const Reschedule = z
-  .object({ quoteId: ID, expectedVersion: z.number().int().min(1), agreedQuoteId: ID.optional(), priceAccepted: z.boolean().optional() })
+  .object({ quoteId: ID, expectedVersion: z.number().int().min(1), agreedQuoteId: ID.optional(), priceAccepted: z.boolean().optional(), /** Contract 0.18.277 bookedDearerWallet: a new wallet sheet. */ paymentMethodId: z.string().max(200).optional().catch(undefined) })
   .passthrough()
   .superRefine((value, ctx) => {
     for (const field of NO_CLIENT_AMOUNT) if (field in value) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: "a price is never sent by the app" });
   })
-  .transform(({ quoteId, expectedVersion, agreedQuoteId, priceAccepted }) => ({ quoteId, expectedVersion, agreedQuoteId, priceAccepted }));
+  .transform(({ quoteId, expectedVersion, agreedQuoteId, priceAccepted, paymentMethodId }) => ({ quoteId, expectedVersion, agreedQuoteId, priceAccepted, paymentMethodId }));
 const AdminBody = z.object({ expectedVersion: z.number().int().min(1), reason: z.string().max(500).optional() });
 
 const keyOf = (request: FastifyRequest) => {
