@@ -98,6 +98,16 @@ describe("M1: the hold amount is shown before the rider confirms", () => {
     const last = await db().selectFrom("trip_events").select("projection").where("trip_id", "=", tripId).orderBy("sequence", "desc").executeTakeFirstOrThrow();
     expect((last.projection as Record<string, unknown>)["cardHold"], "the stream event").toEqual(sum);
     expect(Number((await db().selectFrom("trips").select("hold_amount_minor").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).hold_amount_minor), "no money read changes").toBe(held);
+    // Small find 21:55 (L on 3257478f): also a refusal that carries the trip, and the admin's own trip answers.
+    const stale = await rider.post(`/trips/${tripId}/cancel`, { expectedVersion: 1, reasonCode: "plans_changed" });
+    expect([stale.status, (stale.body["projection"] as Record<string, unknown> | undefined)?.["cardHold"]], "a refusal with the trip").toEqual([409, sum]);
+    const adminView = await owner.get(`/admin/trips/${tripId}`);
+    expect(adminView.body["cardHold"], "GET /admin/trips/{id}").toEqual(sum);
+    // Never counted twice: a stored answer replayed, or the same projection summed again, keeps the same sum.
+    const { withHoldSum } = await import("../../src/payments/holdSum.js");
+    const again = await withHoldSum(db(), await withHoldSum(db(), { tripId, cardHold: { amount: { amountMinor: held + extra, currency: "SEK" } } }));
+    expect(again.cardHold, "summed twice: the same").toEqual(sum);
+    expect(Number((await db().selectFrom("trips").select("hold_amount_minor").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).hold_amount_minor), "still no money read changes").toBe(held);
   });
 
   it("a dearer route change on a card ride names the extra amount it would hold", async () => {

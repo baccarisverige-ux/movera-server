@@ -1,5 +1,6 @@
 import { promotionRoutes } from "./promotions/routes.js";
 import { GoogleRoutesRouter, setLiveTrafficConfigured } from "./maps/googleRoutes.js";
+import { holdSumHook } from "./payments/holdSum.js";
 import { noteSilentFallback, setSilentFallbackLog } from "./maps/liveTraffic.js";
 import { configureSessionCache, SESSION_REVOKED_CHANNEL } from "./auth/sessionCache.js";
 import { pricingRoutes } from "./pricing/routes.js";
@@ -241,6 +242,9 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     reply.header("X-Content-Type-Options", "nosniff");
     return payload;
   });
+
+  // Small find 21:55: every trip in an API answer (also a refusal's projection) shows the SUM of its card holds.
+  if (db !== undefined) app.addHook("preSerialization", holdSumHook(db));
 
   // B11: the general write limit (contract.json#rateLimit), before any route reads the body or the database.
   const unreadBody = registerWriteLimit(app, writeLimitsFrom(env), { jwtSecret: db !== undefined ? (env.JWT_SECRET ?? DEV_JWT_SECRET) : env.JWT_SECRET, db, defaultZoneId: env.DEFAULT_ZONE_ID, exemptPaths: env.MOVERA_ENV === "production" ? [] : SIGN_IN_PATHS, ...(clock ? { clock } : {}) });
