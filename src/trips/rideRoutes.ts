@@ -1,4 +1,5 @@
 import { writeAutoMessage } from "./messages.js";
+import { withHoldSum } from "../payments/holdSum.js";
 import { sql } from "kysely";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -148,7 +149,7 @@ const tripId = (request: FastifyRequest) => parseBody(z.object({ tripId: ID }), 
   app.post(`${API_PREFIX}/trips/:tripId/end-early`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
     const id = tripId(request);
-    return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await endEarly(trx, who.subjectId, id, (request.body ?? {}) as never, now()), "rider") }))).body;
+    return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await withHoldSum(trx, tripProjection(await endEarly(trx, who.subjectId, id, (request.body ?? {}) as never, now()), "rider")) }))).body;
   });
 
   app.post(`${API_PREFIX}/trips/:tripId/rating`, async (request, reply) => {
