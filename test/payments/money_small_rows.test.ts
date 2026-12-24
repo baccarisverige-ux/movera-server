@@ -206,11 +206,29 @@ describe("a payment by Stripe whose message never came", () => {
     expect(fake.ops("refund").length, "reads only: no new refund").toBe(0);
   });
 
-  it("Q92: past 14 days after the refund it is not read any more", async () => {
+  it("small find 00:57: from day 14 to day 90 after the refund it is asked once a WEEK; a failure on day 20 (message lost) is recorded", async () => {
+    const { tripId, id } = await refundAsked();
+    fake.givenBack.set(id, 6500);
+    await cardJobRun(db(), at(30 * MIN));
+    await db().updateTable("stripe_payments").set({ refunded_at: at(-15 * DAY), last_read_at: at(-2 * DAY) }).where("payment_intent_id", "=", id).execute();
+    const asks = () => fake.ops("refund_status").filter((c) => c["id"] === "re_1").length;
+    const before = asks();
+    await cardJobRun(db(), at(0));
+    expect(asks(), "read 2 days ago: not yet (once a week past day 14)").toBe(before);
+    await cardJobRun(db(), at(5 * DAY + MIN));
+    expect(asks(), "7 days after the last read: asked").toBe(before + 1);
+    expect((await row(id)).status).toBe("refunded");
+    fake.refundStatuses.set("re_1", "failed");
+    await cardJobRun(db(), at(13 * DAY));
+    expect([(await row(id)).status, await fee(tripId)], "a failure past day 14 is recorded as its message would be").toEqual(["succeeded", "paid"]);
+    expect(fake.ops("refund").length, "reads only").toBe(0);
+  });
+
+  it("small find 00:57: past 90 days after the refund it is not read any more", async () => {
     const { id } = await refundAsked();
     fake.givenBack.set(id, 6500);
     await cardJobRun(db(), at(30 * MIN));
-    await db().updateTable("stripe_payments").set({ refunded_at: at(-15 * 86_400_000) }).where("payment_intent_id", "=", id).execute();
+    await db().updateTable("stripe_payments").set({ refunded_at: at(-91 * DAY), last_read_at: at(-30 * DAY) }).where("payment_intent_id", "=", id).execute();
     fake.refundStatuses.set("re_1", "failed");
     const before = fake.ops("refund_status").length;
     await cardJobRun(db(), at(3 * DAY));
