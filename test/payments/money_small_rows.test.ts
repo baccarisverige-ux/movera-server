@@ -217,6 +217,32 @@ describe("a payment by Stripe whose message never came", () => {
     expect([fake.ops("refund_status").length, (await row(id)).status]).toEqual([before, "refunded"]);
   });
 
+  it("small find 21:08: refund R1 failed, then staff gave it back by hand at Stripe and its message was lost: the card job sees the succeeded refund", async () => {
+    const { tripId, id } = await refundAsked();
+    const { applyIntentEvent } = await import("../../src/payments/stripeWebhook.js");
+    const { riderFeeUse } = await import("../../src/riders/feeStripe.js");
+    await db().transaction().execute((trx) => applyIntentEvent(trx, { rider_fee: riderFeeUse }, "refund.failed", { id: "re_1", object: "refund", payment_intent: id, status: "failed" }, at(10 * MIN)));
+    fake.refundStatuses.set("re_1", "failed");
+    expect([(await row(id)).status, await fee(tripId)], "R1 failed: paid again").toEqual(["succeeded", "paid"]);
+    // By hand in Stripe's dashboard; Stripe may still count the failed R1 in amount_refunded, so only its list is trusted.
+    fake.refundList.set(id, [{ id: "re_1", status: "failed", amountMinor: 6500 }, { id: "re_hand", status: "succeeded", amountMinor: 6500 }]);
+    await cardJobRun(db(), at(DAY));
+    expect([(await row(id)).status, await fee(tripId)], "the job read the list: refunded").toEqual(["refunded", "refunded"]);
+    expect((await row(id)).refund_id, "R1 stays readable").toBe("re_1");
+  });
+
+  it("small find 21:08: R1 failed and nothing else succeeded (Stripe still counts R1 in amount_refunded): stays paid", async () => {
+    const { tripId, id } = await refundAsked();
+    const { applyIntentEvent } = await import("../../src/payments/stripeWebhook.js");
+    const { riderFeeUse } = await import("../../src/riders/feeStripe.js");
+    await db().transaction().execute((trx) => applyIntentEvent(trx, { rider_fee: riderFeeUse }, "refund.failed", { id: "re_1", object: "refund", payment_intent: id, status: "failed" }, at(10 * MIN)));
+    fake.refundStatuses.set("re_1", "failed");
+    fake.givenBack.set(id, 6500);
+    fake.refundList.set(id, [{ id: "re_1", status: "failed", amountMinor: 6500 }]);
+    await cardJobRun(db(), at(DAY));
+    expect([(await row(id)).status, await fee(tripId)]).toEqual(["succeeded", "paid"]);
+  });
+
   it("L-REFUND-SPENT-ID: refund R1 fails, staff refund by hand, the card job a day later: the payment and the fee stay refunded", async () => {
     const { tripId, id } = await refundAsked();
     const { applyIntentEvent } = await import("../../src/payments/stripeWebhook.js");

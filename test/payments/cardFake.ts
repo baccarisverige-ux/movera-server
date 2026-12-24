@@ -29,6 +29,8 @@ export function cardFake() {
   const refundStatuses = new Map<string, string>();
   /** What Stripe has given back of a payment, by its id; not set = nothing yet. */
   const givenBack = new Map<string, number>();
+  /** Small find 21:08: the refunds Stripe lists for a payment, by its id (id, status, amount); not set = none. */
+  const refundList = new Map<string, Array<{ id: string; status: string; amountMinor: number }>>();
   /** Like Stripe, a refund id is never used twice: it names the reset it was made after. */
   let resets = 0;
   /** Money that really left the rider's card: captures and charges that went through (by Stripe key, once). */
@@ -239,6 +241,10 @@ export function cardFake() {
       if (state.retrieveOutages > 0) { state.retrieveOutages--; throw new ApiError("unavailable", "down", { reason: "payments_unavailable" }); }
       return { id, status: refundStatuses.get(id) ?? "succeeded" };
     },
+    async refundsOf(paymentIntentId: string) {
+      calls.push({ op: "refunds_of", id: paymentIntentId });
+      return refundList.get(paymentIntentId) ?? [];
+    },
     card,
   };
   const reset = () => {
@@ -246,6 +252,7 @@ export function cardFake() {
     refunds.length = 0;
     refundStatuses.clear();
     givenBack.clear();
+    refundList.clear();
     resets++;
     paid.clear();
     Object.assign(state, { scheduleOutages: 0, scheduleRefusals: 0, scheduleLostAnswers: 0, declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeRequiresAction: false, cancelOutages: 0, refuseCancelWhenDone: false, retrieveOutages: 0, chargeDeclineCode: "card_declined", chargeAdviceCode: null, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, deleteOutages: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
@@ -260,5 +267,5 @@ export function cardFake() {
   const confirm3ds = (id: string) => { const h = holds.find((x) => x.id === id); if (h) h.status = "requires_capture"; };
   /** v0.18.228: the rider finished the bank's check of an on-session charge (Pay now): it succeeded, the money is paid. */
   const finishCharge3ds = (id: string) => { const h = holds.find((x) => x.id === id); if (h) { h.status = "succeeded"; paid.set(`3ds:${id}`, h.amountMinor); } };
-  return { api, card, refundStatuses, givenBack, schedules, calls, holds, refunds, confirm3ds, finishCharge3ds, paid, state, reset, totalPaid, signed, ops: (op: string) => calls.filter((c) => c.op === op) };
+  return { api, card, refundStatuses, givenBack, refundList, schedules, calls, holds, refunds, confirm3ds, finishCharge3ds, paid, state, reset, totalPaid, signed, ops: (op: string) => calls.filter((c) => c.op === op) };
 }

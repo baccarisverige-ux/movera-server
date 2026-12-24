@@ -106,6 +106,8 @@ export interface StripeApi {
   findRefundByOp?(paymentIntentId: string, opKey: string): Promise<{ id: string; status?: string } | null>;
   /** Plan job 13: one refund as Stripe has it now; StripeRefused = Stripe does not know it. */
   refundStatus?(refundId: string): Promise<{ id: string; status: string }>;
+  /** Small find 21:08: the refunds Stripe lists for this PaymentIntent (id, status, amount), up to 100. */
+  refundsOf?(paymentIntentId: string): Promise<Array<{ id: string; status: string; amountMinor: number }>>;
   /** v0.18.223 (contract.json#cardPayments): ride fares by card / Apple Pay. Optional: the fee-only fakes leave them out (card off). */
   readonly card?: StripeCardApi;
 }
@@ -457,6 +459,10 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     async refundStatus(refundId) {
       const r = await get(`refunds/${encodeURIComponent(refundId)}`, true);
       return { id: String(r["id"]), status: String(r["status"]) };
+    },
+    async refundsOf(paymentIntentId) {
+      const list = await get(`refunds?payment_intent=${encodeURIComponent(paymentIntentId)}&limit=100`);
+      return ((list["data"] ?? []) as Array<Record<string, unknown>>).map((r) => ({ id: String(r["id"]), status: String(r["status"]), amountMinor: Number(r["amount"] ?? 0) }));
     },
   };
 }

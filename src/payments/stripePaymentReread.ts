@@ -25,6 +25,8 @@ import { applyIntentEvent, handleStripeEvent, type StripeUse } from "./stripeWeb
  *     at Stripe and never asked here. It is recorded exactly as Stripe's message (charge.refunded) records it: only a
  *     refund of what the message counts (the whole payment, or the overpaid part of a paid-twice one); another amount
  *     changes nothing, as with the message.
+ *   - Small find 21:08: a paid payment whose own refund failed is read by its list of refunds; one made by hand that
+ *     succeeded is recorded as its message would be.
  */
 export const BY_HAND_DAYS = 180;
 /** Q92 (leading 2026-12-23): days after a refund during which its own state is asked again, once a day. */
@@ -67,6 +69,14 @@ export async function rereadStripePayments(db: Db, now: Date, limit = 50): Promi
             if (status === "refund_pending") {
               const object = { id: refundId, object: "refund", payment_intent: id, status: own.status, amount: Number(amount), currency: currency.toLowerCase() };
               await db.transaction().execute((trx) => handleStripeEvent(trx, USES, { id: `reread:${refundId}:${own.status}`, type: "refund.updated", data: { object } } as never, now));
+              continue;
+            }
+            // Small find 21:08 (L and the boss): its own refund failed (already recorded: paid again), then the staff gave
+            // it back by hand at Stripe and that message was lost. amount_refunded may still count the failed refund, so
+            // only the refunds Stripe lists as succeeded count; recorded exactly as the message (charge.refunded) does.
+            if (status === "succeeded" && api.refundsOf) {
+              const done = (await api.refundsOf(id)).filter((r) => r.status === "succeeded" && r.id !== refundId).reduce((sum, r) => sum + r.amountMinor, 0);
+              if (done > 0) await db.transaction().execute((trx) => applyIntentEvent(trx, USES, "charge.refunded", { payment_intent: id, amount_refunded: done, currency: back.currency || currency }, now));
             }
             continue;
           }
