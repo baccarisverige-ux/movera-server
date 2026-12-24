@@ -1,3 +1,4 @@
+import { WIDE_METERS } from "../drivers/sendAge.js";
 import { sql } from "kysely";
 import type { Db } from "../db/db.js";
 import { liveDocument } from "../config/service.js";
@@ -102,7 +103,10 @@ export async function shareLiveLocation(
     ...(body.sharing ? { lat: body.lat!, lng: body.lng!, ...(body.accuracyM !== undefined ? { accuracyM: body.accuracyM } : {}) } : {}),
     at: now.toISOString(),
   };
+  // LOC-10 (the boss's location decision; WIDE_METERS, the server's one number): a rider point wider than 100 m is answered
+  // as today and passed on to nobody (the driver would drive to a wrong place). Turning off and the driver's points go.
+  const wide = who.actor === "rider" && body.sharing && body.accuracyM !== undefined && body.accuracyM > WIDE_METERS;
   // Only a NOTIFY: nothing is written. Outside a transaction it is delivered at once.
-  await sql`SELECT pg_notify(${LIVE_LOCATION_CHANNEL}, ${JSON.stringify(frame)})`.execute(db);
+  if (!wide) await sql`SELECT pg_notify(${LIVE_LOCATION_CHANNEL}, ${JSON.stringify(frame)})`.execute(db);
   return { sharing: body.sharing, sendEverySeconds: setting.sendEverySeconds };
 }
