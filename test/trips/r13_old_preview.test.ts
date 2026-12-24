@@ -1,27 +1,22 @@
 import { readFileSync } from "node:fs";
 import type { FastifyInstance } from "fastify";
-import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { seedTestPhones, TEST_PHONES } from "../../src/auth/testPhones.js";
-import { sampleForZone } from "../../src/config/seedConfig.js";
 import { CONTRACTS_DIR } from "../../src/contract/contract.js";
 import { dispatchHandlers } from "../../src/dispatch/runtime.js";
 import { seedDriver } from "../../src/drivers/service.js";
 import { readEnv } from "../../src/env.js";
 import { TimerWorker } from "../../src/jobs/timers.js";
 import { EstimateRouter } from "../../src/maps/routing.js";
-import { redactProjection } from "../../src/realtime/events.js";
-import { commissionOf } from "../../src/rules/commission.js";
-import { moneyShown } from "../../src/rules/money.js";
-import { adminMethodsOf, paymentOptionsOf, tipRulesOf } from "../../src/trips/finish.js";
-import { earlyEndSettingsOf, rideHandlers } from "../../src/trips/ride.js";
-import { creditWallet } from "../../src/riders/wallet.js";
-import { adminSession } from "../support/admin.js";
+import { rideHandlers } from "../../src/trips/ride.js";
+import { previewPriceKey } from "../../src/trips/ride/finish.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { call, NORRMALM, signIn, SODERMALM } from "../support/world.js";
 
 /**
+ * R13 (owner 2026-12-24, plan/reports/server-routes/PROOF-ORDER.md R13; red test by account 2 Fable 2, zz_audit_g2, built
+ * on the set-up of the driver group 8 test): a complete preview made before a later change of the ride is never the price.
  * Driver group 8 "Finish & cash" (contract v0.18.10 §36, contract.json#finish; Rules decisions/driver-g8.md): payment
  * methods (cash "Pay in car", card, Apple Pay; no Google Pay; admin per country / zone; the server says what it takes),
  * tips per country 100 % to the driver, the rider's early end gives the driver the finish (Q1), the driver's early end keeps
@@ -38,17 +33,13 @@ const router = new EstimateRouter();
 const sample = (name: string) => JSON.parse(readFileSync(`${CONTRACTS_DIR}/fixtures/config/${name}.json`, "utf8"));
 /** The Swedish sample as a Paris document, with the French defaults for tips (as the seed now writes them). */
 const inParis = (doc: unknown) => JSON.parse(JSON.stringify(doc).replace(/"SEK"/g, '"EUR"').replace(/"Z001"/g, '"FR-PC"').replace(/"SE"/g, '"FR"').replace(/Europe\/Stockholm/g, "Europe/Paris"));
-const PARIS = { address: "Châtelet", lat: 48.8584, lng: 2.3472 };
-const PARIS_DROP = { address: "Gare de Lyon", lat: 48.8443, lng: 2.3744 };
 const SPOT_A = { lat: 59.3335, lng: 18.0655 };
 const BROMMA = { address: "Brommaplan", lat: 59.3383, lng: 17.9393 };
-const NEAR_SODER = { lat: 59.3182, lng: 18.0718 }; // ~450 m before Medborgarplatsen
 const FR_TIPS = [100, 200, 500].map((amountMinor) => ({ amount: { amountMinor, currency: "EUR" }, enabled: true }));
 
 type Doc = Record<string, unknown>;
 const driverA = { id: "", headers: {} as Record<string, string> };
 let rider: Record<string, string>;
-let riderId = "";
 
 async function publish(doc: "rider_app_config" | "driver_app_config" | "pricing" | "dispatch", zoneId: string, document: Doc) {
   const current = await database.db.selectFrom("config_live").select("version").where("doc", "=", doc).where("zone_id", "=", zoneId).executeTakeFirst();
@@ -104,14 +95,11 @@ beforeEach(async () => {
   await publish("rider_app_config", "FR-PC", riderDoc({}, true));
   const signed = await signIn(app, TEST_PHONES[0]!, "rider");
   rider = signed.headers;
-  riderId = (await database.db.selectFrom("riders").select("rider_id").executeTakeFirstOrThrow()).rider_id;
   driverA.headers = (await signIn(app, TEST_PHONES[1]!, "driver")).headers;
   await database.db.updateTable("drivers").set({ online_status: "online", last_free_at: clock.now }).where("driver_id", "=", driverA.id).execute();
   await moveTo(SPOT_A);
 });
 
-/** v0.18.82 S5 J4 (moneyBase.versionGuard): the trip version the admin last saw, for driver-pay. */
-const tripVersion = async (tripId: string) => (await database.db.selectFrom("trips").select("version").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).version;
 const step = (tripId: string, path: string, version: number, body: Doc = {}) => call(app, "POST", `/trips/${tripId}/${path}`, driverA.headers, { expectedVersion: version, ...body });
 const view = async (tripId: string, who: Record<string, string>) => (await call(app, "GET", `/trips/${tripId}`, who)).json();
 const book = async (pickup: Doc, dropoff: Doc, paymentMethod = "cash", stops: Doc[] = []) => {
@@ -129,16 +117,6 @@ async function accepted(pickup: Doc = NORRMALM, dropoff: Doc = SODERMALM, stops:
   expect(acc.statusCode, acc.body).toBe(200);
   return { tripId: res.json().tripId as string, version: acc.json().version as number };
 }
-/** A Paris trip given to driver A (the Paris dispatch is not under test). */
-async function forcedParis() {
-  const res = await book(PARIS, PARIS_DROP);
-  expect(res.statusCode, res.body).toBe(201);
-  const trip = res.json();
-  await database.db.updateTable("offers").set({ status: "withdrawn" }).where("trip_id", "=", trip.tripId).execute();
-  await database.db.updateTable("trips").set({ status: "accepted", driver_id: driverA.id, accepted_at: clock.now, version: trip.version + 1 }).where("trip_id", "=", trip.tripId).execute();
-  await database.db.updateTable("drivers").set({ online_status: "on_trip" }).where("driver_id", "=", driverA.id).execute();
-  return { tripId: trip.tripId as string, version: (trip.version as number) + 1 };
-}
 /** To in_trip: head to pickup, arrive at the pickup, board, start. */
 async function onBoard(trip: { tripId: string; version: number }, pickup: { lat: number; lng: number } = NORRMALM) {
   let v = trip.version;
@@ -150,21 +128,6 @@ async function onBoard(trip: { tripId: string; version: number }, pickup: { lat:
   }
   return v;
 }
-/** The driver completes through the preview (the app's Collect cash). */
-async function complete(tripId: string, version: number) {
-  const preview = (await call(app, "GET", `/driver/trips/${tripId}/complete-preview`, driverA.headers)).json();
-  const done = await step(tripId, "complete", version, { previewId: preview.previewId, cashCollected: preview.cashDue });
-  expect(done.statusCode, done.body).toBe(200);
-  return { preview, done: done.json() };
-}
-/** A finished Stockholm trip (Norrmalm → Södermalm, completed at the drop-off). */
-async function finished() {
-  const trip = await accepted();
-  const v = await onBoard(trip);
-  await moveTo(SODERMALM, 600);
-  return { tripId: trip.tripId, ...(await complete(trip.tripId, v)) };
-}
-
 describe("R13 (3B row 134): an old complete preview after a route change", () => {
   it("complete with the new version but the old previewId does NOT end at the old, lower price", async () => {
     const trip = await accepted();
@@ -185,5 +148,65 @@ describe("R13 (3B row 134): an old complete preview after a route change", () =>
     console.log("AUDIT complete", done.statusCode, done.statusCode === 200 ? done.json().fare : done.json().reason);
     if (done.statusCode === 200) expect(done.json().fare.amountMinor, "ended at the old preview price").toBe(newFare);
     else expect(done.json().reason).toBe("price_changed");
+  });
+});
+
+describe("R13: every change of the ride after the preview voids it", () => {
+  const changeRoute = async (tripId: string, v: number, dropoff: Doc, stops: Doc[]) => {
+    const q = await call(app, "POST", `/trips/${tripId}/route-quote`, rider, { expectedVersion: v, dropoff, stops });
+    expect(q.statusCode, q.body).toBe(201);
+    const asked = await call(app, "PATCH", `/trips/${tripId}`, rider, { expectedVersion: v, routeQuoteId: q.json().routeQuoteId });
+    expect(asked.statusCode, asked.body).toBe(200);
+    const driverSide = await view(tripId, driverA.headers);
+    const acc = await step(tripId, "route-change/accept", driverSide.version, { changeId: driverSide.routeChange.changeId });
+    expect(acc.statusCode, acc.body).toBe(200);
+    return acc.json() as { version: number; fare: { amountMinor: number } };
+  };
+
+  it("a stop added after the preview: 409 price_changed with a fresh preview; that preview completes at the new price", async () => {
+    const trip = await accepted();
+    const v = await onBoard(trip);
+    const old = (await call(app, "GET", `/driver/trips/${trip.tripId}/complete-preview`, driverA.headers)).json();
+    const changed = await changeRoute(trip.tripId, v, SODERMALM, [{ address: "Brommaplan", lat: BROMMA.lat, lng: BROMMA.lng }]);
+    const refused = await step(trip.tripId, "complete", changed.version, { previewId: old.previewId, cashCollected: old.cashDue });
+    expect(refused.statusCode, refused.body).toBe(409);
+    expect(refused.json().reason).toBe("price_changed");
+    const fresh = refused.json().preview;
+    expect(fresh.previewId).not.toBe(old.previewId);
+    const done = await step(trip.tripId, "complete", changed.version, { previewId: fresh.previewId, cashCollected: fresh.cashDue });
+    expect(done.statusCode, done.body).toBe(200);
+    // The price shown on the fresh sheet is the price the ride ends at.
+    expect(done.json().fare.amountMinor).toBe(fresh.total.amountMinor);
+  });
+
+  it("no change after the preview: complete ends at the frozen preview price, as before", async () => {
+    const trip = await accepted();
+    const v = await onBoard(trip);
+    const preview = (await call(app, "GET", `/driver/trips/${trip.tripId}/complete-preview`, driverA.headers)).json();
+    await moveTo(SODERMALM, 60);
+    const done = await step(trip.tripId, "complete", v, { previewId: preview.previewId, cashCollected: preview.cashDue });
+    expect(done.statusCode, done.body).toBe(200);
+    expect(done.json().fare.amountMinor).toBe(preview.total.amountMinor);
+  });
+
+  it("a preview written by an older server copy (no price key) keeps today's rule", async () => {
+    const trip = await accepted();
+    const v = await onBoard(trip);
+    const preview = (await call(app, "GET", `/driver/trips/${trip.tripId}/complete-preview`, driverA.headers)).json();
+    await database.db.updateTable("complete_previews").set({ price_key: null }).where("trip_id", "=", trip.tripId).execute();
+    const done = await step(trip.tripId, "complete", v, { previewId: preview.previewId, cashCollected: preview.cashDue });
+    expect(done.statusCode, done.body).toBe(200);
+    expect(done.json().fare.amountMinor).toBe(preview.total.amountMinor);
+  });
+
+  it("the key moves with the payment method, the surge and the admin's pay change, never with the version or the time", async () => {
+    const trip = await accepted();
+    await onBoard(trip);
+    const row = await database.db.selectFrom("trips").selectAll().where("trip_id", "=", trip.tripId).executeTakeFirstOrThrow();
+    const key = previewPriceKey(row);
+    expect(previewPriceKey({ ...row, version: row.version + 5, updated_at: new Date(clock.now.getTime() + 60_000) })).toBe(key);
+    expect(previewPriceKey({ ...row, payment_method: "card" })).not.toBe(key);
+    expect(previewPriceKey({ ...row, surge_multiplier: "1.5" })).not.toBe(key);
+    expect(previewPriceKey({ ...row, driver_adjustments_minor: "500" })).not.toBe(key);
   });
 });

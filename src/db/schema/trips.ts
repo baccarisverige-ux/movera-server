@@ -192,6 +192,8 @@ export interface CompletePreviewsTable {
   wallet_minor: ColumnType<string, number | string, number | string>;
   money: ColumnType<Record<string, unknown>, string, string>;
   created_at: Timestamp;
+  /** R13 (migration 0232): the key of the ride's price inputs the preview was made for; NULL = an older server copy's. */
+  price_key: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface TripLocationsTable {
