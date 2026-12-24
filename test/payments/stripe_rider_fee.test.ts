@@ -245,6 +245,32 @@ describe("POST /webhooks/stripe: signed, once, the server's amount only", () => 
     expect((await payment()).refund_id, "the old id stays readable (Refund again keys after it)").toBe(`re_${pi}`);
   });
 
+  it("small find 00:28: a refund made by hand in Stripe (never asked here) that FAILS later: paid again and the fee paid again, once", async () => {
+    const tripId = await owedFee(6500);
+    const pi = (await pay(tripId)).json().paymentIntentId;
+    await hook("payment_intent.succeeded", succeeded(pi));
+    const feeStatus = async () => (await database.db.selectFrom("rider_fees").select("status").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).status;
+    const payment = () => database.db.selectFrom("stripe_payments").select(["status", "refund_id"]).where("payment_intent_id", "=", pi).executeTakeFirstOrThrow();
+    await hook("charge.refunded", { id: "ch_h", object: "charge", payment_intent: pi, amount_refunded: 6500, currency: "sek" }, { id: "evt_hand_ok" });
+    expect([(await payment()).status, await feeStatus()], "1. refunded by hand in Stripe").toEqual(["refunded", "refunded"]);
+    const hand = { id: "re_by_hand", object: "refund", payment_intent: pi, amount: 6500, currency: "sek" };
+    await hook("refund.failed", { ...hand, status: "failed" }, { id: "evt_hand_failed" });
+    expect([(await payment()).status, await feeStatus()], "2. that refund failed: the money is back at Movera").toEqual(["succeeded", "paid"]);
+    await hook("refund.updated", { ...hand, status: "failed" }, { id: "evt_hand_updated" });
+    await hook("charge.refund.updated", { ...hand, status: "failed" }, { id: "evt_hand_charge" });
+    expect([(await payment()).status, await feeStatus()], "3. its other two messages change nothing").toEqual(["succeeded", "paid"]);
+    expect((await payment()).refund_id, "no own refund was ever asked").toBeNull();
+  });
+
+  it("small find 00:28: a by-hand refund of ANOTHER amount failing, on a payment refunded in full, changes nothing", async () => {
+    const tripId = await owedFee(6500);
+    const pi = (await pay(tripId)).json().paymentIntentId;
+    await hook("payment_intent.succeeded", succeeded(pi));
+    await hook("charge.refunded", { id: "ch_h2", object: "charge", payment_intent: pi, amount_refunded: 6500, currency: "sek" }, { id: "evt_hand_ok2" });
+    await hook("refund.failed", { id: "re_part", object: "refund", payment_intent: pi, amount: 2000, currency: "sek", status: "failed" }, { id: "evt_part_failed" });
+    expect((await database.db.selectFrom("stripe_payments").select("status").where("payment_intent_id", "=", pi).executeTakeFirstOrThrow()).status).toBe("refunded");
+  });
+
   it("admin refund: refund_pending, then refunded by the webhook; the fee is not owed again", async () => {
     const tripId = await owedFee(6500);
     const pi = (await pay(tripId)).json().paymentIntentId;
