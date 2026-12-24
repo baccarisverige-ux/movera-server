@@ -187,6 +187,51 @@ describe("a payment by Stripe whose message never came", () => {
     expect((await row(pending.id)).status, "its own refund not yet succeeded: still on its way").toBe("refund_pending");
   });
 
+  it("Q92: for 14 days after a refund the card job asks once a day for the refund's own state; a late failure: the alert and paid again", async () => {
+    const { tripId, id } = await refundAsked();
+    fake.givenBack.set(id, 6500);
+    await cardJobRun(db(), at(30 * MIN));
+    expect([(await row(id)).status, await fee(tripId)], "setup: refunded").toEqual(["refunded", "refunded"]);
+    const asks = () => fake.ops("refund_status").filter((c) => c["id"] === "re_1").length;
+    const before = asks();
+    await cardJobRun(db(), at(2 * 60 * MIN));
+    expect(asks(), "not again within the day").toBe(before);
+    await cardJobRun(db(), at(DAY + 60 * MIN));
+    expect(asks(), "once a day").toBe(before + 1);
+    expect((await row(id)).status, "still succeeded at Stripe: unchanged").toBe("refunded");
+    fake.refundStatuses.set("re_1", "failed");
+    await cardJobRun(db(), at(3 * DAY));
+    expect([(await row(id)).status, await fee(tripId)], "the same way back as with the message").toEqual(["succeeded", "paid"]);
+    expect(await db().selectFrom("card_alerts").select("trip_id").where("alert_key", "=", "refund_failed:re_1").execute()).toEqual([{ trip_id: tripId }]);
+    expect(fake.ops("refund").length, "reads only: no new refund").toBe(0);
+  });
+
+  it("Q92: past 14 days after the refund it is not read any more", async () => {
+    const { id } = await refundAsked();
+    fake.givenBack.set(id, 6500);
+    await cardJobRun(db(), at(30 * MIN));
+    await db().updateTable("stripe_payments").set({ refunded_at: at(-15 * 86_400_000) }).where("payment_intent_id", "=", id).execute();
+    fake.refundStatuses.set("re_1", "failed");
+    const before = fake.ops("refund_status").length;
+    await cardJobRun(db(), at(3 * DAY));
+    expect([fake.ops("refund_status").length, (await row(id)).status]).toEqual([before, "refunded"]);
+  });
+
+  it("L-REFUND-SPENT-ID: refund R1 fails, staff refund by hand, the card job a day later: the payment and the fee stay refunded", async () => {
+    const { tripId, id } = await refundAsked();
+    const { applyIntentEvent } = await import("../../src/payments/stripeWebhook.js");
+    const { riderFeeUse } = await import("../../src/riders/feeStripe.js");
+    // 1. Stripe's message: R1 failed (the job's later read of R1 then has a new event id of its own).
+    await db().transaction().execute((trx) => applyIntentEvent(trx, { rider_fee: riderFeeUse }, "refund.failed", { id: "re_1", object: "refund", payment_intent: id, status: "failed" }, at(10 * MIN)));
+    fake.refundStatuses.set("re_1", "failed");
+    expect([(await row(id)).status, await fee(tripId)], "1. R1 failed: paid again").toEqual(["succeeded", "paid"]);
+    await db().transaction().execute((trx) => applyIntentEvent(trx, { rider_fee: riderFeeUse }, "charge.refunded", { payment_intent: id, amount_refunded: 6500, currency: "sek" }, at(60 * MIN)));
+    expect([(await row(id)).status, await fee(tripId)], "2. refunded by hand in Stripe").toEqual(["refunded", "refunded"]);
+    await cardJobRun(db(), at(DAY + 2 * 60 * MIN));
+    await cardJobRun(db(), at(3 * DAY));
+    expect([(await row(id)).status, await fee(tripId)], "3. the job reads the spent R1 again: nothing changes").toEqual(["refunded", "refunded"]);
+  });
+
   it("only the overpaid part was asked back: refunded, the fee stays paid; another amount changes nothing", async () => {
     const part = await refundAsked({ paid_twice: true, overpaid_minor: 1500 });
     fake.givenBack.set(part.id, 1000);
