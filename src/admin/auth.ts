@@ -1,3 +1,4 @@
+import { sql } from "kysely";
 import { createHash, randomBytes } from "node:crypto";
 import { hash as argonHash, verify as argonVerify } from "@node-rs/argon2";
 import type { Db, Executor, Trx } from "../db/db.js";
@@ -105,13 +106,13 @@ export async function adminSignIn(deps: AdminDeps, input: { email: string; passw
   const email = normalizeEmail(input.email);
   const since = new Date(now.getTime() - ADMIN.failureWindowMs);
 
-  await assertNotLocked(deps.db, email, client.ip, since, now);
+  // R8: the try is counted BEFORE the slow password check, so tries sent at the same moment cannot all pass the lock.
+  const tryId = await reserveSignInTry(deps.db, email, client.ip, since, now);
   const row = (await deps.db.selectFrom("admins").selectAll().where("email", "=", email).executeTakeFirst()) as AdminRow | undefined;
   const ok = await argonVerify(row?.password_hash ?? DUMMY_HASH, input.password).catch(() => false);
-  if (row === undefined || row.password_hash === null || !row.active || !ok) {
-    await deps.db.insertInto("admin_sign_in_failures").values({ email, ip: client.ip ?? null, at: now }).execute();
-    throw invalidCredentials();
-  }
+  if (row === undefined || row.password_hash === null || !row.active || !ok) throw invalidCredentials();
+  // The password was right: this try is not a failure.
+  await releaseSignInTry(deps.db, tryId);
   // v0.18.226 (contract.json#adminTwoFactor.signIn): the second step. An enrolled admin always needs his code (also while
   // the switch is OFF); while it is ON an admin with no two-step sign-in gets the forced enrol (no session yet).
   const enrolled = (await enrolledAt(deps.db, row.admin_id)) !== null;
@@ -148,6 +149,28 @@ export async function openAdminSession(trx: Trx, deps: AdminDeps, adminId: strin
   const row = (await trx.selectFrom("admins").selectAll().where("admin_id", "=", adminId).executeTakeFirst()) as AdminRow | undefined;
   if (!row || !row.active || row.password_hash === null) throw invalidCredentials();
   return openSession(trx, deps, row, client, now);
+}
+
+/**
+ * R8 (owner 2026-12-24, PROOF-ORDER.md R8, routes 10 and 19): the lock "5 wrong passwords per e-mail (20 per address)
+ * in 15 minutes" was read before the slow password check and written after it, so tries sent at the same moment were
+ * all checked (30 of 30). Now, one at a time per e-mail and per address (a transaction lock), the lock is checked and
+ * the try is written as a failure first; a right password takes that one row out again (releaseSignInTry).
+ * Returns the row's id.
+ */
+export async function reserveSignInTry(db: Db, email: string, ip: string | undefined, since: Date, now: Date): Promise<string> {
+  return db.transaction().execute(async (trx) => {
+    await sql`SELECT pg_advisory_xact_lock(hashtext(${`admin-sign-in:email:${email}`}))`.execute(trx);
+    if (ip !== undefined) await sql`SELECT pg_advisory_xact_lock(hashtext(${`admin-sign-in:ip:${ip}`}))`.execute(trx);
+    await assertNotLocked(trx, email, ip, since, now);
+    const row = await trx.insertInto("admin_sign_in_failures").values({ email, ip: ip ?? null, at: now }).returning("id").executeTakeFirstOrThrow();
+    return row.id;
+  });
+}
+
+/** R8: the try reserved by {@link reserveSignInTry} was a right password. */
+export async function releaseSignInTry(db: Db, id: string): Promise<void> {
+  await db.deleteFrom("admin_sign_in_failures").where("id", "=", id).execute();
 }
 
 async function assertNotLocked(ex: Executor, email: string, ip: string | undefined, since: Date, now: Date): Promise<void> {
