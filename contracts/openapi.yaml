@@ -1,11 +1,11 @@
-# Movera API v0.18.263 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.267 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.263
+  version: 0.18.267
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.263 in this folder; this file must agree with them.
+    v0.18.267 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.263
+  version: 0.18.267
   source: contract.json
 paths:
   /auth/otp/request:
@@ -3292,7 +3292,17 @@ paths:
         not more than resentAheadSeconds after the server''s time and not more than resentMaxAgeSeconds before it; otherwise
         the fix is handled as if it had no resentAt (never refused for that). A newer measured position replaces the stored
         one and clears the mark. A driver app that does not send resentAt behaves exactly as before: only (a) applies, and
-        a position measured more than 10 minutes ago is not stored.'
+        a position measured more than 10 minutes ago is not stored. v0.18.267 (contract.json#sendAge): Every GeoFix the driver
+        app sends to the server: the fixes of POST /driver/location, and the location in the bodies of POST /driver/availability,
+        POST /trips/{tripId}/arrive, POST /driver/trips/{tripId}/stops/{i}/arrive and the SOS. Each position carries its own
+        age (one batch can hold positions of different ages). The driver app sends each position as the phone gave it, with
+        its width and its age at sending. It keeps no clock difference to the server and corrects no time (no offset added
+        to measuredAt or to any other time it sends). A driver app without ageAtSendMs (builds before it, e.g. 93 to 96):
+        the server works out the phone''s lag per batch from that batch alone (the request''s received time against the batch''s
+        own times); nothing is remembered per driver; a batch that waited without network cannot be told from a wrong clock,
+        so in doubt the position is kept and its age is not trusted for a decision. Additive and optional: a body without
+        ageAtSendMs is accepted exactly as before; nothing is removed or renamed; X-Api-Version stays 0.5. A negative or non-whole
+        value is 400 invalid_request invalid_body (the schema).'
       tags:
       - Driver · Session
       x-actor:
@@ -33138,7 +33148,10 @@ components:
         accuracy:
           type: number
           minimum: 0
-          description: Horizontal accuracy, metres.
+          description: 'Horizontal accuracy, metres. v0.18.267 (contract.json#sendAge): GeoFix.accuracy (the width, metres)
+            is always sent with every position, also when it is wide: the app never leaves a position out, never swaps it
+            for an older ''better'' one and never sends a width it did not get. What counts as wide is the server''s ONE number,
+            not the app''s.'
         heading:
           type: number
           minimum: 0
@@ -33166,6 +33179,22 @@ components:
             measured. A newly measured position is sent without resentAt. When the phone gives no newer position at the regular
             send, send the last one unchanged with resentAt = now (the phone''s clock, UTC). Never change measuredAt. Stop
             adding resentAt as soon as a newly measured position is sent. Nothing is shown to the driver; no new text.'
+        ageAtSendMs:
+          type: integer
+          minimum: 0
+          examples:
+          - 1800
+          description: 'v0.18.267 (contract.json#sendAge): GeoFix.ageAtSendMs (optional, whole milliseconds, 0 or more; driver
+            app only): how long before the request left the phone this position was obtained from the phone''s location service,
+            counted with the phone''s running clock (a stopwatch that does not jump when the phone''s date is changed), not
+            a date. measuredAt stays the position''s own time as the phone gave it and never changes; lat, lng, accuracy,
+            heading, speedMps, moving and resentAt keep their meaning. A position sent again (resentAt, contract.json#staleFix)
+            counts its age from when the phone first gave it, so its ageAtSendMs is large. The server works out the position''s
+            time on its own clock as the time it received the request minus ageAtSendMs, and uses that wherever the age of
+            a PLACE counts. It is the only judge of what a wide, old or late position may decide (each rule says so where
+            it reads a position); a value it cannot believe is treated as no value (in doubt, the position is kept and no
+            decision is made on it). ageAtSendMs is never sent out by the server: not in TripProjection.driverLocation, realtime
+            events, LiveDriver, the share page or any other view.'
     TripStatus:
       type: string
       enum:
@@ -35028,6 +35057,18 @@ components:
             Rider.outstanding / outstandingByCurrency, not in the driver''s earnings, and nothing new goes to the driver app.
             The debt stays for the daily try, the next ride paid in the app or Pay now. The older pay-in-car fee debts (real
             negative balance) are collected in the car exactly as before.'
+        noDiscountReason:
+          type: string
+          enum:
+          - discount_not_with_method
+          description: 'v0.18.264: v0.18.264 (Q91 (a), leading 2026-12-23 19:56; L-SEARCH-AGAIN-DISCOUNT): optional Quote.noDiscountReason,
+            one value discount_not_with_method. The server sends it on a quote asked with a payment method that takes no discount
+            (wallet, klarna, revolut_pay, link: every method outside the four of everyMethod) when the same quote with pay
+            in the car would get a discount (appliedDiscount). It is never with appliedDiscount, and absent in every other
+            case (no running promotion, the rider not in it, the budget used, the switch off, a method that takes a discount,
+            or an older server). It says why there is no discount line; it is not an error, and the quote can be booked as
+            it is. Booking a quote that had a discount with such a method stays 409 conflict discount_not_available (wiring).
+            What the rider app shows for it: the words are the app''s (to be named; not texts here).'
     RouteQuote:
       type: object
       description: 'Price for a route change after request; apply with PATCH /trips/{tripId}. Priced from the booking (owner
@@ -46160,7 +46201,8 @@ components:
             never an amount. Only meaningful with agreedQuoteId. With agreedQuoteId the server compares total_minor of the
             fresh quote (quoteId) with the agreed quote on minor units: fresh < agreed or equal → booked at the fresh total;
             fresh > agreed and priceAccepted is not true → 409 conflict reason price_changed_ask, nothing booked, the fresh
-            quote stays unused; fresh > agreed with priceAccepted true → booked at the fresh total.'
+            quote stays unused; fresh > agreed with priceAccepted true → booked at the fresh total. v0.18.266: the two amounts
+            compared are what the rider pays on each quote (comparesWhatShePays).'
         guestName:
           description: 'v0.18.205 (contract.json#guestBooking): Optional guestName on CreateTripRequest, the one body of POST
             /trips for a ride now (kind now) and a booked ride (kind scheduled + scheduledAt). Absent or null = a ride for
@@ -53576,7 +53618,8 @@ components:
             never an amount. Only meaningful with agreedQuoteId. With agreedQuoteId the server compares total_minor of the
             fresh quote (quoteId) with the agreed quote on minor units: fresh < agreed or equal → booked at the fresh total;
             fresh > agreed and priceAccepted is not true → 409 conflict reason price_changed_ask, nothing booked, the fresh
-            quote stays unused; fresh > agreed with priceAccepted true → booked at the fresh total.'
+            quote stays unused; fresh > agreed with priceAccepted true → booked at the fresh total. v0.18.266: the two amounts
+            compared are what the rider pays on each quote (comparesWhatShePays).'
       not:
         anyOf:
         - required:
@@ -60523,8 +60566,9 @@ components:
           description: Σ movera_credit entries of those trips (signed; reversals included).
         weeksOver:
           type: integer
-          minimum: 1
-          description: Payout weeks of the period with at least threshold trips together.
+          minimum: 0
+          description: 'Payout weeks of the period with at least threshold trips together. v0.18.265 (Q108): may be 0 on a
+            ?samePerson=true row (a pair that never reached the threshold in one payout week); never assume 1 or more.'
         firstAt:
           $ref: '#/components/schemas/Timestamp'
         lastAt:
