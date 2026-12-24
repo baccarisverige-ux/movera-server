@@ -83,3 +83,17 @@ describe("LOC-9 stored place: heard_at and wide (contract.json#sendAge)", () => 
     expect(bad.status).toBe(400);
   });
 });
+
+describe("v0.18.269 sendAge.noWidth: accuracy 0 is unknown, which is wide", () => {
+  it("a position with accuracy 0 is stored as wide and never confirms an automatic arrival", async () => {
+    const { driver, tripId } = await onTheWay(1);
+    for (let i = 0; i < 4; i++) {
+      pass(6_000);
+      expect((await driver.post("/driver/location", { fixes: [{ ...fix(PLACES.sergels, 0), accuracy: 0 }] })).status).toBe(200);
+      await sim.tick();
+    }
+    const stored = await sim.db.selectFrom("driver_locations").select(["wide", "accuracy"]).where("driver_id", "=", driver.id).executeTakeFirstOrThrow();
+    expect(stored).toEqual({ wide: true, accuracy: 0 });
+    expect((await row(tripId)).status).toBe("driver_to_pickup");
+  });
+});
