@@ -136,6 +136,27 @@ describe("v0.18.144 live location", () => {
     for (const f of [driverLive, driverOld, riderLive]) f.close();
   });
 
+  it("LOC-10 a rider point wider than 100 m: answered as today (200), passed on to nobody; the driver's own wide point still goes", async () => {
+    const { tripId } = await accepted();
+    const driverLive = await listen(`/trips/${tripId}/events?live=true`, driver.headers);
+    const riderLive = await listen(`/trips/${tripId}/events?live=true`, rider);
+    const res = await share(tripId, rider, { sharing: true, lat: 59.3341, lng: 18.0632, accuracyM: 150 });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ sharing: true, sendEverySeconds: 8 });
+    await wait(400);
+    expect(liveFrames(driverLive)).toEqual([]);
+    // Exactly 100 m still goes; turning off always goes.
+    clock.now = new Date(clock.now.getTime() + 10_000);
+    expect((await share(tripId, rider, { sharing: true, lat: 59.3341, lng: 18.0632, accuracyM: 100 })).statusCode).toBe(200);
+    expect((await share(tripId, rider, { sharing: false })).statusCode).toBe(200);
+    await wait(400);
+    expect(liveFrames(driverLive).map((f) => [f["sharing"], f["accuracyM"]])).toEqual([[true, 100], [false, undefined]]);
+    expect((await share(tripId, driver.headers, { sharing: true, lat: 59.3335, lng: 18.0655, accuracyM: 150 })).statusCode).toBe(200);
+    await wait(400);
+    expect(liveFrames(riderLive).map((f) => f["accuracyM"])).toEqual([150]);
+    for (const f of [driverLive, riderLive]) f.close();
+  });
+
   it("L2 spaced by sendEverySeconds - 1 (429 live_location_too_often); turning off always passes", async () => {
     const { tripId } = await accepted();
     expect((await share(tripId, rider, { sharing: true, lat: 59.3341, lng: 18.0632 })).statusCode).toBe(200);
