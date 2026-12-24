@@ -132,6 +132,17 @@ async function unacceptedZones(ex: Executor, actor: "rider" | "driver", subjectI
   return out;
 }
 
+/** R3: the zones whose texts this person is shown: a driver's zones, a rider's latest quote's zone, else the default. */
+async function ownZones(ex: Executor, actor: "rider" | "driver", subjectId: string, defaultZoneId: string): Promise<string[]> {
+  if (actor === "driver") {
+    const row = await ex.selectFrom("drivers").select("zone_ids").where("driver_id", "=", subjectId).executeTakeFirst();
+    if (row && row.zone_ids.length > 0) return [...row.zone_ids];
+    return [defaultZoneId];
+  }
+  const quote = await ex.selectFrom("quotes").select("zone_id").where("rider_id", "=", subjectId).orderBy("created_at", "desc").limit(1).executeTakeFirst();
+  return [quote?.zone_id ?? defaultZoneId];
+}
+
 /** §19 Legal: until the new terms are accepted the rider cannot book and the driver cannot go online. */
 export async function termsAccepted(ex: Executor, actor: "rider" | "driver", subjectId: string, zoneIds: readonly string[]): Promise<boolean> {
   // v0.18.5 (G1-B2): also the country's legal texts (contract.json#legal) when their live version asks for re-acceptance.
@@ -253,9 +264,22 @@ export async function contentRoutes(app: FastifyInstance, deps: ContentDeps): Pr
     const who = await authenticate(request, guard, ["rider", "driver"]);
     const body = parseBody(AcceptBody, request.body);
     await runIdempotent(deps.db, idem(request, who, body), async (trx) => {
-      const rows = (await trx.selectFrom("content_items").select(["zone_id", "version"]).where("slot", "=", LEGAL).where("version", "=", body.contentVersion).execute()) as Array<{ zone_id: string; version: number }>;
-      const zones: string[] = [];
-      for (const r of rows) if ((await latest(trx, LEGAL, r.zone_id))?.version === r.version) zones.push(r.zone_id);
+      const rows = (await trx.selectFrom("content_items").select(["zone_id", "version", "title", "text"]).where("slot", "=", LEGAL).where("version", "=", body.contentVersion).execute()) as Array<{ zone_id: string; version: number; title: string; text: unknown }>;
+      const live: typeof rows = [];
+      for (const r of rows) if ((await latest(trx, LEGAL, r.zone_id))?.version === r.version) live.push(r);
+      // R3 (route check, Fable 2's red test zz_audit_f2_terms_zone): versions are counted per zone, so one number can be
+      // the live legal text of several zones with DIFFERENT texts. An accept counts only where the text is the one the
+      // person was shown. The command carries no zone (contract TermsAcceptCommand { contentVersion }); the text shown is
+      // taken from the person's own zone: a driver's zones, a rider's latest quote, else the default zone (the zone
+      // GET /content answers for without ?zoneId). When all zones with this number have the same text, it counts in all.
+      const same = (a: (typeof rows)[number], b: (typeof rows)[number]) => a.title === b.title && JSON.stringify(a.text) === JSON.stringify(b.text);
+      let shown = live;
+      if (live.some((r) => !same(r, live[0]!))) {
+        const own = await ownZones(trx, who.actor as "rider" | "driver", who.subjectId, deps.defaultZoneId);
+        const seen = live.filter((r) => own.includes(r.zone_id));
+        shown = live.filter((r) => seen.some((s) => same(s, r)));
+      }
+      const zones = shown.map((r) => r.zone_id);
       if (zones.length === 0) throw new ApiError("conflict", "These are not the current terms; open the app again.", { reason: "terms_version_not_current" });
       await trx
         .insertInto("terms_acceptances")
