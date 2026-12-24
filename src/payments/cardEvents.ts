@@ -216,8 +216,15 @@ export async function handleCardEvent(trx: Trx, event: { type: string; data: { o
         const seenBefore = await trx.selectFrom("card_alerts").select("alert_key").where("trip_id", "=", trip.trip_id).where("alert_key", "like", `refund_outside:${String(o["id"])}:%`).where("created_at", "<=", new Date(firstMark)).executeTakeFirst();
         if (!seenBefore) {
           const { paidTwiceAlert } = await import("./cardRefundOutcome.js");
-          const op = byHand[0]!;
-          await paidTwiceAlert(trx, { ...op, payload: op.payload ?? {}, result: op.result ?? {} } as never, real - known, now);
+          // L's note on a75690db: each refund given back gets its own alarm with its own amount (oldest mark first),
+          // as far as the extra money Stripe refunded reaches.
+          let rest = real - known;
+          for (const op of [...byHand].sort((a, b) => a.done_at!.getTime() - b.done_at!.getTime())) {
+            const part = Math.min(rest, Number((op.payload as { amountMinor?: number } | null)?.amountMinor ?? rest));
+            if (part <= 0) break;
+            await paidTwiceAlert(trx, { ...op, payload: op.payload ?? {}, result: op.result ?? {} } as never, part, now);
+            rest -= part;
+          }
         }
       }
       if (real > known) await alertOnce(trx, `refund_outside:${String(o["id"])}:${refunded}`, { zoneId: trip.zone_id, tripId: trip.trip_id, title: "A card refund was made outside Movera", detail: `${intentId} · ${refunded} refunded at Stripe, ${refunded - real} of it a released hold, ${known} by Movera` }, now);

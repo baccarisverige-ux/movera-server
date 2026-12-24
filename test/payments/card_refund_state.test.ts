@@ -236,6 +236,27 @@ describe("Stripe could not give it back: she gets it another way", () => {
     await chargeRefunded(id, 8_000);
     expect(await paidTwice(id)).toBe(1);
   });
+  it("L-GIVEN-BACK-TWICE (L's note): two refunds given back on one trip, then both refunded by hand in Stripe too: one alarm EACH", async () => {
+    const id = await cardRide(20_000);
+    const real = fake.api.refund;
+    fake.api.refund = async () => { throw new StripeRefused("charge_already_refunded"); };
+    try {
+      await refund(id, 8_000);
+      await sendQueuedRefunds(sim.db, fake.api, sim.clock.now);
+      await refund(id, 5_000);
+      await sendQueuedRefunds(sim.db, fake.api, sim.clock.now);
+    } finally {
+      fake.api.refund = real;
+    }
+    await sweep();
+    const items = await failedList(id);
+    expect(items.length, JSON.stringify(items)).toBe(2);
+    for (const item of items) expect((await givenBack(item["failureId"] as string)).status).toBe(200);
+    await chargeRefunded(id, 13_000);
+    const alarms = await sim.db.selectFrom("card_alerts").select(["alert_key", "detail"]).where("trip_id", "=", id).where("alert_key", "like", "refund_paid_twice:%").execute();
+    expect(alarms.length, JSON.stringify(alarms)).toBe(2);
+    expect(alarms.map((a) => a.detail).join(" ")).toMatch(/80,00[\s\S]*50,00|50,00[\s\S]*80,00/);
+  });
   it("L-GIVEN-BACK-TWICE: refunded in Stripe's dashboard first (that IS the money given back), then marked: no paid-twice alarm", async () => {
     const id = await refusedRequest("charge_already_refunded");
     await chargeRefunded(id, 8_000);
