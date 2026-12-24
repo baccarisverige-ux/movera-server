@@ -4,7 +4,8 @@ import { bookAndAccept, drive, PLACES, Sim, type Driver, type Rider } from "../e
 /**
  * Release session 12:04 (test only, never alone to main): a phone whose clock is 2 minutes SLOW or FAST drives into the
  * arrive radius. Does the automatic arrival fire, and does the waiting time start right? A correct phone is the control.
- * Then the driver taps Arrive himself (the app sends its position with the step).
+ * Then the driver taps Arrive himself (the app sends its position with the step). LOC-9 (contract v0.18.267 sendAge): the
+ * app sends each position's age at sending (a stopwatch); the server places it on its own clock (received - ageAtSendMs).
  */
 let sim: Sim;
 let rider: Rider;
@@ -18,7 +19,8 @@ afterEach(async () => {
   await sim.db.updateTable("drivers").set({ online_status: "offline" }).execute();
 });
 const pass = (ms: number) => (sim.clock.now = new Date(sim.clock.now.getTime() + ms));
-const fix = (at: { lat: number; lng: number }, skewMs: number) => ({ lat: at.lat, lng: at.lng, accuracy: 5, measuredAt: new Date(sim.clock.now.getTime() + skewMs).toISOString() });
+/** A fix from an app with v0.18.267 (contract.json#sendAge): measuredAt by the phone's (skewed) date, ageAtSendMs by its stopwatch. */
+const fix = (at: { lat: number; lng: number }, skewMs: number, ageAtSendMs = 0) => ({ lat: at.lat, lng: at.lng, accuracy: 5, measuredAt: new Date(sim.clock.now.getTime() - ageAtSendMs + skewMs).toISOString(), ageAtSendMs });
 
 async function onTheWay(index: 0 | 1 | 2): Promise<{ driver: Driver; tripId: string }> {
   const driver = await sim.driver(index);
