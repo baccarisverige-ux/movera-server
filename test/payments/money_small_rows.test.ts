@@ -231,6 +231,17 @@ describe("a payment by Stripe whose message never came", () => {
     expect((await row(id)).refund_id, "R1 stays readable").toBe("re_1");
   });
 
+  it("small find 21:08 (L): R1 failed and another refund of the full amount is still PENDING at Stripe: stays paid", async () => {
+    const { tripId, id } = await refundAsked();
+    const { applyIntentEvent } = await import("../../src/payments/stripeWebhook.js");
+    const { riderFeeUse } = await import("../../src/riders/feeStripe.js");
+    await db().transaction().execute((trx) => applyIntentEvent(trx, { rider_fee: riderFeeUse }, "refund.failed", { id: "re_1", object: "refund", payment_intent: id, status: "failed" }, at(10 * MIN)));
+    fake.refundStatuses.set("re_1", "failed");
+    fake.refundList.set(id, [{ id: "re_1", status: "failed", amountMinor: 6500 }, { id: "re_hand", status: "pending", amountMinor: 6500 }]);
+    await cardJobRun(db(), at(DAY));
+    expect([(await row(id)).status, await fee(tripId)], "a refund still on its way gives nothing back yet").toEqual(["succeeded", "paid"]);
+  });
+
   it("small find 21:08: R1 failed and nothing else succeeded (Stripe still counts R1 in amount_refunded): stays paid", async () => {
     const { tripId, id } = await refundAsked();
     const { applyIntentEvent } = await import("../../src/payments/stripeWebhook.js");

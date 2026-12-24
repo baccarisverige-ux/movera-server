@@ -106,7 +106,11 @@ export interface StripeApi {
   findRefundByOp?(paymentIntentId: string, opKey: string): Promise<{ id: string; status?: string } | null>;
   /** Plan job 13: one refund as Stripe has it now; StripeRefused = Stripe does not know it. */
   refundStatus?(refundId: string): Promise<{ id: string; status: string }>;
-  /** Small find 21:08: the refunds Stripe lists for this PaymentIntent (id, status, amount), up to 100. */
+  /**
+   * Small find 21:08: the refunds Stripe lists for this PaymentIntent (id, status, amount), the first 100 only. A second
+   * page is not read on purpose: a fee or invoice payment with more than 100 refunds does not happen, and a refund missed
+   * there can only leave the payment as it is (paid), never mark money given back that was not.
+   */
   refundsOf?(paymentIntentId: string): Promise<Array<{ id: string; status: string; amountMinor: number }>>;
   /** v0.18.223 (contract.json#cardPayments): ride fares by card / Apple Pay. Optional: the fee-only fakes leave them out (card off). */
   readonly card?: StripeCardApi;
