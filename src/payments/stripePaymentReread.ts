@@ -31,9 +31,10 @@ export const BY_HAND_DAYS = 180;
 export const LATE_FAIL_DAYS = 14;
 const USES: Record<StripePurpose, StripeUse> = { rider_fee: riderFeeUse, driver_invoice: driverInvoiceUse };
 
-export async function rereadStripePayments(db: Db, now: Date, limit = 50): Promise<number> {
+/** Small find 01:14: how many payments were read this round, and how many became paid (for the round's count line). */
+export async function rereadStripePayments(db: Db, now: Date, limit = 50): Promise<{ read: number; recorded: number }> {
   const card = cardFlows();
-  if (!card) return 0;
+  if (!card) return { read: 0, recorded: 0 };
   const due = await db.selectFrom("stripe_payments").select(["payment_intent_id", "status", "refund_id", "amount_minor", "currency"])
     .where((eb) => eb.or([eb("status", "=", "refund_pending"), eb.and([eb("status", "=", "refunded"), eb("refund_id", "is not", null), eb("refunded_at", ">", new Date(now.getTime() - LATE_FAIL_DAYS * 86_400_000)), eb.or([eb("last_read_at", "is", null), eb("last_read_at", "<=", new Date(now.getTime() - 86_400_000))])]), eb.and([eb("status", "=", "succeeded"), eb("created_at", ">", new Date(now.getTime() - BY_HAND_DAYS * 86_400_000))]), eb.and([eb("status", "in", ["requires_payment", "processing", "failed", "canceled"]), eb("read_final", "=", false)])]))
     .where(sql<boolean>`created_at <= ${now}::timestamptz - interval '5 minutes'`)
@@ -88,5 +89,5 @@ export async function rereadStripePayments(db: Db, now: Date, limit = 50): Promi
       console.warn(JSON.stringify({ msg: "card job: a payment could not be read again; tried later", paymentIntentId: id, unknown: error instanceof StripeRefused, error: (error as Error).message.slice(0, 200) }));
     }
   }
-  return recorded;
+  return { read: due.length, recorded };
 }

@@ -89,13 +89,30 @@ async function cardJobParts(db: Db, now: Date): Promise<void> {
     // Fable research M6: erased riders' Stripe customers are deleted (not while a card debt or held ride is open).
     ["erase", () => eraseStripeCustomers(db, now)],
   ];
+  // Small find 01:14 (boss): ONE line per round with counts only (never an id, a name or an amount), so a check sees
+  // what the job read and did. A part's count is the number it returns, or its number fields; anything else is "ok".
+  const counts: Record<string, unknown> = {};
+  const failed: string[] = [];
+  const started = Date.now();
   for (const [name, run] of parts) {
     try {
-      await run();
+      counts[name] = countsOf(await run());
     } catch (error) {
+      failed.push(name);
       console.warn(JSON.stringify({ msg: "card job: part failed; the next run tries again", part: name, error: (error as Error).message.slice(0, 200) }));
     }
   }
+  console.info(JSON.stringify({ msg: "card job: round", ms: Date.now() - started, parts: counts, failed }));
+}
+
+/** A part's answer as counts only: a number; the number fields of an object; else "ok". */
+export function countsOf(out: unknown): unknown {
+  if (typeof out === "number" && Number.isFinite(out)) return out;
+  if (typeof out === "object" && out !== null && !Array.isArray(out)) {
+    const nums = Object.entries(out).filter(([, v]) => typeof v === "number" && Number.isFinite(v));
+    if (nums.length > 0) return Object.fromEntries(nums);
+  }
+  return "ok";
 }
 
 export async function ensureCardSweepTimer(ex: Executor, now: Date = new Date()): Promise<void> {
