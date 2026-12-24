@@ -1,11 +1,11 @@
-# Movera API v0.18.269 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.270 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.269
+  version: 0.18.270
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.269 in this folder; this file must agree with them.
+    v0.18.270 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.269
+  version: 0.18.270
   source: contract.json
 paths:
   /auth/otp/request:
@@ -4159,37 +4159,44 @@ paths:
         sent (same pattern as rider_trip_changed), so Last-Event-ID stays that version. Sent to every driver stream of the
         zone when a trip with scheduledAt in that zone changes (created, accepted, released, cancelled, rescheduled, started),
         and to the stream of the driver the trip names. A trip without scheduledAt (a now-ride) sends nothing. Sent only after
-        the change commits; a rolled-back change sends nothing. The driver app re-reads at sign-in, on every stream reconnect
-        and on this event, and debounces bursts (at most 1 re-read per 2 s). Demo rides are cleared at sign-in. v0.18.63:
-        the server closes the stream when it cannot guarantee delivery (its LISTEN connection reconnects); hints are not replayed,
-        so the re-read on reconnect is what catches up. v0.18.72 §89 (G17): v0.18.72 (G17, live bug 2026-11-12, owner Rule
-        0; X-Api-Version stays 0.5; no API shape change; no migration): the driver''s DriverAppConfig (GET /driver/config)
-        and its stream (GET /driver/config/stream) follow the zone he is WORKING in, not his account zone (Driver.zoneIds[0]).
-        Everything zone-bound in it follows: zoneId, country, currency and timeZone (money formatting, moneyDisplay), emergencyNumbers
-        (ride check, SOS, emergency contacts), waiting terms, pickup pay, dontMatchAgain. The driver app sends ?zoneId= on
-        GET /driver/config and GET /driver/config/stream: the zone of its active trip (TripProjection.zoneId of the trip in
-        tripStatus.driverAssigned: accepted, driver_to_pickup, arrived, rider_onboard, in_trip, approaching_dropoff; not a
-        held booked ride, not a queued next trip), else the zone of its current position (the open zone of GET /driver/zones
-        whose outline holds it). When that zone changes (a trip in another zone is accepted, the driver drives into another
-        zone) it fetches GET /driver/config?zoneId=<new> again and reopens the stream with the new zoneId. Versions are compared
-        per zone: on a zone change the app compares against, and sends as Last-Event-ID, the last version it holds for THAT
-        zone (none if none). With neither (no active trip, its position in no open zone) it sends no zoneId and the server
-        picks (serverDefault). Offline it keeps the last document it got. Without zoneId the server picks, in this order:
-        the zone of the driver''s active trip (tripStatus.driverAssigned, not a held booked ride, not a queued next trip (at
-        most one: trips_one_active_per_driver)), else the zone of his latest position fix (driver_locations.zone_id: the zone
-        the server found for the fix it stored from POST /driver/location; none when that fix lies in no zone), else his first
-        account zone (Driver.zoneIds[0]), else the server default zone. One read per request (two indexed lookups). A preview
-        token keeps its own zone (unchanged). A stream keeps the zone picked when it opened; the server does not move an open
-        stream to another zone, so the app reopens it (app rule above). ?zoneId= always wins (unchanged). A zone that does
-        not exist is 404 zone_not_found (config and stream); on GET /driver/config a zone with nothing published (own or country
-        standard) is 404 config_not_published and the app keeps its document. There is no rule limiting which zone a driver
-        may read (unchanged). v0.18.128 (contract.json#realtime.appStreamsPerSession): more than 3 open app streams of one
-        session on a server copy are logged and counted, never refused in this version. v0.18.145 (contract.json#loadCut):
-        also AirportQueueChangedEvent (kind airport_queue_changed). The server sends { eventId, kind: ''airport_queue_changed'',
-        areaId, occurredAt, serverTime } on GET /driver/config/stream (and GET /driver/stream) to every driver whose place
-        in that airport line changed (joined, left, moved up, picked). No SSE id (not replayed). The driver app reads GET
-        /driver/airport-queue again on it, at most once per 5 s; its timer becomes a fallback every fallbackSeconds (was 20
-        s), and on every stream reconnect it reads at once.'
+        the change commits; a rolled-back change sends nothing. v0.18.270: also when a booked ride is marked for the drivers''
+        Home pop-up (popupMarked). The driver app re-reads at sign-in, on every stream reconnect and on this event, and debounces
+        bursts (at most 1 re-read per 2 s). Demo rides are cleared at sign-in. v0.18.63: the server closes the stream when
+        it cannot guarantee delivery (its LISTEN connection reconnects); hints are not replayed, so the re-read on reconnect
+        is what catches up. v0.18.72 §89 (G17): v0.18.72 (G17, live bug 2026-11-12, owner Rule 0; X-Api-Version stays 0.5;
+        no API shape change; no migration): the driver''s DriverAppConfig (GET /driver/config) and its stream (GET /driver/config/stream)
+        follow the zone he is WORKING in, not his account zone (Driver.zoneIds[0]). Everything zone-bound in it follows: zoneId,
+        country, currency and timeZone (money formatting, moneyDisplay), emergencyNumbers (ride check, SOS, emergency contacts),
+        waiting terms, pickup pay, dontMatchAgain. The driver app sends ?zoneId= on GET /driver/config and GET /driver/config/stream:
+        the zone of its active trip (TripProjection.zoneId of the trip in tripStatus.driverAssigned: accepted, driver_to_pickup,
+        arrived, rider_onboard, in_trip, approaching_dropoff; not a held booked ride, not a queued next trip), else the zone
+        of its current position (the open zone of GET /driver/zones whose outline holds it). When that zone changes (a trip
+        in another zone is accepted, the driver drives into another zone) it fetches GET /driver/config?zoneId=<new> again
+        and reopens the stream with the new zoneId. Versions are compared per zone: on a zone change the app compares against,
+        and sends as Last-Event-ID, the last version it holds for THAT zone (none if none). With neither (no active trip,
+        its position in no open zone) it sends no zoneId and the server picks (serverDefault). Offline it keeps the last document
+        it got. Without zoneId the server picks, in this order: the zone of the driver''s active trip (tripStatus.driverAssigned,
+        not a held booked ride, not a queued next trip (at most one: trips_one_active_per_driver)), else the zone of his latest
+        position fix (driver_locations.zone_id: the zone the server found for the fix it stored from POST /driver/location;
+        none when that fix lies in no zone), else his first account zone (Driver.zoneIds[0]), else the server default zone.
+        One read per request (two indexed lookups). A preview token keeps its own zone (unchanged). A stream keeps the zone
+        picked when it opened; the server does not move an open stream to another zone, so the app reopens it (app rule above).
+        ?zoneId= always wins (unchanged). A zone that does not exist is 404 zone_not_found (config and stream); on GET /driver/config
+        a zone with nothing published (own or country standard) is 404 config_not_published and the app keeps its document.
+        There is no rule limiting which zone a driver may read (unchanged). v0.18.128 (contract.json#realtime.appStreamsPerSession):
+        more than 3 open app streams of one session on a server copy are logged and counted, never refused in this version.
+        v0.18.145 (contract.json#loadCut): also AirportQueueChangedEvent (kind airport_queue_changed). The server sends {
+        eventId, kind: ''airport_queue_changed'', areaId, occurredAt, serverTime } on GET /driver/config/stream (and GET /driver/stream)
+        to every driver whose place in that airport line changed (joined, left, moved up, picked). No SSE id (not replayed).
+        The driver app reads GET /driver/airport-queue again on it, at most once per 5 s; its timer becomes a fallback every
+        fallbackSeconds (was 20 s), and on every stream reconnect it reads at once. v0.18.270 (BOOKED RIDE POP-UP HINT; N2''s
+        report, Rules claude/new-n2-report REPORT-N2 ''Small server job''; session A 2026-12-24 12:41): when the server''s
+        pop-up timer marks a booked ride for the drivers'' Home pop-up (the trip is still requested and the zone''s homePopup
+        is on; the reservation_popup push goes out and the ride''s row in GET /driver/reservations?scope=open answers popup:
+        true from then on), it also sends driver_reservations_changed for that trip, to the same streams as every other change
+        above, after the change commits. Until now only the push went out, so an open app that missed the push learned it
+        only at its next read. The event stays a hint only: the app re-reads the lists, and the row''s popup alone decides
+        whether the pop-up rises. No timer run (the ride was taken, cancelled or the setting is off) sends nothing.'
   /driver/earnings:
     get:
       operationId: getDriverEarnings

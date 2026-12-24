@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.269",
+  "version": "0.18.270",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -10715,7 +10715,8 @@
       "serverTime": "server clock when sent"
     },
     "hintOnly": "The event is a hint only: it carries no reservation data. The app re-reads GET /driver/reservations?scope=open and ?scope=accepted; that GET alone decides which rides the driver sees. The SSE id stays the config version already sent (same pattern as rider_trip_changed), so Last-Event-ID stays that version.",
-    "when": "Sent to every driver stream of the zone when a trip with scheduledAt in that zone changes (created, accepted, released, cancelled, rescheduled, started), and to the stream of the driver the trip names. A trip without scheduledAt (a now-ride) sends nothing. Sent only after the change commits; a rolled-back change sends nothing.",
+    "when": "Sent to every driver stream of the zone when a trip with scheduledAt in that zone changes (created, accepted, released, cancelled, rescheduled, started), and to the stream of the driver the trip names. A trip without scheduledAt (a now-ride) sends nothing. Sent only after the change commits; a rolled-back change sends nothing. v0.18.270: also when a booked ride is marked for the drivers' Home pop-up (popupMarked).",
+    "popupMarked": "v0.18.270 (BOOKED RIDE POP-UP HINT; N2's report, Rules claude/new-n2-report REPORT-N2 'Small server job'; session A 2026-12-24 12:41): when the server's pop-up timer marks a booked ride for the drivers' Home pop-up (the trip is still requested and the zone's homePopup is on; the reservation_popup push goes out and the ride's row in GET /driver/reservations?scope=open answers popup: true from then on), it also sends driver_reservations_changed for that trip, to the same streams as every other change above, after the change commits. Until now only the push went out, so an open app that missed the push learned it only at its next read. The event stays a hint only: the app re-reads the lists, and the row's popup alone decides whether the pop-up rises. No timer run (the ride was taken, cancelled or the setting is off) sends nothing.",
     "app": "The driver app re-reads at sign-in, on every stream reconnect and on this event, and debounces bursts (at most 1 re-read per 2 s). Demo rides are cleared at sign-in. v0.18.63: the server closes the stream when it cannot guarantee delivery (its LISTEN connection reconnects); hints are not replayed, so the re-read on reconnect is what catches up.",
     "rule33": "Each server copy LISTENs once on movera_trip_events and fans out to its own streams; no shared in-memory state; the GET reads the database, so any copy can answer."
   },
