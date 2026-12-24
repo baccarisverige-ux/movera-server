@@ -90,13 +90,13 @@ async function cardJobParts(db: Db, now: Date): Promise<void> {
     ["erase", () => eraseStripeCustomers(db, now)],
   ];
   // Small find 01:14 (boss): ONE line per round with counts only (never an id, a name or an amount), so a check sees
-  // what the job read and did. A part's count is the number it returns, or its number fields; anything else is "ok".
+  // what the job read and did. Only the count fields each part is allowed (CARD_JOB_COUNT_FIELDS); anything else is "ok".
   const counts: Record<string, unknown> = {};
   const failed: string[] = [];
   const started = Date.now();
   for (const [name, run] of parts) {
     try {
-      counts[name] = countsOf(await run());
+      counts[name] = countsOf(name, await run());
     } catch (error) {
       failed.push(name);
       console.warn(JSON.stringify({ msg: "card job: part failed; the next run tries again", part: name, error: (error as Error).message.slice(0, 200) }));
@@ -105,11 +105,34 @@ async function cardJobParts(db: Db, now: Date): Promise<void> {
   console.info(JSON.stringify({ msg: "card job: round", ms: Date.now() - started, parts: counts, failed }));
 }
 
-/** A part's answer as counts only: a number; the number fields of an object; else "ok". */
-export function countsOf(out: unknown): unknown {
-  if (typeof out === "number" && Number.isFinite(out)) return out;
+/**
+ * L and the boss (SMALL-FINDS 12:07, 12:22): "counts only" is held by a list, not by what each part happens to give
+ * back. Per part, the count fields it may write: ["count"] = the part returns one number (how many it handled); [] = no
+ * counts ("ok"). A field not named here, or a part not in the list, never reaches the line, so a sum of money added to
+ * a part's answer later can never land in it.
+ */
+export const CARD_JOB_COUNT_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  sweep: ["settled", "renewed", "retried", "refunded"],
+  transfers: ["count"],
+  release: ["count"],
+  orphans: ["count"],
+  cleaningClaims: ["count"],
+  bankNotices: ["count"],
+  payoutSchedules: ["count"],
+  approvedFeeRefunds: ["count"],
+  paymentsReread: ["read", "recorded"],
+  refundsReread: ["count"],
+  health: [],
+  erasedWriteOff: ["writtenOff", "alerts"],
+  erase: ["count"],
+};
+
+/** A part's answer as its allowed counts only (CARD_JOB_COUNT_FIELDS): a number, the named number fields, else "ok". */
+export function countsOf(part: string, out: unknown): unknown {
+  const allowed = CARD_JOB_COUNT_FIELDS[part] ?? [];
+  if (typeof out === "number") return allowed.includes("count") && Number.isFinite(out) ? out : "ok";
   if (typeof out === "object" && out !== null && !Array.isArray(out)) {
-    const nums = Object.entries(out).filter(([, v]) => typeof v === "number" && Number.isFinite(v));
+    const nums = Object.entries(out).filter(([k, v]) => allowed.includes(k) && typeof v === "number" && Number.isFinite(v));
     if (nums.length > 0) return Object.fromEntries(nums);
   }
   return "ok";

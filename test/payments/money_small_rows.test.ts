@@ -315,10 +315,24 @@ describe("small find 01:14: the card job writes one line per round, with counts 
       expect(line.parts["paymentsReread"]).toEqual({ read: 1, recorded: 0 });
       expect(Object.keys(line.parts)).toEqual(expect.arrayContaining(["sweep", "transfers", "refundsReread", "health"]));
       expect(line.failed).toEqual([]);
+      const { CARD_JOB_COUNT_FIELDS } = await import("../../src/jobs/cardSweep.js");
+      expect(Object.keys(line.parts).sort(), "every part of the round has its allowed count fields named").toEqual(Object.keys(CARD_JOB_COUNT_FIELDS).sort());
       expect(lines[0]).not.toContain("pi_round_1");
       expect(lines[0]).not.toContain(rider.id);
     } finally {
       spy.mockRestore();
     }
+  });
+  it("L and the boss (12:07, 12:22): each part names its allowed count fields, so a sum of money never lands in the line", async () => {
+    const { countsOf, CARD_JOB_COUNT_FIELDS } = await import("../../src/jobs/cardSweep.js");
+    expect(countsOf("paymentsReread", { read: 3, recorded: 1, amountMinor: 6500 }), "an amount added to a part's answer is left out").toEqual({ read: 3, recorded: 1 });
+    expect(countsOf("sweep", { settled: 1, renewed: 0, retried: 2, refunded: 0, heldMinor: 12000 })).toEqual({ settled: 1, renewed: 0, retried: 2, refunded: 0 });
+    expect(countsOf("transfers", 4), "a part that counts gives a number").toBe(4);
+    expect(countsOf("health", 6500), "a part with no counts named: never a number").toBe("ok");
+    expect(countsOf("health", true)).toBe("ok");
+    expect(countsOf("aNewPart", { paidMinor: 6500 }), "a part not in the list: never its numbers").toBe("ok");
+    expect(countsOf("aNewPart", 6500)).toBe("ok");
+    // Every allowed field name is a count, never money: no "minor", "amount", "sum" or currency in a name.
+    for (const fields of Object.values(CARD_JOB_COUNT_FIELDS)) for (const f of fields) expect(f, "a count field name").not.toMatch(/minor|amount|sum|sek|eur|price|fee/i);
   });
 });
