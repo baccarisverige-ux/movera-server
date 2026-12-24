@@ -13,7 +13,8 @@ import { maskTripPlaces } from "./driverPlaceMask.js";
  * Rule 33: one bounded read per page, nothing kept in the server copy.
  */
 export const DRIVER_HISTORY_STATUSES = ["completed", "cancelled_by_rider", "cancelled_by_driver", "cancelled_by_admin", "cancelled_by_system", "no_show"] as const;
-export const NET_KINDS = ["trip", "pickup_pay", "fee_share", "tip", "adjustment", "bonus"] as const;
+// v0.18.260 (Q77): + cleaning_fee, a paid cleaning fee is the driver's earnings (all of it).
+export const NET_KINDS = ["trip", "pickup_pay", "fee_share", "tip", "adjustment", "bonus", "cleaning_fee"] as const;
 
 export async function driverTrips(
   ex: Executor,

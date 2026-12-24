@@ -62,6 +62,7 @@ import { adminPeopleRoutes } from "./admin/peopleRoutes.js";
 import { revealRoutes } from "./admin/revealRoutes.js";
 import { adminSessionRoutes } from "./admin/sessionRoutes.js";
 import { documentKeyFrom } from "./documents/files.js";
+import { cleaningClaimRoutes } from "./cleaning/routes.js";
 import { providersFrom, type Provider, type ProviderVerifier } from "./auth/provider.js";
 import { recordServerError } from "./telemetry/errors.js";
 import { scrubLogError } from "./telemetry/scrub.js";
@@ -488,6 +489,8 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     const documentKey = documentKeyFrom(env, jwtSecret);
     await driverRoutes(app, { db, jwtSecret, documentKey, invites, router: roads, stripe: payments, ...(clock ? { clock } : {}) });
     await adminPeopleRoutes(app, { db, jwtSecret, documentKey, invites, ...(clock ? { clock } : {}) });
+    // v0.18.259 (contract.json#cleaningClaims): the cleaning fee claim (driver, support, customer; photos sealed like documents).
+    await cleaningClaimRoutes(app, { db, jwtSecret, documentKey, ...(clock ? { clock } : {}) });
     // v0.18.54 §76: Reveal with a reason (riders, drivers, fleets) and the one-click SOS reveal.
     await revealRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     // v0.18.149 (owner G12 Q6): a rider's / driver's signed-in sessions, signed out one or all by an admin.

@@ -171,7 +171,8 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
     });
     // Fable security M3: also her own route-change hold (ride_fare_extra), whose check the app finishes the same way.
     // v0.18.228 (debtWallet.payNow): also her own Pay now charge (ride_debt) waiting for the bank check.
-    if (pi.metadata["riderId"] !== who.subjectId || !["ride_fare", "ride_fare_extra", "ride_debt"].includes(pi.metadata["purpose"] ?? "") || pi.status !== "requires_action" || !pi.clientSecret) throw new ApiError("not_found", "No such payment.", { reason: "payment_not_found" });
+    // v0.18.259 (cleaningClaims.rider): also her own cleaning fee payment (cleaning_fee) waiting for the bank check.
+    if (pi.metadata["riderId"] !== who.subjectId || !["ride_fare", "ride_fare_extra", "ride_debt", "cleaning_fee"].includes(pi.metadata["purpose"] ?? "") || pi.status !== "requires_action" || !pi.clientSecret) throw new ApiError("not_found", "No such payment.", { reason: "payment_not_found" });
     // v0.18.228 (Fable step-8 G1): the PUBLIC key for the app's bank check; a key that is not pk_test_ / pk_live_ is never sent.
     return { paymentIntentId: pi.id, clientSecret: pi.clientSecret, status: pi.status, ...(/^pk_(test|live)_/.test(server.publishableKey) ? { publishableKey: server.publishableKey } : {}) };
   });

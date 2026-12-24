@@ -34,9 +34,11 @@ import { registerApprovalHandler } from "../admin/approvals.js";
 import { audit } from "../admin/audit.js";
 import { contract } from "../contract/contract.js";
 import { cleaningFeeProblem, pricingProblems, sameCleaningFee } from "./pricingRules.js";
+import { cleaningClaimsProblem } from "../cleaning/settings.js";
 import { KEPT_KEYS, checkRemoveKeys, withKeptKeys } from "./keptKeys.js";
 import { refuseLongRide } from "./longRideNotBuilt.js";
 import { refuseAwayPush } from "./awayPushNotBuilt.js";
+import { refuseCleaningCharge } from "../cleaning/chargeNotReleased.js";
 import { checkPayRequestSetting } from "../drivers/payRequestSetting.js";
 import { checkRiderFeeStripeSetting } from "./riderFeeStripeSetting.js";
 import { checkAppPaymentMethods } from "../payments/appMethods.js";
@@ -264,6 +266,9 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
     if (problems.length > 0) throw badRequest(`The onboarding settings are not valid: ${problems.join("; ")}.`, "invalid_document");
   }
   if (doc === "pricing") {
+    // v0.18.259 (contract.json#cleaningClaims.setting): fees.cleaningClaims, its ranges, and never on without a maximum.
+    const cleaning = cleaningClaimsProblem(document);
+    if (cleaning !== null) throw badRequest(`The pricing document is not valid: ${cleaning}.`, "invalid_document");
     const problems = pricingProblems(document);
     if (problems.length > 0) throw badRequest(`The pricing document is not valid: ${problems.join("; ")}.`, "invalid_document");
   }
@@ -365,6 +370,7 @@ export async function putDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: string
   }
   refuseLongRide(input.doc, input.document); // Job 21 takes this out.
   refuseAwayPush(input.doc, input.document); // The build of chat.awayPush takes this out.
+  refuseCleaningCharge(input.doc, input.document); // The release of the cleaning fee's payout part takes this out.
   // v0.18.157 (contract.json#smsSignIn.otherCountries.setting): only a super admin changes the other-countries switch
   // or limit (a save that leaves it as stored, or out, is fine for every admin with settings.edit).
   // Fails closed: a save without a role (Restore, the seed) may not change it either; Restore keeps it (KEPT_ON_RESTORE).
@@ -433,6 +439,7 @@ export async function publishDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: st
   checkDocument(input.doc, zone, document);
   refuseLongRide(input.doc, document); // Job 21 takes this out.
   refuseAwayPush(input.doc, document); // The build of chat.awayPush takes this out.
+  refuseCleaningCharge(input.doc, document); // The release of the cleaning fee's payout part takes this out.
   await checkCleaningFee(trx, input.doc, input.zoneId, document);
   // v0.18.226 P1 step 8 (contract.json#cardPayments.cardNeedsTwoFactor, Fable A1-A4): card ON publishes (and restores) only while two-step sign-in is required for every admin.
   if ((input.doc === "rider_app_config" || input.doc === "driver_app_config") && cardOnIn(document) && !(await totpRequiredLocked(trx))) throw badRequest(CARD_NEEDS_TWO_FACTOR, "card_needs_two_factor");
