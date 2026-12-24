@@ -121,11 +121,15 @@ async function writeVersion(trx: Trx, slot: string, zoneId: string, fields: Fiel
 }
 
 /** Zones whose latest legal item asks for re-acceptance that this person has not accepted. */
-async function unacceptedZones(ex: Executor, actor: "rider" | "driver", subjectId: string, zoneIds: readonly string[]): Promise<string[]> {
+async function unacceptedZones(ex: Executor, actor: "rider" | "driver", subjectId: string, zoneIds: readonly string[], now: Date): Promise<string[]> {
   const out: string[] = [];
   for (const zoneId of new Set(zoneIds)) {
     const legal = await latest(ex, LEGAL, zoneId);
     if (!legal?.reaccept) continue;
+    // R6 (route 133, L's red test l_red_133): after its end date the apps no longer get the text (GET content leaves
+    // expired items out), so it cannot be accepted: it never blocks booking or going online. Read here, at use, so it
+    // also holds for texts already stored with an end date.
+    if (legal.expires_at !== null && legal.expires_at.getTime() <= now.getTime()) continue;
     const accepted = await ex.selectFrom("terms_acceptances").select("content_version").where("actor", "=", actor).where("subject_id", "=", subjectId).where("zone_id", "=", zoneId).where("content_version", "=", legal.version).executeTakeFirst();
     if (!accepted) out.push(zoneId);
   }
@@ -133,9 +137,9 @@ async function unacceptedZones(ex: Executor, actor: "rider" | "driver", subjectI
 }
 
 /** §19 Legal: until the new terms are accepted the rider cannot book and the driver cannot go online. */
-export async function termsAccepted(ex: Executor, actor: "rider" | "driver", subjectId: string, zoneIds: readonly string[]): Promise<boolean> {
+export async function termsAccepted(ex: Executor, actor: "rider" | "driver", subjectId: string, zoneIds: readonly string[], now: Date = new Date()): Promise<boolean> {
   // v0.18.5 (G1-B2): also the country's legal texts (contract.json#legal) when their live version asks for re-acceptance.
-  return (await unacceptedZones(ex, actor, subjectId, zoneIds)).length === 0 && (await unacceptedLegalCountries(ex, actor, subjectId, zoneIds)).length === 0;
+  return (await unacceptedZones(ex, actor, subjectId, zoneIds, now)).length === 0 && (await unacceptedLegalCountries(ex, actor, subjectId, zoneIds)).length === 0;
 }
 
 export const TERMS_REASON = "terms_not_accepted";
