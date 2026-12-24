@@ -26,6 +26,7 @@ import { requestAccountDeletion } from "../accounts/deletion.js";
 import { tripProjection } from "./projection.js";
 import { answerRouteChange, quoteOutsideLock, quoteRouteChange, requestRouteChange } from "./routeChange.js";
 import { tripPath } from "./path.js";
+import { pickupWalk, WalkGap, type Walker } from "./pickupWalk.js";
 import { EstimateRouter, type Router } from "../maps/routing.js";
 import { assertAdminTripScope, listMessages, sendMessage } from "./messages.js";
 import { callTripPeer } from "./call.js";
@@ -49,7 +50,7 @@ const SwitchMethodBody = z.object({ expectedVersion: z.number().int().min(1), pa
 const RouteChangeBody = z.object({ expectedVersion: z.number().int().min(1), routeQuoteId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), paymentIntentId: z.string().regex(/^pi_[A-Za-z0-9_]{1,120}$/).optional() });
 const RouteChangeAnswer = z.object({ expectedVersion: z.number().int().min(1), changeId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) });
 
-export type TripDeps = { db: Db; router?: Router; traffic?: Router; jwtSecret: string; paymentMethods: readonly string[]; currency: string; hub?: NotificationHub; clock?: () => Date; telephony?: TelephonyProvider; nearbyCacheMs?: number; nearbyRoads?: NearbyRoads };
+export type TripDeps = { db: Db; router?: Router; /** Row 1058: the walking route provider (none = 503 walk_route_unavailable). */ walker?: Walker | null; traffic?: Router; jwtSecret: string; paymentMethods: readonly string[]; currency: string; hub?: NotificationHub; clock?: () => Date; telephony?: TelephonyProvider; nearbyCacheMs?: number; nearbyRoads?: NearbyRoads };
 
 const ID = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const CancelBody = z.object({ expectedVersion: z.number().int().min(1), reasonCode: z.string().min(1), note: z.string().max(1000).optional() });
@@ -136,6 +137,16 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     // Review round 2: an older app build gets the old planned line instead of an empty one (it may index points[0]).
     if (path.points.length === 0 && wantsLegacyGeometry(request.headers["x-contract-version"])) return { ...path, source: "planned" as const, points: [path.pickup, ...path.stops, path.dropoff] };
     return path;
+  });
+
+  // Row 1058 (contract.json#walkToPickup, v0.18.257): the rider's way to walk to the pickup point (trips/pickupWalk.ts).
+  const walkGap = new WalkGap();
+  const WalkQuery = z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180) });
+  app.get(`${API_PREFIX}/trips/:tripId/pickup-walk`, async (request) => {
+    const who = await authenticate(request, guard, ["rider"]);
+    const { tripId } = parseBody(z.object({ tripId: ID }), request.params);
+    const from = parseBody(WalkQuery, request.query);
+    return pickupWalk(deps.db, deps.walker ?? null, walkGap, who.subjectId, tripId, from, now());
   });
 
   // v0.18.7 (contract.json#pickupWaiting.pickupMove): the rider moves the pickup, at most booking.maxPickupMoveMeters.

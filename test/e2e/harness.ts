@@ -1,3 +1,4 @@
+import type { Walker } from "../../src/trips/pickupWalk.js";
 import { OsrmRouter } from "../../src/maps/routing.js";
 import type { StripeApi } from "../../src/payments/stripe.js";
 import type { CodeSmsSender } from "../../src/sms/elks.js";
@@ -61,7 +62,7 @@ export const BOOTSTRAP_EMAIL = "owner@movera.test";
  * v0.18.163 (owner 2026-11-25 "We cannot use data for open street map"): the server no longer builds an OSRM router from
  * OSRM_URL. These scenarios keep their fake road (8 km / 18 min) by handing the server a router on the fake, test only.
  */
-export type SimOptions = { router?: Router; osrmUrl?: string; now?: Date; poolMax?: number; env?: Record<string, string>; /** v0.18.101: a fake SMS company (none = "SMS not connected"). */ sms?: SmsProvider; /** v0.18.151: a fake sign-in SMS sender (the 46elks keys set). */ signInSms?: CodeSmsSender; /** v0.18.223: a fake Stripe (card flows). */ stripe?: StripeApi };
+export type SimOptions = { router?: Router; osrmUrl?: string; now?: Date; poolMax?: number; env?: Record<string, string>; /** v0.18.101: a fake SMS company (none = "SMS not connected"). */ sms?: SmsProvider; /** v0.18.151: a fake sign-in SMS sender (the 46elks keys set). */ signInSms?: CodeSmsSender; /** v0.18.223: a fake Stripe (card flows). */ stripe?: StripeApi; /** Row 1058: a fake walking route provider. */ walker?: Walker };
 
 let keyCounter = 0;
 export const newKey = (prefix = "e2e") => `${prefix}-key-${String(++keyCounter).padStart(12, "0")}-${process.pid}`;
@@ -114,7 +115,7 @@ export class Sim {
     sim.hub = new NotificationHub(sim.database.url, [TRIP_EVENTS_CHANNEL, CONFIG_CHANNEL, OFFER_EVENTS_CHANNEL, INCIDENT_EVENTS_CHANNEL, DISPATCH_EVENTS_CHANNEL, ADMIN_EVENTS_CHANNEL, SESSION_REVOKED_CHANNEL]);
     await sim.hub.start();
     if (options.poolMax !== undefined) sim.serverDb = createDb(createPool(sim.database.url, options.poolMax));
-    sim.app = await buildApp({ env, logger: false, db: sim.serverDb ?? db, clock: () => sim.clock.now, hub: sim.hub, ...(options.router ? { router: options.router } : options.osrmUrl ? { router: new OsrmRouter(options.osrmUrl) } : {}), ...(options.sms ? { sms: options.sms } : {}), ...(options.signInSms ? { signInSms: options.signInSms } : {}), ...(options.stripe ? { stripe: options.stripe } : {}) });
+    sim.app = await buildApp({ env, logger: false, db: sim.serverDb ?? db, clock: () => sim.clock.now, hub: sim.hub, ...(options.router ? { router: options.router } : options.osrmUrl ? { router: new OsrmRouter(options.osrmUrl) } : {}), ...(options.sms ? { sms: options.sms } : {}), ...(options.signInSms ? { signInSms: options.signInSms } : {}), ...(options.stripe ? { stripe: options.stripe } : {}), ...(options.walker ? { walker: options.walker } : {}) });
     // Phase 7: every HTTP response's route, status and server time (Fastify's elapsedTime), for the timing budgets
     // (15_timing.test.ts). E2E_TIMING_OUT=<file> also appends them as JSON lines for the timing report.
     const timingOut = process.env.E2E_TIMING_OUT;
