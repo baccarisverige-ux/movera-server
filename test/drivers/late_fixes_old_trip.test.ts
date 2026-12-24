@@ -39,3 +39,19 @@ it("a late fix measured before the new trip's accept is not written into its tra
   const pos = await sim.db.selectFrom("driver_locations").select("measured_at").where("driver_id", "=", driver.id).executeTakeFirstOrThrow();
   expect(pos.measured_at.getTime()).toBe(after.getTime());
 });
+
+it("the batch's own tripId decides when it is sent: this trip's batch keeps a fix a 2-min-slow phone dates before the accept; another trip's batch stays out", async () => {
+  const rider2 = await sim.rider(1);
+  const driver2 = await sim.driver(2);
+  sim.driverApps.delete(driver2);
+  const { tripId } = await bookAndAccept(sim, rider2, driver2);
+  const accepted = (await sim.db.selectFrom("trips").select("accepted_at").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).accepted_at!;
+  sim.clock.now = new Date(accepted.getTime() + 30_000);
+  const slow = new Date(accepted.getTime() - 90_000); // measured 30 s after the accept by a phone clock 2 min behind
+  const other = new Date(accepted.getTime() + 20_000); // a fix of another trip's batch, dated after the accept
+  expect((await driver2.post("/driver/location", { tripId, fixes: [{ lat: 59.3301, lng: 18.0702, accuracy: 5, measuredAt: slow.toISOString() }] })).status).toBe(200);
+  expect((await driver2.post("/driver/location", { tripId: "trp_previous", fixes: [{ lat: 59.3111, lng: 18.0811, accuracy: 5, measuredAt: other.toISOString() }] })).status).toBe(200);
+  const times = (await sim.db.selectFrom("trip_locations").select("measured_at").where("trip_id", "=", tripId).execute()).map((r) => r.measured_at.getTime());
+  expect(times).toContain(slow.getTime());
+  expect(times).not.toContain(other.getTime());
+});
