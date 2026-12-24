@@ -82,7 +82,7 @@ async function assignedTrip(): Promise<string> {
   await database.db.updateTable("trips").set({ status: "cancelled_by_admin" }).where("status", "not in", ["completed", "cancelled_by_admin", "cancelled_by_rider"]).execute();
   const quote = (await call(app, "POST", "/quotes", rider, { pickup: NORRMALM, dropoff: SODERMALM, stops: [], categoryIds: ["economy"] })).json().quotes[0];
   const trip = (await call(app, "POST", "/trips", rider, { quoteId: quote.quoteId, categoryId: "economy", pickup: NORRMALM, dropoff: SODERMALM, stops: [], kind: "live", paymentMethod: "cash" })).json();
-  await database.db.updateTable("trips").set({ status: "driver_to_pickup", driver_id: driverId, accepted_at: clock.now }).where("trip_id", "=", trip.tripId).execute();
+  await database.db.updateTable("trips").set({ status: "driver_to_pickup", driver_id: driverId, accepted_at: new Date(clock.now.getTime() - 60_000) }).where("trip_id", "=", trip.tripId).execute();
   return trip.tripId;
 }
 
