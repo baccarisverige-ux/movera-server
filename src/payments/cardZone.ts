@@ -15,12 +15,13 @@ export const CARD_DEFAULTS = CP.defaults;
 export const isCardMethod = (method: string | null | undefined): boolean => CARD_METHODS.includes(method ?? "");
 
 /**
- * Fable 1, 2026-12-22 (contract.json#cardPayments.laterRides): a ride booked for later takes no card, Apple Pay or Google
- * Pay until the repairs of its hold are live. To open it: this one value to true. A ride that already has one of
- * them (`has`) keeps its rules: the same card again, or a change to another one.
+ * contract.json#cardPayments.laterRides. Fable 1, 2026-12-22: closed until the repairs of the hold are live. Owner 2026-12-24
+ * 22:50 UTC (contract 0.18.278): OPEN; a ride booked for later takes card, Apple Pay and Google Pay as a ride now. To close
+ * it again: this one value to false. A ride that already has one of them (`has`) keeps its rules then: the same card again,
+ * or a change to another one.
  */
-let laterRideCards = false;
-/** Tests only: the rules of a later ride already booked with a card are still tested. */
+let laterRideCards = true;
+/** Tests only: the closed rule is still tested. */
 export const setLaterRideCards = (open: boolean): void => void (laterRideCards = open);
 export type RideAsk = { kind: string; has?: string | null };
 export const laterRideRefuses = (ride: RideAsk | undefined, method: string): boolean => !laterRideCards && ride?.kind === "scheduled" && isCardMethod(method) && !isCardMethod(ride.has);

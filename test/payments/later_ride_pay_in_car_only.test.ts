@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { setLaterRideCards } from "../../src/payments/cardZone.js";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Admin, type Json, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
@@ -6,6 +7,7 @@ import { cardFake } from "./cardFake.js";
 /**
  * Fable 1, 2026-12-22: cards and wallets are not opened for a ride booked for later until the repairs of its hold are
  * live (src/payments/cardZone.ts laterRideRefuses). Refused with payment_method_not_available, nothing stored, nothing held.
+ * Since contract 0.18.278 the server starts OPEN (later_ride_cards_open.test.ts); here it is closed, as if it is closed again.
  */
 const fake = cardFake();
 let sim: Sim;
@@ -44,6 +46,7 @@ async function oldCardRide(): Promise<string> {
 }
 
 beforeAll(async () => {
+  setLaterRideCards(false);
   sim = await Sim.start({ stripe: fake.api, now: new Date("2026-12-22T08:00:00Z") });
   rider = await sim.rider(0);
   owner = await sim.owner();
