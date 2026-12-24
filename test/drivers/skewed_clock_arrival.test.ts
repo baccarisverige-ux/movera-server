@@ -1,0 +1,65 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { bookAndAccept, drive, PLACES, Sim, type Driver, type Rider } from "../e2e/harness.js";
+
+/**
+ * Release session 12:04 (test only, never alone to main): a phone whose clock is 2 minutes SLOW or FAST drives into the
+ * arrive radius. Does the automatic arrival fire, and does the waiting time start right? A correct phone is the control.
+ * Then the driver taps Arrive himself (the app sends its position with the step).
+ */
+let sim: Sim;
+let rider: Rider;
+beforeAll(async () => {
+  sim = await Sim.start();
+  rider = await sim.rider(0);
+});
+afterAll(async () => sim?.stop());
+afterEach(async () => {
+  await sim.db.updateTable("trips").set({ status: "completed", ended_at: sim.clock.now }).where("status", "not in", ["completed", "cancelled"]).execute();
+  await sim.db.updateTable("drivers").set({ online_status: "offline" }).execute();
+});
+const pass = (ms: number) => (sim.clock.now = new Date(sim.clock.now.getTime() + ms));
+const fix = (at: { lat: number; lng: number }, skewMs: number) => ({ lat: at.lat, lng: at.lng, accuracy: 5, measuredAt: new Date(sim.clock.now.getTime() + skewMs).toISOString() });
+
+async function onTheWay(index: 0 | 1 | 2): Promise<{ driver: Driver; tripId: string }> {
+  const driver = await sim.driver(index);
+  sim.driverApps.delete(driver);
+  pass(120_000);
+  await driver.goOnline(PLACES.nearSergels);
+  const { tripId } = await bookAndAccept(sim, rider, driver);
+  await drive(driver, tripId, "driver_to_pickup");
+  return { driver, tripId };
+}
+const row = (tripId: string) => sim.db.selectFrom("trips").select(["status", "arrived_at", "waiting"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+
+for (const [name, skew, index] of [["correct", 0, 0], ["2 min SLOW", -120_000, 1], ["2 min FAST", 120_000, 2]] as const) {
+  describe(`a phone ${name}`, () => {
+    it("drives into the arrive radius and stands there: the automatic arrival fires; waiting starts at the true arrival", async () => {
+      const { driver, tripId } = await onTheWay(index);
+      const there = new Date(sim.clock.now.getTime() + 6_000);
+      for (let i = 0; i < 4; i++) {
+        pass(6_000);
+        expect((await driver.post("/driver/location", { fixes: [fix(PLACES.sergels, skew)] })).status).toBe(200);
+        await sim.tick();
+      }
+      const t = await row(tripId);
+      expect(t.status).toBe("arrived");
+      // The arrival moment is on the server's clock, within the stand-still confirm window of the true arrival.
+      expect(Math.abs(t.arrived_at!.getTime() - there.getTime())).toBeLessThanOrEqual(15_000);
+      const waiting = t.waiting as { arrivedAt: string; freeUntil: string };
+      expect(Math.abs(Date.parse(waiting.arrivedAt) - there.getTime())).toBeLessThanOrEqual(15_000);
+    });
+
+    it("taps Arrive at the pickup (the step carries the phone's position): the arrival is taken; waiting starts now", async () => {
+      const { driver, tripId } = await onTheWay(index);
+      pass(5_000);
+      await driver.post("/driver/location", { fixes: [fix(PLACES.sergels, skew)] });
+      pass(2_000);
+      const t0 = await driver.trip(tripId);
+      const res = await driver.post(`/trips/${tripId}/arrive`, { expectedVersion: t0["version"], location: fix(PLACES.sergels, skew) });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      const t = await row(tripId);
+      expect(t.status).toBe("arrived");
+      expect(Math.abs(t.arrived_at!.getTime() - sim.clock.now.getTime())).toBeLessThanOrEqual(1_000);
+    });
+  });
+}
