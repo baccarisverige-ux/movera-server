@@ -74,6 +74,9 @@ describe("the way to walk to the pickup point (row 1058)", () => {
     const before = asked.length;
     const res = await walk(other);
     expect([res.status, res.body["reason"]]).toEqual([404, "trip_not_found"]);
+    expect((await other.get(`/trips/${tripId}/pickup-walk`)).status, "without a point too").toBe(404);
+    const noPoint = await rider.get(`/trips/${tripId}/pickup-walk?lat=x`);
+    expect([noPoint.status, noPoint.body["reason"]], "her own trip without a point").toEqual([400, "invalid_body"]);
     expect(asked.length).toBe(before);
   });
 

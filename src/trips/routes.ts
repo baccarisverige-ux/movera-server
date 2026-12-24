@@ -145,8 +145,9 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
   app.get(`${API_PREFIX}/trips/:tripId/pickup-walk`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
     const { tripId } = parseBody(z.object({ tripId: ID }), request.params);
-    const from = parseBody(WalkQuery, request.query);
-    return pickupWalk(deps.db, deps.walker ?? null, walkGap, who.subjectId, tripId, from, now());
+    // The point is read after the owner check (pickupWalk): another rider gets 404, never a 400 about the point.
+    const point = WalkQuery.safeParse(request.query);
+    return pickupWalk(deps.db, deps.walker ?? null, walkGap, who.subjectId, tripId, point.success ? point.data : null, now());
   });
 
   // v0.18.7 (contract.json#pickupWaiting.pickupMove): the rider moves the pickup, at most booking.maxPickupMoveMeters.

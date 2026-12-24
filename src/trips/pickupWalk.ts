@@ -108,9 +108,10 @@ export class WalkGap {
   }
 }
 
-export async function pickupWalk(db: Db, walker: Walker | null, gap: WalkGap, riderId: string, tripId: string, from: LatLng, now: Date): Promise<WalkRoute> {
+export async function pickupWalk(db: Db, walker: Walker | null, gap: WalkGap, riderId: string, tripId: string, from: LatLng | null, now: Date): Promise<WalkRoute> {
   const trip = await db.selectFrom("trips").select(["rider_id", "status", "zone_id", "pickup"]).where("trip_id", "=", tripId).executeTakeFirst();
   if (!trip || trip.rider_id !== riderId) throw new ApiError("not_found", "No such trip.", { reason: "trip_not_found" });
+  if (!from) throw new ApiError("invalid_request", "lat and lng are needed (the rider's point).", { reason: "invalid_body" });
   if (!PICKUP_PHASE.has(trip.status)) throw new ApiError("invalid_transition", "The way to walk is shown only while the driver is on the way.", { reason: "trip_not_live" });
   const setting = walkSetting((await liveDocument<Doc>(db, "rider_app_config", trip.zone_id))?.document);
   if (!setting.on) throw new ApiError("conflict", "The way to walk is not shown in this area.", { reason: "walk_to_pickup_off" });
