@@ -1,4 +1,3 @@
-import { sql } from "kysely";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { bookAndAccept, PLACES, Sim, type Driver, type Rider } from "../e2e/harness.js";
 
@@ -8,8 +7,7 @@ import { bookAndAccept, PLACES, Sim, type Driver, type Rider } from "../e2e/harn
  * bad connection, the phone sends its queue late) wrote those fixes into the NEW trip's trace (trip_locations): the
  * admin's trace of the ride, the ride check's stop window and the automatic arrival's counting fixes. The app sends its
  * kept old fixes and the new one in ONE batch, and its clock can be minutes off. So the server compares each fix's time,
- * moved by the phone's lag (the smallest received - measured it has: the stored position's and this batch's newest), with
- * the accept. When in doubt a fix is KEPT; only a fix clearly measured before the accept is left out of the trace.
+ * moved by THIS batch's lag (now - its newest fix; per batch, never remembered per driver), with the accept. When in doubt a fix is KEPT; only a fix clearly measured before the accept is left out of the trace.
  * Not here, older than this change (they fail on main 137b3d9a too, reported to session A 2026-12-24): a phone more than
  * 60 s FAST has its fixes dropped at intake (MAX_FIX_AHEAD_MS), and the automatic arrival counts a position only while the
  * phone's time says it is at most positionMaxAgeSeconds old (contract arrivedWaiting.positionMaxAge, default 60 s).
@@ -36,29 +34,29 @@ const traceOf = async (tripId: string) => (await sim.db.selectFrom("trip_locatio
 const pass = (ms: number) => (sim.clock.now = new Date(sim.clock.now.getTime() + ms));
 const acceptedAt = async (tripId: string) => (await sim.db.selectFrom("trips").select("accepted_at").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).accepted_at!;
 
-/** A free driver whose phone clock is `skewMs` off; it has sent fresh fixes (so the server knows its lag), then a trip is accepted. */
+/** A free driver with a trip accepted; `skewMs` is his phone clock offset, used by the fixes the test sends after. */
 async function driverWithTrip(index: 0 | 1 | 2, skewMs: number, riderIndex: number): Promise<{ driver: Driver; tripId: string; accepted: Date }> {
   const driver = await sim.driver(index);
   sim.driverApps.delete(driver);
   pass(60_000);
   await driver.goOnline(PLACES.nearSergels);
   const { tripId } = await bookAndAccept(sim, riderIndex === 0 ? rider : rider, driver);
-  // The phone's clock is off by skewMs all along: its stored position carries that offset (measured = received + skew).
-  await sim.db.updateTable("driver_locations").set((eb) => ({ measured_at: sql`${eb.ref("received_at")} + make_interval(secs => ${skewMs / 1000})` })).where("driver_id", "=", driver.id).execute();
+  void skewMs;
   return { driver, tripId, accepted: await acceptedAt(tripId) };
 }
 
 describe("old-trip race: the trace of the new trip", () => {
-  it("1. the old trip's late batch (only fixes measured before the accept) stays out of the new trip's trace", async () => {
+  it("1. a late batch of ONLY old fixes is kept when in doubt: the wait cannot be told from a wrong clock (boss 11:22 (3))", async () => {
     const { driver, tripId, accepted } = await driverWithTrip(1, 0, 0);
     pass(20_000);
     const old1 = fixAt(OLD_DROP, new Date(accepted.getTime() - 50_000));
     const old2 = fixAt(OLD_DROP, new Date(accepted.getTime() - 40_000));
     expect((await driver.post("/driver/location", { fixes: [old1, old2] })).status).toBe(200);
     const trace = await traceOf(tripId);
-    expect(trace).not.toContain(Date.parse(old1.measuredAt));
-    expect(trace).not.toContain(Date.parse(old2.measuredAt));
+    expect(trace).toContain(Date.parse(old1.measuredAt));
+    expect(trace).toContain(Date.parse(old2.measuredAt));
   });
+
 
   it("3. a mixed batch (kept old fixes + the new one): the old ones out, the new one in", async () => {
     const { driver, tripId, accepted } = await driverWithTrip(2, 0, 1);

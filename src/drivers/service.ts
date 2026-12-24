@@ -613,8 +613,15 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
     }
     // Old-trip race (leading session 10:16): a late batch measured on his previous trip (sent after he accepted this one)
     // never goes into THIS trip's trace (the admin's trace, the ride check's stop window, the automatic arrival).
+    // The app sends kept old fixes and the new one in ONE batch, and its clock can be off, so each fix's time is moved by
+    // THIS batch's lag (now - its newest fix; worked out per batch, never remembered per driver: boss's reading 11:22 (3))
+    // before it is compared with the accept. A delay only adds to the lag, so the moved time is never before the true one:
+    // when in doubt a fix is KEPT (a batch that waited without network cannot be told from a wrong clock); only a fix
+    // clearly measured before the accept, against this batch's own newest fix, is left out. The batch's tripId is not used
+    // (the app sends old and new fixes under one).
     const accepted = active.accepted_at;
-    const ofTrip = accepted === null ? fresh : fresh.filter(({ at }) => at.getTime() >= accepted.getTime());
+    const lag = now.getTime() - latest.at.getTime();
+    const ofTrip = accepted === null ? fresh : fresh.filter(({ at }) => at.getTime() + lag >= accepted.getTime());
     if (ofTrip.length > 0) await trx
       .insertInto("trip_locations")
       .values(ofTrip.map(({ fix, at }) => ({ trip_id: active.trip_id, driver_id: driverId, measured_at: at, lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy, heading: fix.heading ?? null, speed_mps: fix.speedMps ?? null, moving: fix.moving ?? false })))
