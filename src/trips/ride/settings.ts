@@ -1,3 +1,4 @@
+import { WIDE_METERS } from "../../drivers/sendAge.js";
 import { extrasOf } from "../../rules/priceExtras.js";
 import { commissionOf } from "../../rules/commission.js";
 import { contract } from "../../contract/contract.js";
@@ -415,14 +416,18 @@ export async function endedBeforeDropoff(
   const inAirport = (await zoneAt(ex, trip.dropoff as Place, { kind: "airport" })) !== null;
   const arrivedLimitMeters = inAirport ? limits.airportArrivedWithinMeters : limits.arrivedWithinMeters;
   if (!trip.driver_id) return { early: false, arrivedLimitMeters };
-  const fix = await ex.selectFrom("driver_locations").select(["lat", "lng", "received_at"]).where("driver_id", "=", trip.driver_id).executeTakeFirst();
+  const fix = await ex.selectFrom("driver_locations").select(["lat", "lng", "received_at", "heard_at", "accuracy"]).where("driver_id", "=", trip.driver_id).executeTakeFirst();
   if (!fix) return { early: false, arrivedLimitMeters };
+  // LOC-5 (BOSS-READING 1; contract.json#sendAge): a wide place (over WIDE_METERS, or accuracy 0 = unknown) counts as no
+  // position: in doubt, not early and the booked price stays.
+  if (fix.accuracy > WIDE_METERS || fix.accuracy <= 0) return { early: false, arrivedLimitMeters };
   const distanceToDropoffMeters = Math.round(haversineKm(fix, trip.dropoff as Place) * 1000);
   // K's money fault (early-end proof b5879661; K 22:31): a position older than STALE_AFTER_SECONDS (age from the server's
   // received_at, never the phone's clock) counts as no position (not early, the booked price stays) ONLY when the car
   // could have reached the drop-off since then: distance <= the arrived limit + age x OLD_POSITION_KM_PER_MINUTE. A far
   // one no car could have left behind in that time still counts. Age and distance are kept for the admin.
-  const ageSeconds = Math.max(0, Math.round((now.getTime() - fix.received_at.getTime()) / 1000));
+  // LOC-5: the PLACE's own age: heard_at (received - ageAtSendMs) when the app sent its age, else received_at as before.
+  const ageSeconds = Math.max(0, Math.round((now.getTime() - (fix.heard_at ?? fix.received_at).getTime()) / 1000));
   const reachableMeters = arrivedLimitMeters + (ageSeconds / 60) * OLD_POSITION_KM_PER_MINUTE * 1000;
   if (ageSeconds > STALE_AFTER_SECONDS && distanceToDropoffMeters <= reachableMeters) return { early: false, arrivedLimitMeters, positionOld: { ageSeconds, distanceMeters: distanceToDropoffMeters } };
   return { early: distanceToDropoffMeters > arrivedLimitMeters, arrivedLimitMeters, distanceToDropoffMeters };
