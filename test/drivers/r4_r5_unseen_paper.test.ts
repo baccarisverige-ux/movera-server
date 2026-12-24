@@ -67,3 +67,47 @@ describe("R4 / R5: a paper uploaded after the admin opened the file is never app
     expect(await statusOf(id)).toBe("in_review");
   });
 });
+
+describe("R4 / R5: what still works", () => {
+  it("after opening the new file again, Approve approves it (the file the admin saw)", async () => {
+    const a = await upload("national_id", "r45-key-e-00000005", 3);
+    const id = a.json().documentId;
+    expect(await fileSeen(id)).toBe(3);
+    expect((await upload("national_id", "r45-key-f-00000006", 7)).statusCode).toBe(201);
+    const refused = await call(app, "POST", `/admin/documents/${id}/review`, sup.headers, { decision: "approved", expiresAt: "2029-01-01T00:00:00Z" });
+    expect(refused.statusCode, refused.body).toBe(409);
+    expect(refused.json().code).toBe("version_mismatch");
+    expect(refused.json().projection).toMatchObject({ documentId: id, status: "in_review" });
+    expect(await fileSeen(id)).toBe(7);
+    const ok = await call(app, "POST", `/admin/documents/${id}/review`, sup.headers, { decision: "approved", expiresAt: "2029-01-01T00:00:00Z" });
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect(await statusOf(id)).toBe("approved");
+  });
+
+  it("a renewal sent again after the admin opened it is not approved; opened again, it is", async () => {
+    const id = (await database.db.selectFrom("documents").select("document_id").where("driver_id", "=", driverId).where("type", "=", "national_id").executeTakeFirstOrThrow()).document_id;
+    const r1 = await upload("national_id", "r45-key-g-00000007", 4);
+    expect(r1.statusCode, r1.body).toBe(201);
+    const renewalId = r1.json().documentId as string;
+    expect(r1.json().renewalOf).toBe(id);
+    expect(await fileSeen(renewalId)).toBe(4);
+    expect((await upload("national_id", "r45-key-h-00000008", 9)).statusCode).toBe(201);
+    const refused = await call(app, "POST", `/admin/documents/${renewalId}/review`, sup.headers, { decision: "approved", expiresAt: "2029-01-01T00:00:00Z" });
+    expect(refused.statusCode, refused.body).toBe(409);
+    expect((await database.db.selectFrom("document_renewals").select("status").where("renewal_id", "=", renewalId).executeTakeFirstOrThrow()).status).toBe("in_review");
+    expect(await fileSeen(renewalId)).toBe(9);
+    const ok = await call(app, "POST", `/admin/documents/${renewalId}/review`, sup.headers, { decision: "approved", expiresAt: "2029-01-01T00:00:00Z" });
+    expect(ok.statusCode, ok.body).toBe(200);
+  });
+
+  it("Reject still works after a newer upload (only Approve is bound to the file opened)", async () => {
+    const a = await upload("vtc_card", "r45-key-i-00000009", 3);
+    const id = a.json().documentId;
+    expect(await fileSeen(id)).toBe(3);
+    expect((await upload("vtc_card", "r45-key-j-00000010", 7)).statusCode).toBe(201);
+    const res = await call(app, "POST", `/admin/documents/${id}/review`, sup.headers, { decision: "rejected", note: "Blurred" });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(await statusOf(id)).toBe("rejected");
+  });
+});
+
