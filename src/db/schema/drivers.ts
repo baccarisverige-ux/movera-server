@@ -90,6 +90,10 @@ export interface DriverLocationsTable {
   silent_after: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** v0.18.220: when the one "still online" push of this silence is due. */
   silent_push_due: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** LOC-9 (contract.json#sendAge, migration 0232): when the place was heard on the server's clock (received - ageAtSendMs); NULL = no age sent (not trusted for a decision). */
+  heard_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** LOC-9: accuracy over WIDE_METERS (100 m), the server's one number. */
+  wide: Generated<boolean>;
   /** v0.18.220: when that push was sent (before received_at = an earlier silence). */
   silent_push_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }

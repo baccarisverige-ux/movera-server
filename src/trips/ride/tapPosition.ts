@@ -4,6 +4,7 @@ import { ApiError } from "../../http/errors.js";
 import { haversineKm } from "../../maps/routing.js";
 import { tripProjection } from "../projection.js";
 import { ARRIVE_MAX_METERS, positionMaxAge, type Place } from "./shared.js";
+import { heardAtOf } from "../../drivers/service.js";
 
 /**
  * A driver tap's position check: the pickup Arrived (steps.ts) and, v0.18.108 (job C9b, contract.json#autoArrive.stops.tap /
@@ -23,9 +24,12 @@ export async function tapPosition(
 ): Promise<Place> {
   const maxAge = options.legacyPosition ? Number.POSITIVE_INFINITY : await positionMaxAge(trx, trip.zone_id);
   const fresh = (at: unknown) => options.legacyPosition || (typeof at === "string" || at instanceof Date ? Math.abs(now.getTime() - new Date(at).getTime()) <= maxAge * 1000 : false);
-  const sent = location && fresh((location as Place & { measuredAt?: string }).measuredAt) ? location : null;
-  const stored = sent ? undefined : await trx.selectFrom("driver_locations").select(["lat", "lng", "measured_at"]).where("driver_id", "=", driverId).executeTakeFirst();
-  const here = sent ?? (stored && fresh(stored.measured_at) ? stored : null);
+  // LOC-9 (contract.json#sendAge.server): the place's age on the server's clock when the app sent its age at sending
+  // (the tap's own position: received - ageAtSendMs; the stored one: heard_at), else by the phone's date as before.
+  const sentAt = location ? (heardAtOf(location as { ageAtSendMs?: unknown }, now) ?? (location as Place & { measuredAt?: string }).measuredAt) : undefined;
+  const sent = location && fresh(sentAt) ? location : null;
+  const stored = sent ? undefined : await trx.selectFrom("driver_locations").select(["lat", "lng", "measured_at", "heard_at"]).where("driver_id", "=", driverId).executeTakeFirst();
+  const here = sent ?? (stored && fresh(stored.heard_at ?? stored.measured_at) ? stored : null);
   if (!here && (location || stored)) throw new ApiError("invalid_transition", "Your position is too old. Turn on location and try again.", { reason: "position_stale", projection: tripProjection(trip, "driver") });
   if (!here || haversineKm(here, target.place) * 1000 > (target.maxMeters ?? ARRIVE_MAX_METERS)) {
     throw new ApiError("invalid_transition", target.message, { reason: target.reason, projection: tripProjection(trip, "driver") });

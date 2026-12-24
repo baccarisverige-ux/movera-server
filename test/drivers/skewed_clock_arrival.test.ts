@@ -65,3 +65,21 @@ for (const [name, skew, index] of [["correct", 0, 0], ["2 min SLOW", -120_000, 1
     });
   });
 }
+
+describe("LOC-9 stored place: heard_at and wide (contract.json#sendAge)", () => {
+  it("heard_at = received - ageAtSendMs; wide over 100 m; an old app (no age) leaves heard_at empty; a negative age is 400", async () => {
+    const { driver } = await onTheWay(0);
+    pass(5_000);
+    expect((await driver.post("/driver/location", { fixes: [{ ...fix(PLACES.sergels, -120_000, 3_000), accuracy: 150 }] })).status).toBe(200);
+    let stored = await sim.db.selectFrom("driver_locations").select(["heard_at", "wide", "received_at"]).where("driver_id", "=", driver.id).executeTakeFirstOrThrow();
+    expect(stored.heard_at!.getTime()).toBe(stored.received_at.getTime() - 3_000);
+    expect(stored.wide).toBe(true);
+    pass(5_000);
+    expect((await driver.post("/driver/location", { fixes: [{ lat: 59.3326, lng: 18.0649, accuracy: 8, measuredAt: sim.clock.now.toISOString() }] })).status).toBe(200);
+    stored = await sim.db.selectFrom("driver_locations").select(["heard_at", "wide", "received_at"]).where("driver_id", "=", driver.id).executeTakeFirstOrThrow();
+    expect(stored.heard_at).toBeNull();
+    expect(stored.wide).toBe(false);
+    const bad = await driver.post("/driver/location", { fixes: [{ ...fix(PLACES.sergels, 0), ageAtSendMs: -1 }] });
+    expect(bad.status).toBe(400);
+  });
+});

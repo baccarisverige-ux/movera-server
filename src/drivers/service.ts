@@ -115,7 +115,12 @@ export type DriverRow = {
   driving_since?: Date | null;
 };
 
-type Fix = { lat: number; lng: number; accuracy: number; heading?: number; speedMps?: number; moving?: boolean; measuredAt: string; resentAt?: string | undefined };
+type Fix = { lat: number; lng: number; accuracy: number; heading?: number; speedMps?: number; moving?: boolean; measuredAt: string; resentAt?: string | undefined; /** v0.18.267 (contract.json#sendAge). */ ageAtSendMs?: number };
+/** LOC-9 (contract.json#sendAge.width): the server's ONE number for a wide position (metres). */
+export const WIDE_METERS = 100;
+/** LOC-9 (contract.json#sendAge.server): when the place was heard on the server's clock, or null when the app sent no age. */
+export const heardAtOf = (fix: { ageAtSendMs?: unknown }, now: Date): Date | null =>
+  typeof fix.ageAtSendMs === "number" && Number.isInteger(fix.ageAtSendMs) && fix.ageAtSendMs >= 0 ? new Date(now.getTime() - fix.ageAtSendMs) : null;
 
 export async function loadDriver(ex: Executor, driverId: string, lock = false): Promise<DriverRow> {
   let query = ex.selectFrom("drivers").selectAll().where("driver_id", "=", driverId);
@@ -547,8 +552,12 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
   const staleMs = Math.max(MAX_FIX_AGE_MS, facts.stale_fix_minutes * 60_000);
   const fresh = fixes
     .map((fix) => ({ fix, at: new Date(fix.measuredAt) }))
-    .map(({ fix, at }) => ({ fix, at, staleUntil: staleUntilOf(fix, at, resentOf(fix, at, now), facts.stale_fix_minutes), resentAt: resentOf(fix, at, now) }))
-    .filter(({ at, staleUntil }) => !Number.isNaN(at.getTime()) && now.getTime() - at.getTime() <= (staleUntil === null ? MAX_FIX_AGE_MS : staleMs) && at.getTime() - now.getTime() <= MAX_FIX_AHEAD_MS)
+    .map(({ fix, at }) => ({ fix, at, heard: heardAtOf(fix, now), staleUntil: staleUntilOf(fix, at, resentOf(fix, at, now), facts.stale_fix_minutes), resentAt: resentOf(fix, at, now) }))
+    // LOC-9 (contract.json#sendAge.server): a position with its age at sending is judged on the server's clock (its age),
+    // never by the phone's date, so a phone clock minutes off loses nothing; one without keeps the rules of before.
+    .filter(({ at, heard, staleUntil }) => !Number.isNaN(at.getTime()) && (heard !== null
+      ? now.getTime() - heard.getTime() <= (staleUntil === null ? MAX_FIX_AGE_MS : staleMs)
+      : now.getTime() - at.getTime() <= (staleUntil === null ? MAX_FIX_AGE_MS : staleMs) && at.getTime() - now.getTime() <= MAX_FIX_AHEAD_MS))
     .sort((a, b) => a.at.getTime() - b.at.getTime());
   if (fresh.length === 0) {
     await noteRepeatedPosition(trx, driverId, fixes, facts.active, now);
@@ -577,6 +586,9 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
     // one "still online" push of that silence is due. Every stored position moves both forward (silent.ts).
     silent_after: new Date(now.getTime() + facts.silent.excludeSeconds * 1000),
     silent_push_due: new Date(now.getTime() + facts.silent.pushSeconds * 1000),
+    // LOC-9: when the place was heard on the server's clock (NULL = no age sent), and whether it is wide.
+    heard_at: latest.heard,
+    wide: latest.fix.accuracy > WIDE_METERS,
   };
   // Only a newer fix replaces the stored one (batches can arrive out of order on a bad connection).
   // G5 live re-test: the same fix sent again (a phone standing still re-sends its last OS fix with the OS's own
@@ -584,15 +596,19 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
   // Live 5+5 2026-11-08 (problem 4): the position it replaces comes back in the same statement (a WITH reads the row
   // as it was), so the ETA check below sees where the driver was; no row back = an older fix, nothing replaced.
   const replaced = await trx
-    .with("prev", (db) => db.selectFrom("driver_locations").select(["lat", "lng", "measured_at"]).where("driver_id", "=", driverId))
+    .with("prev", (db) => db.selectFrom("driver_locations").select(["lat", "lng", "measured_at", "heard_at", "received_at"]).where("driver_id", "=", driverId))
     .insertInto("driver_locations")
     .values(values)
-    .onConflict((c) => c.column("driver_id").doUpdateSet(values).where("driver_locations.measured_at", "<=", latest.at))
-    .returning([sql<number | null>`(SELECT lat FROM prev)`.as("prev_lat"), sql<number | null>`(SELECT lng FROM prev)`.as("prev_lng"), sql<Date | null>`(SELECT measured_at FROM prev)`.as("prev_at")])
+    // LOC-9: a position that carries its age at sending is also newer when it was heard after the stored place was (the
+    // stored heard_at, else its received time, which is never before its place): the phone's date does not decide alone.
+    .onConflict((c) => c.column("driver_id").doUpdateSet(values).where((eb) => latest.heard === null
+      ? eb("driver_locations.measured_at", "<=", latest.at)
+      : eb.or([eb("driver_locations.measured_at", "<=", latest.at), eb(sql`coalesce(driver_locations.heard_at, driver_locations.received_at)`, "<", latest.heard)])))
+    .returning([sql<number | null>`(SELECT lat FROM prev)`.as("prev_lat"), sql<number | null>`(SELECT lng FROM prev)`.as("prev_lng"), sql<Date | null>`(SELECT measured_at FROM prev)`.as("prev_at"), sql<Date | null>`(SELECT coalesce(heard_at, received_at) FROM prev)`.as("prev_heard")])
     .executeTakeFirst();
   // S7 B3.2 (owner W2 Q113 "Yes, skip repeats", 2026-11-15): a new fix = measured after the stored one (or the first).
   // The same fix sent again still replaced the row above (received_at, G5) but is not new.
-  const isNew = replaced !== undefined && (replaced.prev_at === null || replaced.prev_at.getTime() < latest.at.getTime());
+  const isNew = replaced !== undefined && (replaced.prev_at === null || replaced.prev_at.getTime() < latest.at.getTime() || (latest.heard !== null && replaced.prev_heard !== null && replaced.prev_heard.getTime() < latest.heard.getTime()));
 
   // v0.18.36 §60 (fix job 9, contract.json#airportQueue): join, stay in or leave an airport queue.
   await onDriverPosition(trx, driverId, latest.fix, now, { driver: facts, hasOpenEntry: facts.has_open_entry });
@@ -619,9 +635,10 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
     // when in doubt a fix is KEPT (a batch that waited without network cannot be told from a wrong clock); only a fix
     // clearly measured before the accept, against this batch's own newest fix, is left out. The batch's tripId is not used
     // (the app sends old and new fixes under one).
+    // LOC-9: a position that carries its age at sending is placed by that alone (received - ageAtSendMs).
     const accepted = active.accepted_at;
     const lag = now.getTime() - latest.at.getTime();
-    const ofTrip = accepted === null ? fresh : fresh.filter(({ at }) => at.getTime() + lag >= accepted.getTime());
+    const ofTrip = accepted === null ? fresh : fresh.filter(({ at, heard }) => (heard !== null ? heard.getTime() : at.getTime() + lag) >= accepted.getTime());
     if (ofTrip.length > 0) await trx
       .insertInto("trip_locations")
       .values(ofTrip.map(({ fix, at }) => ({ trip_id: active.trip_id, driver_id: driverId, measured_at: at, lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy, heading: fix.heading ?? null, speed_mps: fix.speedMps ?? null, moving: fix.moving ?? false })))
