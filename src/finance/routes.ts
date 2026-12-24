@@ -21,7 +21,9 @@ const Base = { year: z.string().max(10), month: z.string().max(10).optional(), p
 const AdminQuery = { ...Base, ...ZoneFilterQuery, detail: z.enum(["quarter", "month", "day", "trips"]).default("quarter") };
 const PageQuery = { ...AdminQuery, cursor: z.string().max(400).optional(), limit: z.coerce.number().int().min(1).max(200).default(50) };
 const CSV_BATCH = 200;
-const PairsQuery = { country: z.string().regex(/^[A-Z]{2}$/), from: z.string().max(40).optional(), to: z.string().max(40).optional(), minTrips: z.coerce.number().int().optional(), cursor: z.string().max(400).optional(), limit: z.coerce.number().int().min(1).max(200).default(50) };
+const PairsQuery = { country: z.string().regex(/^[A-Z]{2}$/), from: z.string().max(40).optional(), to: z.string().max(40).optional(), minTrips: z.coerce.number().int().optional(), cursor: z.string().max(400).optional(), limit: z.coerce.number().int().min(1).max(200).default(50),
+  // v0.18.261 (moveraCredit.pairsSamePerson): true lists the same-person pairs with a wallet-paid trip.
+  samePerson: z.enum(["true", "false"]).transform((v) => v === "true").optional() };
 const DriverQuery = { year: Base.year, month: Base.month, detail: z.enum(["month", "day", "trips"]).default("month") };
 
 export async function financeRoutes(app: FastifyInstance, deps: FinanceDeps): Promise<void> {
@@ -74,7 +76,7 @@ export async function financeRoutes(app: FastifyInstance, deps: FinanceDeps): Pr
     const who = await authenticateAdmin(request, guard, "finance.read");
     const query = parseQuery(PairsQuery, request.query);
     const page = await creditPairs(deps.db, who, query, now());
-    await audit(deps.db, { adminId: who.subjectId, action: "finance.credit_pairs.read", targetType: "credit_pairs", targetId: query.country, detail: { country: query.country, from: page.from, to: page.to, threshold: page.threshold, rows: page.items.length }, at: now() });
+    await audit(deps.db, { adminId: who.subjectId, action: "finance.credit_pairs.read", targetType: "credit_pairs", targetId: query.country, detail: { country: query.country, from: page.from, to: page.to, threshold: page.threshold, rows: page.items.length, ...(query.samePerson === true ? { samePerson: true } : {}) }, at: now() });
     return page;
   });
 
