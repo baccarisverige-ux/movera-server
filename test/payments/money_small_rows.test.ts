@@ -213,7 +213,7 @@ describe("a payment by Stripe whose message never came", () => {
     await db().updateTable("stripe_payments").set({ refunded_at: at(-15 * DAY), last_read_at: at(-2 * DAY) }).where("payment_intent_id", "=", id).execute();
     const asks = () => fake.ops("refund_status").filter((c) => c["id"] === "re_1").length;
     const before = asks();
-    await cardJobRun(db(), at(0));
+    await cardJobRun(db(), at(31 * MIN));
     expect(asks(), "read 2 days ago: not yet (once a week past day 14)").toBe(before);
     await cardJobRun(db(), at(5 * DAY + MIN));
     expect(asks(), "7 days after the last read: asked").toBe(before + 1);
