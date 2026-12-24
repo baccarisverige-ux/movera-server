@@ -21,7 +21,9 @@ const KEEP: Record<string, string> = {
   "+46701234567": "the old example the Q93 test proves gone, and the swish message in src/riders/wallet.ts (words, its own question)",
 };
 
-const files = execFileSync("git", ["ls-files", "src", "test"], { encoding: "utf8" }).split("\n").filter((f) => /\.(ts|js|json|sql)$/.test(f));
+// This file is left out: its second test names numbers outside the ranges on purpose, to prove the check refuses them.
+const SELF = "test/phones/reserved_test_numbers.test.ts";
+const files = execFileSync("git", ["ls-files", "src", "test"], { encoding: "utf8" }).split("\n").filter((f) => /\.(ts|js|json|sql)$/.test(f) && f !== SELF);
 
 describe("L-TEST-PHONES-SHARED: written-out Swedish numbers are reserved test numbers", () => {
   it("no 070 or 08 number outside the reserved ranges in src and test, except the kept cases", () => {
@@ -33,6 +35,11 @@ describe("L-TEST-PHONES-SHARED: written-out Swedish numbers are reserved test nu
       }
     }
     expect(found).toEqual([]);
+  });
+
+  it("the check reads this file's own name, so it is really left out and nothing else", () => {
+    expect(files).not.toContain(SELF);
+    expect(files.length).toBeGreaterThan(100);
   });
 
   it("the reserved ranges are read right", () => {
