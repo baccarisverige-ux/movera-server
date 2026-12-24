@@ -1,3 +1,4 @@
+import { heardAtOf, WIDE_METERS } from "./sendAge.js";
 import { sql } from "kysely";
 import { adminBankHoldView, adminBankHoldViews } from "../payments/bankChange.js";
 import { resolveCarNames } from "../carCatalogue/service.js";
@@ -116,11 +117,7 @@ export type DriverRow = {
 };
 
 type Fix = { lat: number; lng: number; accuracy: number; heading?: number; speedMps?: number; moving?: boolean; measuredAt: string; resentAt?: string | undefined; /** v0.18.267 (contract.json#sendAge). */ ageAtSendMs?: number };
-/** LOC-9 (contract.json#sendAge.width): the server's ONE number for a wide position (metres). */
-export const WIDE_METERS = 100;
-/** LOC-9 (contract.json#sendAge.server): when the place was heard on the server's clock, or null when the app sent no age. */
-export const heardAtOf = (fix: { ageAtSendMs?: unknown }, now: Date): Date | null =>
-  typeof fix.ageAtSendMs === "number" && Number.isInteger(fix.ageAtSendMs) && fix.ageAtSendMs >= 0 ? new Date(now.getTime() - fix.ageAtSendMs) : null;
+
 
 export async function loadDriver(ex: Executor, driverId: string, lock = false): Promise<DriverRow> {
   let query = ex.selectFrom("drivers").selectAll().where("driver_id", "=", driverId);

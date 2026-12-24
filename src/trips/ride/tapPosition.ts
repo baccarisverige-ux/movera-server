@@ -4,7 +4,7 @@ import { ApiError } from "../../http/errors.js";
 import { haversineKm } from "../../maps/routing.js";
 import { tripProjection } from "../projection.js";
 import { ARRIVE_MAX_METERS, positionMaxAge, type Place } from "./shared.js";
-import { heardAtOf } from "../../drivers/service.js";
+import { heardAtOf } from "../../drivers/sendAge.js";
 
 /**
  * A driver tap's position check: the pickup Arrived (steps.ts) and, v0.18.108 (job C9b, contract.json#autoArrive.stops.tap /
