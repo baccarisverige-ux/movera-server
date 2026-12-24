@@ -10,6 +10,7 @@ import type { SmsProvider } from "../sms/sms.js";
 import { scrubText } from "../telemetry/scrub.js";
 import { driverContacts, driverCountry } from "../accounts/phoneData.js";
 import { signInSmsLastDay, smsSignInFor } from "../auth/smsSignIn.js";
+import { scheduleTimer, type TimerHandler } from "../jobs/timers.js";
 
 /**
  * v0.18.101 §92 (contract.json#sosContactsSms; BQ-V34 = BQ-S12, owner 2026-11-02 Q2 "Use them in SOS (Recommended)",
@@ -120,6 +121,10 @@ export async function writeSosSms(
     written = { result: { status: "failed", contacts: 0, sent: 0, at: now.toISOString() }, queued: [] };
   }
   await trx.updateTable("incidents").set({ contacts_sms: JSON.stringify(written.result) }).where("incident_id", "=", incident.incident_id).execute();
+  // R1: saved with the rows, so it outlives a server stop between this save and the delivery after it.
+  if (written.queued.length > 0) {
+    await scheduleTimer(trx, { kind: SOS_SMS_LEFT, refId: incident.incident_id, dueAt: new Date(now.getTime() + SOS_SMS_LEFT_AFTER_MS), payload: { smsIds: written.queued } });
+  }
   return written;
 }
 
@@ -181,14 +186,14 @@ export async function deliverSosSms(
   smsIds: string[],
   deps: { now: () => Date; warn?: (data: Record<string, unknown>, message: string) => void; onUpdated?: (trx: Trx, incidentId: string, now: Date) => Promise<void> },
 ): Promise<void> {
-  let sent = 0;
+  let claimed = 0;
   for (const smsId of smsIds) {
     const row = await db.updateTable("sms_outbox").set({ provider: provider.name }).where("sms_id", "=", smsId).where("status", "=", "queued").where("provider", "is", null).returningAll().executeTakeFirst();
     if (!row) continue;
+    claimed++;
     try {
       const ref = await provider.send({ phone: row.phone, text: row.text, kind: row.kind });
       await db.updateTable("sms_outbox").set({ status: "sent", provider_ref: ref, sent_at: deps.now() }).where("sms_id", "=", smsId).execute();
-      sent++;
     } catch (error) {
       // v0.18.151: the sender's error is a code (http_<status> | no_answer), stored as such so the daily limit counts a
       // send that may have been billed (smsSignIn.dailyCap); never the number, the text or a position in the log.
@@ -197,12 +202,19 @@ export async function deliverSosSms(
       deps.warn?.({ smsId, incidentId, err: scrubText(code).slice(0, 80) }, "SOS SMS failed");
     }
   }
+  // R1: a call that handed nothing over (the rows were already claimed) leaves the case as it is.
+  if (claimed === 0 || smsIds.length === 0) return;
   await db.transaction().execute(async (trx) => {
     const now = deps.now();
     const current = await trx.selectFrom("incidents").select("contacts_sms").where("incident_id", "=", incidentId).forUpdate().executeTakeFirst();
     const before = (current?.contacts_sms ?? null) as SosContactsSms | null;
     if (!before) return;
-    const result: SosContactsSms = { status: sent > 0 ? "sent" : "failed", contacts: before.contacts, sent, at: now.toISOString() };
+    // R1: the case counts every row of the case's list, also the ones an earlier call sent; a row still waiting and never
+    // claimed keeps the case queued until its own delivery writes the case again.
+    const rows = await trx.selectFrom("sms_outbox").select(["status", "provider"]).where("sms_id", "in", smsIds).execute();
+    const sent = rows.filter((r) => r.status === "sent").length;
+    const waiting = rows.some((r) => r.status === "queued" && r.provider === null);
+    const result: SosContactsSms = { status: sent > 0 ? "sent" : waiting ? "queued" : "failed", contacts: before.contacts, sent, at: now.toISOString() };
     await trx.updateTable("incidents").set({ contacts_sms: JSON.stringify(result), updated_at: now }).where("incident_id", "=", incidentId).execute();
     await deps.onUpdated?.(trx, incidentId, now);
   });
@@ -210,3 +222,43 @@ export async function deliverSosSms(
 
 /** For the driver config: the zone country's switch. */
 export const sosSmsDriverConfig = async (ex: Executor, country: string, connected: boolean) => ({ on: await sosSmsOn(ex, country), connected });
+
+/**
+ * R1 (owner 2026-12-24, plan/reports/server-routes/PROOF-ORDER.md R1): the SOS command saves this timer with its queued
+ * rows. A minute later it hands over the rows that are still waiting and were never claimed: the server stopped between
+ * the save and its delivery (deploy, restart, crash). Each row still goes out once (sosContactsSms.send.once): a row is
+ * claimed before its send, so the command's own delivery, this timer and a second server copy never send it twice, and a
+ * claimed row whose send never finished is never sent again. Normally every row is claimed already and nothing happens.
+ */
+export const SOS_SMS_LEFT = "sos_sms_left";
+export const SOS_SMS_LEFT_AFTER_MS = 60_000;
+
+type LeftSender = { sms: SmsProvider; warn?: (data: Record<string, unknown>, message: string) => void; onUpdated?: (trx: Trx, incidentId: string, now: Date) => Promise<void> };
+let leftSender: LeftSender | undefined;
+/** safetyRoutes: the SOS contacts SMS company of this server (none = not connected: no row is ever queued). */
+export function setSosSmsSender(next: LeftSender | undefined): void {
+  leftSender = next;
+}
+
+const leftIds = (payload: unknown): string[] => {
+  const ids = (payload as { smsIds?: unknown } | null)?.smsIds;
+  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
+};
+
+export const sosSmsLeftHandler: TimerHandler = Object.assign(
+  async (trx: Trx, timer: Parameters<TimerHandler>[1]) => {
+    if ((timer.prepared as { handed?: boolean } | null | undefined)?.handed === true) return;
+    // Not handed over (no sender on this copy, or the delivery stopped): a row still waiting makes the timer try again.
+    const ids = leftIds(timer.payload);
+    const waiting = ids.length === 0 ? undefined : await trx.selectFrom("sms_outbox").select("sms_id").where("sms_id", "in", ids).where("status", "=", "queued").where("provider", "is", null).executeTakeFirst();
+    if (waiting) throw new Error("SOS SMS rows still waiting");
+  },
+  {
+    prepare: async (db: Db, timer: Parameters<TimerHandler>[1]) => {
+      const sender = leftSender;
+      if (!sender) return { handed: false };
+      await deliverSosSms(db, sender.sms, timer.refId, leftIds(timer.payload), { now: () => timer.firedAt, ...(sender.warn ? { warn: sender.warn } : {}), ...(sender.onUpdated ? { onUpdated: sender.onUpdated } : {}) });
+      return { handed: true };
+    },
+  },
+);

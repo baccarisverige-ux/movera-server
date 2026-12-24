@@ -22,6 +22,7 @@ import { dispatchHandlers } from "../../src/dispatch/runtime.js";
 import { createDb, createPool, type Db } from "../../src/db/db.js";
 import { readEnv } from "../../src/env.js";
 import { TimerWorker } from "../../src/jobs/timers.js";
+import { SOS_SMS_LEFT, sosSmsLeftHandler } from "../../src/safety/sosContactsSms.js";
 import type { Router } from "../../src/maps/routing.js";
 import { NotificationHub } from "../../src/realtime/hub.js";
 import { prepareTestWeek } from "../../src/testWeek.js";
@@ -124,7 +125,7 @@ export class Sim {
       if (timingOut) appendFileSync(timingOut, `${JSON.stringify(row)}\n`);
     });
     sim.worker = new TimerWorker(db, {
-      handlers: { ...dispatchHandlers, ...rideHandlers, ...pricingHandlers },
+      handlers: { ...dispatchHandlers, ...rideHandlers, ...pricingHandlers, [SOS_SMS_LEFT]: sosSmsLeftHandler },
       logger: { warn: () => undefined, error: (data, message) => sim.timerErrors.push({ data, message }) },
       clock: () => sim.clock.now,
     });

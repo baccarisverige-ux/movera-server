@@ -13,7 +13,7 @@ import { openEventStream, wantsEventStream } from "../realtime/sse.js";
 import { listRideChecks } from "../admin/tripTools.js";
 import { appendIncidentEvent, adminIncident, adminIncidentCommand, adminIncidentLevel, eventOf, INCIDENT_EVENTS_CHANNEL, incidentEventsAfter, openIncidentStart, listIncidents, mayHear, raiseSos, SAFETY, type IncidentCommand } from "./incidents.js";
 import { reportRideCheck } from "./rideCheck.js";
-import { deliverSosSms } from "./sosContactsSms.js";
+import { deliverSosSms, setSosSmsSender } from "./sosContactsSms.js";
 import type { SmsProvider } from "../sms/sms.js";
 import { TotalQuery } from "../admin/listTotal.js";
 
@@ -77,6 +77,8 @@ export async function safetyRoutes(app: FastifyInstance, deps: SafetyDeps): Prom
   const idem = (request: FastifyRequest, who: Principal) => ({ actor: who.actor as "rider" | "driver" | "admin", subjectId: who.subjectId, key: keyOf(request), method: request.method, route: request.url.split("?")[0]!, body: request.body ?? null });
   const tripParam = (request: FastifyRequest) => parseBody(z.object({ tripId: ID }), request.params).tripId;
   const incidentParam = (request: FastifyRequest) => parseBody(z.object({ incidentId: ID }), request.params).incidentId;
+  // R1: the one-minute SOS SMS timer (sos_sms_left) hands rows left by a stopped server to this same sender.
+  setSosSmsSender(deps.sms ? { sms: deps.sms, ...(deps.warn ? { warn: deps.warn } : {}), onUpdated: incidentUpdated } : undefined);
 
   for (const actor of ["rider", "driver"] as const) {
     app.post(`${API_PREFIX}/${actor}/trips/:tripId/sos`, async (request) => {
