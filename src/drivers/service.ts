@@ -588,7 +588,8 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
     silent_push_due: new Date(now.getTime() + facts.silent.pushSeconds * 1000),
     // LOC-9: when the place was heard on the server's clock (NULL = no age sent), and whether it is wide.
     heard_at: latest.heard,
-    wide: latest.fix.accuracy > WIDE_METERS,
+    // v0.18.269 (sendAge.noWidth): accuracy 0 = no width given = unknown, which is wide.
+    wide: latest.fix.accuracy > WIDE_METERS || latest.fix.accuracy === 0,
   };
   // Only a newer fix replaces the stored one (batches can arrive out of order on a bad connection).
   // G5 live re-test: the same fix sent again (a phone standing still re-sends its last OS fix with the OS's own
