@@ -2,6 +2,7 @@ import { checkPromotionsNeedCredit } from "../promotions/switch.js";
 import { followFloor } from "../riders/debtFloor.js";
 import { checkCountryCashOffers } from "../drivers/owes.js";
 import { pickupSpotsProblem } from "./pickupSpots.js";
+import { topRatedRowProblem } from "./topRatedRow.js";
 import { crashReportsProblem } from "./crashReports.js";
 import { oneStreamProblem } from "./oneStream.js";
 import { liveLocationProblem } from "../trips/liveLocation.js";
@@ -182,6 +183,12 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
   if (doc === "rider_app_config") {
     const spots = pickupSpotsProblem(document);
     if (spots !== null) throw badRequest(`The rider_app_config document is not valid: ${spots}.`, "invalid_document");
+  }
+  // v0.18.257 (contract.json#topRatedRow, J22): topRatedRow.on is true or false (checked here, whatever contract copy
+  // the schema check reads).
+  if (doc === "rider_app_config") {
+    const row = topRatedRowProblem(document);
+    if (row !== null) throw badRequest(`The rider_app_config document is not valid: ${row}.`, "invalid_document");
   }
   // v0.18.144 (contract.json#liveLocation.setting): liveLocation is checked here (the contract copy may be older).
   if (doc === "rider_app_config") {
