@@ -12,7 +12,7 @@ const DOT = "•";
 /** The zone countries' codes come first; another number takes the longest 1–3 digit match after "+". */
 const ZONE_CODES = ["+46", "+33", "+216"];
 
-/** `+46•••••••12` for +46701234512: the country code, one • per hidden digit, the last two digits; never fewer than one •. */
+/** `+46•••••••74` for +46701740674: the country code, one • per hidden digit, the last two digits; never fewer than one •. */
 export function maskPhone(phone: string): string {
   const code = ZONE_CODES.find((c) => phone.startsWith(c)) ?? /^\+\d{1,3}/.exec(phone)?.[0] ?? "";
   const rest = phone.slice(code.length);

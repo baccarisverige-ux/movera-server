@@ -33,7 +33,7 @@ describe("0210_fleet_licence_number + 0211_document_confirmations on a database 
     expect(Number(base.at(-1)!.slice(0, 4))).toBeLessThan(210);
     expect(base.some((f) => f.startsWith("0210_") || f.startsWith("0211_"))).toBe(false);
     const q = (text: string, values: unknown[] = []) => database.pool.query(text, values);
-    await q(`INSERT INTO drivers (driver_id, phone) VALUES ('drv_old', '+46701740601')`);
+    await q(`INSERT INTO drivers (driver_id, phone) VALUES ('drv_old', '+46701740676')`);
     await q(`INSERT INTO fleets (fleet_id, name, org_number, country, city_id, zone_id, owner_driver_id, status) VALUES ('flt_old', 'Old AB', '556000-0001', 'SE', 'stockholm_lan', 'Z001', 'drv_old', 'approved')`);
     await q(`INSERT INTO documents (document_id, driver_id, owner_kind, owner_id, type, status) VALUES ('doc_old', 'drv_old', 'driver', 'drv_old', 'taxi_traffic_permit', 'approved')`);
     const fleets = (await q(`SELECT * FROM fleets`)).rows;

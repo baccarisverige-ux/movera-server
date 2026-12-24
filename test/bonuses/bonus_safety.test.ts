@@ -262,22 +262,22 @@ describe("MF3 (supervisor note 3): offline 9 min, back online, then a backdated 
 
 describe("MF7 (supervisor note 2): the driver's own phone in another form still never counts", () => {
   it("e164: spaces, dashes and a 00 prefix are the same number", () => {
-    expect(e164("+46 70-111 22 33")).toBe("+46701112233");
-    expect(e164("0046701112233")).toBe("+46701112233");
+    expect(e164("+46 70-174 06 82")).toBe("+46701740682");
+    expect(e164("0046701740682")).toBe("+46701740682");
     expect(e164("(+216) 20.123.456")).toBe("+21620123456");
-    expect(samePhone("0046701112233", "+46701112233")).toBe(true);
-    expect(samePhone("+46701112234", "+46701112233")).toBe(false);
-    expect(samePhone(null, "+46701112233")).toBe(false);
+    expect(samePhone("0046701740682", "+46701740682")).toBe(true);
+    expect(samePhone("+46701740683", "+46701740682")).toBe(false);
+    expect(samePhone(null, "+46701740682")).toBe(false);
   });
 
-  it("creditTrip: riders stored as '+46 70 111 22 33' and '0046701112233' with the driver on +46701112233 do not count; another rider does", async () => {
+  it("creditTrip: riders stored as '+46 70 174 06 82' and '0046701740682' with the driver on +46701740682 do not count; another rider does", async () => {
     const c = await campaign({ target: 3 });
-    const own = "+46701112299";
+    const own = "+46701740689";
     const d = await zoneDriver(own);
     const at = new Date("2026-11-21T09:00:00Z");
     clock.now = at;
-    await end(await paidTrip(d, await insertRider(database.db, { phone: "+46 70 111 22 99" }), at), at);
-    await end(await paidTrip(d, await insertRider(database.db, { phone: "0046701112299" }), new Date(at.getTime() + 60_000)), new Date(at.getTime() + 60_000));
+    await end(await paidTrip(d, await insertRider(database.db, { phone: "+46 70 174 06 89" }), at), at);
+    await end(await paidTrip(d, await insertRider(database.db, { phone: "0046701740689" }), new Date(at.getTime() + 60_000)), new Date(at.getTime() + 60_000));
     expect((await progress(c.bonusId, d))!.trips).toBe(0);
     await end(await paidTrip(d, await insertRider(database.db), new Date(at.getTime() + 120_000)), new Date(at.getTime() + 120_000));
     expect((await progress(c.bonusId, d))!.trips).toBe(1);

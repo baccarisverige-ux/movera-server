@@ -58,7 +58,7 @@ describe("sign-in code: 6 digits, per-number daily lock, per-address limit as ad
   it("defaults, ranges and the phone's country", () => {
     expect(COUNTRY_LIMITS.defaults).toEqual({ wrongCodesPerDay: 15, codesPerAddressPerHour: 60, uploadsPerHour: 30, codesPerPhonePerHour: 10, writesPerUserPerMinute: 120, writesPerAddressPerMinute: 60, savedPlacesPerPerson: 50, emergencyContactsPerPerson: 10 });
     expect(countryLimitsOf({ limits: { wrongCodesPerDay: 1, codesPerAddressPerHour: 200, uploadsPerHour: "x" } })).toEqual({ wrongCodesPerDay: 15, codesPerAddressPerHour: 200, uploadsPerHour: 30, codesPerPhonePerHour: 10, writesPerUserPerMinute: 120, writesPerAddressPerMinute: 60, savedPlacesPerPerson: 50, emergencyContactsPerPerson: 10 });
-    expect([countryOfPhone("+46701740600"), countryOfPhone("+33612345678"), countryOfPhone("+4930123456")]).toEqual(["SE", "FR", null]);
+    expect([countryOfPhone("+46701740675"), countryOfPhone("+33612345678"), countryOfPhone("+4930123456")]).toEqual(["SE", "FR", null]);
   });
 
   it("SE: the 15th wrong code in 24 h locks the number (fail-before: never locked); even the right code then; free again after 24 h", async () => {

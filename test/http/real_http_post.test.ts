@@ -51,8 +51,8 @@ function call(base: string, method: string, path: string, body?: string, headers
 const POSTS = [
   ["refresh with an unknown token", "/api/v1/auth/refresh", JSON.stringify({ refreshToken: "not-a-real-token" }), {}, [401]],
   ["admin refresh with an unknown token", "/api/v1/admin/auth/refresh", JSON.stringify({ refreshToken: "not-a-real-token" }), {}, [401]],
-  ["sign-in start (code request)", "/api/v1/auth/otp/request", JSON.stringify({ phone: "+46701740601", role: "rider" }), {}, [200, 202, 400, 422, 429]],
-  ["sign-in code check", "/api/v1/auth/otp/verify", JSON.stringify({ phone: "+46701740601", code: "000000", role: "rider" }), {}, [400, 401, 422, 429]],
+  ["sign-in start (code request)", "/api/v1/auth/otp/request", JSON.stringify({ phone: "+46701740676", role: "rider" }), {}, [200, 202, 400, 422, 429]],
+  ["sign-in code check", "/api/v1/auth/otp/verify", JSON.stringify({ phone: "+46701740676", code: "000000", role: "rider" }), {}, [400, 401, 422, 429]],
   ["driver location without a sign-in", "/api/v1/driver/location", JSON.stringify({ lat: 59.3, lng: 18.0 }), {}, [401]],
   ["driver location with a bad token", "/api/v1/driver/location", JSON.stringify({ lat: 59.3, lng: 18.0 }), { authorization: "Bearer nope" }, [401]],
   ["telemetry logs", "/api/v1/telemetry/logs", "{}", {}, [400, 401, 422]],

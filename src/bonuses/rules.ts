@@ -77,7 +77,7 @@ export function stateOf(c: { startsAt: Date; endsAt: Date; status: string }, now
 
 /**
  * MF7 / supervisor note 2: phone numbers compared in one E.164 form — spaces, dashes, dots and brackets dropped, a
- * leading 00 read as +. "+46 70-111 22 33" and "0046701112233" are the same number as "+46701112233".
+ * leading 00 read as +. "+46 70-174 06 82" and "0046701740682" are the same number as "+46701740682".
  */
 export function e164(phone: string): string {
   const compact = phone.replace(/[\s\-().]/g, "");

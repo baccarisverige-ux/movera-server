@@ -115,7 +115,7 @@ describe("nothing changes until BOTH the keys and the country switch are there",
   });
 
   it("only a MOBILE number of the country can get an SMS (the apps' own rule): a landline, premium or wrong-length number is sign_in_restricted", async () => {
-    for (const phone of ["+4681234567", "+46900123456", "+467012345", "+4670123456789", "+46771234567", "+46751234567", "+46741234567", "+46711234567", "+46781234567", "+33123456789", "+33899123456"]) {
+    for (const phone of ["+46846500420", "+46900123456", "+467012345", "+4670123456789", "+46771234567", "+46751234567", "+46741234567", "+46711234567", "+46781234567", "+33123456789", "+33899123456"]) {
       const res = await request(phone);
       expect(res.statusCode, phone).toBe(403);
       expect(res.json().reason, phone).toBe("sign_in_restricted");

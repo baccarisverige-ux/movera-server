@@ -50,7 +50,7 @@ beforeAll(async () => {
   app = await buildApp({ env: readEnv({ MOVERA_ENV: "staging", DATABASE_URL: database.url, JWT_SECRET: SECRET, SENTRY_API_TOKEN: "test-token-not-real", SENTRY_ORG: "test-org" }), logger: false, db: database.db, clock: () => clock.now, sentryFetch: fakeSentry });
   // A token without SENTRY_ORG is "not configured" too (the org is set by env only).
   bare = await buildApp({ env: readEnv({ MOVERA_ENV: "staging", DATABASE_URL: database.url, JWT_SECRET: SECRET, SENTRY_API_TOKEN: "test-token-not-real" }), logger: false, db: database.db, clock: () => clock.now, sentryFetch: fakeSentry });
-  await database.db.insertInto("riders").values({ rider_id: "rdr_sentry1234", phone: "+46701112233", first_name: "Anna", email: null }).execute();
+  await database.db.insertInto("riders").values({ rider_id: "rdr_sentry1234", phone: "+46701740682", first_name: "Anna", email: null }).execute();
 });
 afterAll(async () => {
   await app.close();
@@ -146,7 +146,7 @@ describe("the role gate and the view log", () => {
   for (const role of ["super", "support"] as const) {
     it(`${role} sees the first name and the phone; the view is logged revealed=true`, async () => {
       const { body, adminId } = await detail(role);
-      expect(body.events[0].person).toEqual({ role: "rider", subjectId: "rdr_sentry1234", label: "Rider #1234", firstName: "Anna", phone: "+46701112233" });
+      expect(body.events[0].person).toEqual({ role: "rider", subjectId: "rdr_sentry1234", label: "Rider #1234", firstName: "Anna", phone: "+46701740682" });
       const rows = await database.db.selectFrom("sentry_views").selectAll().where("admin_id", "=", adminId).execute();
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({ admin_role: role, revealed: true });
