@@ -435,3 +435,31 @@ describe("a route change: the discount on the price is the one she gets", () => 
     });
   });
 });
+
+/**
+ * Ledger row 807 (L-CASH-SUM-PROMO; leading 2026-12-24 07:29, 3B's note 07:28): the admin's trip list and trip
+ * (GET /admin/trips, GET /admin/trips/{id}) carry the promotion's credit as moveraCredit on a cash ride
+ * (src/trips/projection.ts creditOf, from trips.movera_credit_minor fixed from the promotion's Movera discount line,
+ * src/finance/moveraCredit.ts fixCreditAtStart / creditEndSet), the same number as the driver's movera_credit entry;
+ * and finish.owedToMovera + finish.driverTotal is the cash the server booked (trips.cash_collected_minor), which the
+ * admin ledger reads.
+ */
+describe("row 807: the admin's trip views hold the promotion's credit", () => {
+  it("cash ride with the promotion: moveraCredit = the credit entry, owedToMovera + driverTotal = the booked cash", async () => {
+    const { tripId, discount } = await ride("cash");
+    await drive(driver, tripId, "in_trip");
+    await finish(tripId);
+    const row = await sim.db.selectFrom("trips").select(["movera_credit_minor", "cash_collected_minor"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+    const credit = Number(row.movera_credit_minor);
+    expect(credit, "setup: the promotion gave a credit").toBeGreaterThan(0);
+    expect(credit).toBeLessThanOrEqual(discount);
+    expect(await credits(tripId)).toEqual([credit]);
+    const one = (await owner.get(`/admin/trips/${tripId}`)).body;
+    const listed = ((await owner.get(`/admin/trips?driverId=${encodeURIComponent(driver.id)}&limit=100`)).body["items"] as Json[]).find((t) => t["tripId"] === tripId)!;
+    for (const view of [one, listed]) {
+      expect(minor(view["moveraCredit"])).toBe(credit);
+      expect(view["moveraCreditReversed"]).toBeUndefined();
+      expect(minor(view["finish"]["owedToMovera"])! + minor(view["finish"]["driverTotal"])!).toBe(Number(row.cash_collected_minor));
+    }
+  });
+});
