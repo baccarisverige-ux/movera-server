@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cardJobRun } from "../../src/jobs/cardSweep.js";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { feeIntoWallet } from "../../src/riders/debt.js";
@@ -299,5 +299,26 @@ describe("a card part under Stripe's smallest charge, again and again", () => {
   it("five rides over more than 30 days: no alert", async () => {
     for (let i = 0; i < 5; i++) await small(200, i * 10);
     expect(await alerts()).toEqual([]);
+  });
+});
+
+describe("small find 01:14: the card job writes one line per round, with counts only", () => {
+  it("one line per run: each part with its count, how many payments it read; no ids, no amounts", async () => {
+    const tripId = await insertTrip(db(), rider.id, { status: "cancelled_by_rider" });
+    await db().insertInto("stripe_payments").values({ payment_intent_id: "pi_round_1", purpose: "rider_fee", subject_id: rider.id, ref_id: tripId, currency: "SEK", amount_minor: 6500, status: "requires_payment" as never, client_secret: null, created_at: new Date(sim.clock.now.getTime() - 10 * MIN) } as never).execute();
+    const spy = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      await cardJobRun(db(), at(0));
+      const lines = spy.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("card job: round"));
+      expect(lines.length, lines.join("\n")).toBe(1);
+      const line = JSON.parse(lines[0]!) as { msg: string; parts: Record<string, unknown>; failed: string[]; ms: number };
+      expect(line.parts["paymentsReread"]).toEqual({ read: 1, recorded: 0 });
+      expect(Object.keys(line.parts)).toEqual(expect.arrayContaining(["sweep", "transfers", "refundsReread", "health"]));
+      expect(line.failed).toEqual([]);
+      expect(lines[0]).not.toContain("pi_round_1");
+      expect(lines[0]).not.toContain(rider.id);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
