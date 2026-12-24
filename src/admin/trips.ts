@@ -4,7 +4,7 @@ import { queueTripRefund } from "../payments/rideCard.js";
 import { cardNeverPaid, cardPays, noHoldFrom, paidByRider, settlesWithoutHold } from "../payments/cardPays.js";
 import { isCardMethod } from "../payments/cardZone.js";
 import { creditPartOf } from "../payments/creditPart.js";
-import { cardRefundStates, refuseIfPaidTwice } from "../payments/cardRefundOutcome.js";
+import { cardRefundStates, REFUND_GIVEN_BACK_ACTION, refuseIfPaidTwice, setGivenBack } from "../payments/cardRefundOutcome.js";
 import { tripTerms } from "../trips/ride.js";
 import { notify } from "../notifications/service.js";
 import { sql } from "kysely";
@@ -711,7 +711,7 @@ registerApprovalHandler(REFUND_ACTION, async (trx, payload, _approvedBy, request
  * v0.18.226 (contract.json#adminApproval, Fable A1): the money of a trip's refunds that counts against the maximum —
  * the refunds already made, the requests still waiting for a second admin, and this one (splitting never beats it).
  */
-async function tripRefundTotal(trx: Trx, tripId: string, currency: string, now: Date, extraMinor: number): Promise<number> {
+export async function tripRefundTotal(trx: Trx, tripId: string, currency: string, now: Date, extraMinor: number): Promise<number> {
   const done = await trx.selectFrom("refunds").select((eb) => eb.fn.coalesce(eb.fn.sum<string>("amount_minor"), eb.val("0")).as("n")).where("trip_id", "=", tripId).where("currency", "=", currency).executeTakeFirstOrThrow();
   const waiting = await trx.selectFrom("approvals").select((eb) => eb.fn.coalesce(eb.fn.sum<string>("amount_minor"), eb.val("0")).as("n")).where("action", "=", REFUND_ACTION).where("target_id", "=", tripId).where("currency", "=", currency).where("status", "=", "pending_approval").where("expires_at", ">", now).executeTakeFirstOrThrow();
   return Number(done.n) + Number(waiting.n) + extraMinor;
@@ -764,6 +764,19 @@ export async function markRefundPaid(trx: Trx, who: Principal, refundId: string,
   // Fable A1: the trip's total refunds (this one is already in them).
   const money = { amountMinor: Number(r.amount_minor), currency: r.currency, totalMinor: await tripRefundTotal(trx, r.trip_id, r.currency, now, 0), aware: body.approvalAware === true, secondFactor: body.secondFactor };
   const ran = await runOrRequest<Record<string, unknown>>(trx, who, { action: REFUND_PAID_ACTION, targetType: "refund", targetId: refundId, zoneId: trip.zone_id, payload: { refundId, note: body.note ?? null, destination: r.destination }, approvePermission: "approval.decide", money }, now);
+  return ran.ran ? { status: 200, body: ran.result } : { status: 202, body: ran.pending };
+}
+
+/**
+ * v0.18.254 (cardRefundFailedAdmin.givenBack): a counted action like refund.paid (adminApproval). Counted ONCE as money out
+ * (leading Q42): the trip's refunds total already holds the refund row this money belongs to, so it is not added again;
+ * an old failure with no refund row adds its amount once.
+ */
+registerApprovalHandler(REFUND_GIVEN_BACK_ACTION, async (trx, payload, _approvedBy, requestedBy, now) => setGivenBack(trx, String(payload["failureId"]), String(payload["note"] ?? ""), requestedBy, now));
+export async function markGivenBack(trx: Trx, who: Principal, failure: { failureId: string; tripId: string; zoneId: string; amountMinor: number; currency: string; hasRow: boolean }, body: { note: string; secondFactor?: SecondFactorProof | undefined; approvalAware?: boolean | undefined }, now: Date): Promise<{ status: number; body: unknown }> {
+  const totalMinor = await tripRefundTotal(trx, failure.tripId, failure.currency, now, failure.hasRow ? 0 : failure.amountMinor);
+  const money = { amountMinor: failure.amountMinor, currency: failure.currency, totalMinor, aware: body.approvalAware === true, secondFactor: body.secondFactor };
+  const ran = await runOrRequest<Record<string, unknown>>(trx, who, { action: REFUND_GIVEN_BACK_ACTION, targetType: "trip", targetId: failure.tripId, zoneId: failure.zoneId, payload: { failureId: failure.failureId, note: body.note, amountMinor: failure.amountMinor, currency: failure.currency }, approvePermission: "approval.decide", money }, now);
   return ran.ran ? { status: 200, body: ran.result } : { status: 202, body: ran.pending };
 }
 
