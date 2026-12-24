@@ -467,7 +467,8 @@ type LocationFacts = {
   silent: { excludeSeconds: number; pushSeconds: number };
   /** v0.18.93 (contract.json#autoArrive): + the trip's kept distances and whether its waiting clock stands still. */
   /** v0.18.108 (contract.json#autoArrive.stops): + the trip's stops and stop visits (the geofence job at middle stops). */
-  active: (NonNullable<Awaited<ReturnType<typeof activeTripOf>>> & { arrive_m: number | null; leave_m: number | null; away: boolean | null; next_scan_at: string | null; stops: unknown; stop_visits: unknown }) | undefined;
+  /** Old-trip race (leading session 10:16): + when the trip was accepted; a fix measured before it is not in its trace. */
+  active: (NonNullable<Awaited<ReturnType<typeof activeTripOf>>> & { accepted_at: Date | null; arrive_m: number | null; leave_m: number | null; away: boolean | null; next_scan_at: string | null; stops: unknown; stop_visits: unknown }) | undefined;
 };
 
 /**
@@ -482,7 +483,7 @@ async function locationFacts(trx: Trx, driverId: string, lockLimitMs?: number): 
       (eb) =>
         eb
           .selectFrom("trips")
-          .select(["trip_id", "status", "version", "driver_silent_alert", "pickup", "dropoff", "eta", "stops", "stop_visits"])
+          .select(["trip_id", "status", "version", "driver_silent_alert", "pickup", "dropoff", "eta", "stops", "stop_visits", "accepted_at"])
           // v0.18.93 (contract.json#autoArrive): the kept distances and the stopped clock, read in the same statement.
           .select([
             sql<number | null>`(trips.booking_rules->>'autoArriveMeters')::numeric`.as("arrive_m"),
@@ -498,7 +499,7 @@ async function locationFacts(trx: Trx, driverId: string, lockLimitMs?: number): 
           .as("t"),
       (join) => join.onTrue(),
     )
-    .select(["d.driver_id", "d.zone_ids", "d.language", "d.online_status", "d.online_since", "d.account_status", "t.trip_id", "t.status", "t.version", "t.driver_silent_alert", "t.pickup", "t.dropoff", "t.eta", "t.arrive_m", "t.leave_m", "t.away", "t.next_scan_at", "t.stops", "t.stop_visits"])
+    .select(["d.driver_id", "d.zone_ids", "d.language", "d.online_status", "d.online_since", "d.account_status", "t.trip_id", "t.status", "t.version", "t.driver_silent_alert", "t.pickup", "t.dropoff", "t.eta", "t.arrive_m", "t.leave_m", "t.away", "t.next_scan_at", "t.stops", "t.stop_visits", "t.accepted_at"])
     .select(sql<boolean>`EXISTS (SELECT 1 FROM airport_queue_entries e WHERE e.driver_id = d.driver_id AND e.left_at IS NULL)`.as("has_open_entry"))
     // v0.18.218 (contract.json#staleFix.setting): his country's CountryRules.staleFixMaxMinutes, read in this same first
     // statement (no extra statement on the GPS path, test/drivers/location_statements.test.ts). NULL = the default.
@@ -521,7 +522,7 @@ async function locationFacts(trx: Trx, driverId: string, lockLimitMs?: number): 
     .executeTakeFirst();
   if (row === undefined) return undefined;
   const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
-  const active = row.trip_id === null ? undefined : { trip_id: row.trip_id, status: row.status!, version: row.version!, driver_silent_alert: row.driver_silent_alert!, pickup: row.pickup!, dropoff: row.dropoff!, eta: row.eta!, arrive_m: num(row.arrive_m), leave_m: num(row.leave_m), away: row.away ?? null, next_scan_at: row.next_scan_at ?? null, stops: row.stops ?? [], stop_visits: row.stop_visits ?? [] };
+  const active = row.trip_id === null ? undefined : { trip_id: row.trip_id, status: row.status!, version: row.version!, driver_silent_alert: row.driver_silent_alert!, pickup: row.pickup!, dropoff: row.dropoff!, eta: row.eta!, arrive_m: num(row.arrive_m), leave_m: num(row.leave_m), away: row.away ?? null, next_scan_at: row.next_scan_at ?? null, stops: row.stops ?? [], stop_visits: row.stop_visits ?? [], accepted_at: row.accepted_at ?? null };
   return { driver_id: row.driver_id, zone_ids: row.zone_ids, language: row.language, online_status: row.online_status, online_since: row.online_since, account_status: row.account_status, has_open_entry: row.has_open_entry, stale_fix_minutes: staleFixMinutesOf(row.stale_fix_minutes), silent: silentSecondsOf(row.auto_offline), active: active as LocationFacts["active"] };
 }
 
@@ -610,9 +611,20 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
       const previous = replaced.prev_lat !== null && replaced.prev_lng !== null ? { lat: Number(replaced.prev_lat), lng: Number(replaced.prev_lng) } : null;
       await etaOnPosition(trx, active, previous, latest.fix, now);
     }
-    await trx
+    // Old-trip race (leading session 10:16): a late batch measured on his previous trip (sent after he accepted this one)
+    // never goes into THIS trip's trace (the admin's trace, the ride check's stop window, the automatic arrival).
+    // The app sends kept old fixes and the new one in ONE batch, and its clock can be off, so each fix's time is moved by
+    // THIS batch's lag (now - its newest fix; worked out per batch, never remembered per driver: boss's reading 11:22 (3))
+    // before it is compared with the accept. A delay only adds to the lag, so the moved time is never before the true one:
+    // when in doubt a fix is KEPT (a batch that waited without network cannot be told from a wrong clock); only a fix
+    // clearly measured before the accept, against this batch's own newest fix, is left out. The batch's tripId is not used
+    // (the app sends old and new fixes under one).
+    const accepted = active.accepted_at;
+    const lag = now.getTime() - latest.at.getTime();
+    const ofTrip = accepted === null ? fresh : fresh.filter(({ at }) => at.getTime() + lag >= accepted.getTime());
+    if (ofTrip.length > 0) await trx
       .insertInto("trip_locations")
-      .values(fresh.map(({ fix, at }) => ({ trip_id: active.trip_id, driver_id: driverId, measured_at: at, lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy, heading: fix.heading ?? null, speed_mps: fix.speedMps ?? null, moving: fix.moving ?? false })))
+      .values(ofTrip.map(({ fix, at }) => ({ trip_id: active.trip_id, driver_id: driverId, measured_at: at, lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy, heading: fix.heading ?? null, speed_mps: fix.speedMps ?? null, moving: fix.moving ?? false })))
       .onConflict((c) => c.columns(["trip_id", "measured_at", "driver_id"]).doNothing())
       .execute();
     // E4 (audit S03 B2): a batch older than the stored fix (out of order on a bad connection) only fills the trace above;
