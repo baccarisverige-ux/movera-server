@@ -8,6 +8,7 @@ import { setupFailedEvent } from "./cardLimits.js";
 import { externalAccountEvent, sendBankNotices } from "./bankChange.js";
 import { runPayoutSchedules } from "./bankPayoutSchedule.js";
 import { webhookSecretsOk } from "./stripeKeys.js";
+import { cardStripeApi } from "./rideCard.js";
 import { verifyStripeSignature, type StripeApi, type StripeEvent, type StripePaymentsTable, type StripePurpose } from "./stripe.js";
 
 /**
@@ -122,6 +123,20 @@ export async function applyIntentEvent(trx: Trx, uses: Partial<Record<StripePurp
       // so a refund made by hand after it is never undone. The mark is a row in stripe_events (refund_spent:<id>), the
       // table of Stripe words already handled: no new column, no database step. refund_id stays readable (Refund again
       // keys after it, ":after:<old refund>").
+      // Way (b) (L's NO on 71ffb98b, release session 11:32): before undoing, the payment's refunds are read at Stripe; when
+      // ANY other refund of it succeeded (e.g. hand refund B after this failed A), the money really went back: nothing is
+      // undone, and this refund is not marked spent. A read that fails throws: nothing changes, Stripe sends its word again
+      // (the card job tries again next round). Only a read; nothing is sent to Stripe.
+      const marked = await trx.selectFrom("stripe_events").select("event_id").where("event_id", "=", `refund_spent:${failedId}`).executeTakeFirst();
+      if (marked) return;
+      const lister = cardStripeApi()?.refundsOf;
+      if (lister) {
+        const others = (await lister.call(cardStripeApi(), intentId)).filter((r) => r.id !== failedId && r.status === "succeeded");
+        if (others.length > 0) {
+          log("stripe: a refund failed, but another refund of the payment succeeded; nothing undone", { paymentIntentId: intentId, refundId: failedId });
+          return;
+        }
+      }
       const spent = await trx.insertInto("stripe_events").values({ event_id: `refund_spent:${failedId}`, type: "refund.spent", received_at: now }).onConflict((oc) => oc.column("event_id").doNothing()).returning("event_id").executeTakeFirst();
       if (!spent) return;
       log("stripe: a refund failed; the payment is paid again, Refund can be asked again", { paymentIntentId: intentId, refundId: failedId, late: payment.status === "refunded", byHand });
