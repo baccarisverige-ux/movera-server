@@ -105,7 +105,8 @@ export async function shareLiveLocation(
   };
   // LOC-10 (the boss's location decision; WIDE_METERS, the server's one number): a rider point wider than 100 m is answered
   // as today and passed on to nobody (the driver would drive to a wrong place). Turning off and the driver's points go.
-  const wide = who.actor === "rider" && body.sharing && body.accuracyM !== undefined && body.accuracyM > WIDE_METERS;
+  // v0.18.269 sendAge.noWidth: accuracy 0 = no width given = unknown, which is wide. No accuracyM at all (an older app) still goes.
+  const wide = who.actor === "rider" && body.sharing && body.accuracyM !== undefined && (body.accuracyM > WIDE_METERS || body.accuracyM === 0);
   // Only a NOTIFY: nothing is written. Outside a transaction it is delivered at once.
   if (!wide) await sql`SELECT pg_notify(${LIVE_LOCATION_CHANNEL}, ${JSON.stringify(frame)})`.execute(db);
   return { sharing: body.sharing, sendEverySeconds: setting.sendEverySeconds };
