@@ -1,3 +1,4 @@
+import { closeQuarter, onlineSet, onlineValues } from "./onlineTime.js";
 import { heardAtOf, isWide, resendAgeMs, WIDE_METERS } from "./sendAge.js";
 import { sql, type RawBuilder } from "kysely";
 import { adminBankHoldView, adminBankHoldViews } from "../payments/bankChange.js";
@@ -556,7 +557,7 @@ const newerPlace = (good: Placed | undefined) => good === undefined ? sql<boolea
   : sql<boolean>`(driver_locations.measured_at = ${good.at} OR (CASE WHEN driver_locations.heard_at IS NOT NULL THEN driver_locations.good_at IS NULL OR driver_locations.good_at <= ${good.heard} ELSE driver_locations.measured_at <= ${good.at} OR driver_locations.received_at < ${good.heard} END))`;
 
 /** What a batch changes in the stored row: the "heard" columns by newerHeard, the car's place by newerPlace. */
-function storedPlaceSet(latest: Placed, good: Placed | undefined) {
+function storedPlaceSet(latest: Placed, good: Placed | undefined, facts: LocationFacts, now: Date) {
   const heard = newerHeard(latest), place = newerPlace(good);
   const pick = <T>(when: RawBuilder<boolean>, column: string) => sql<T>`CASE WHEN ${when} THEN ${sql.ref(`excluded.${column}`)} ELSE ${sql.ref(`driver_locations.${column}`)} END`;
   // Only wide positions so far and still no good one: the row follows the newest one (it is no place for any reader).
@@ -573,6 +574,7 @@ function storedPlaceSet(latest: Placed, good: Placed | undefined) {
       WHEN driver_locations.good_at IS NULL AND NOT driver_locations.wide AND driver_locations.accuracy > 0 AND driver_locations.accuracy <= ${WIDE_METERS} THEN least(driver_locations.measured_at, driver_locations.received_at)
       ELSE driver_locations.good_at END`,
     good_accuracy: sql<number | null>`CASE WHEN ${place} THEN excluded.good_accuracy WHEN driver_locations.good_at IS NULL AND NOT driver_locations.wide THEN driver_locations.accuracy ELSE driver_locations.good_accuracy END`,
+    ...onlineSet(facts, place, now),
   };
 }
 
@@ -630,6 +632,7 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
     wide: isWide(latest.fix.accuracy),
     good_at: goodAt,
     good_accuracy: good?.fix.accuracy ?? null,
+    ...onlineValues(facts, good !== undefined, now),
   };
   // Only a newer fix replaces the stored one (batches can arrive out of order on a bad connection).
   // G5 live re-test: the same fix sent again (a phone standing still re-sends its last OS fix with the OS's own
@@ -637,13 +640,16 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
   // Live 5+5 2026-11-08 (problem 4): the position it replaces comes back in the same statement (a WITH reads the row
   // as it was), so the ETA check below sees where the driver was; no row back = an older fix, nothing replaced.
   const replaced = await trx
-    .with("prev", (db) => db.selectFrom("driver_locations").select(["lat", "lng", "measured_at", "wide", "good_at"]).where("driver_id", "=", driverId))
+    .with("prev", (db) => db.selectFrom("driver_locations").select(["lat", "lng", "measured_at", "wide", "good_at", "online_quarter", "online_ms", "online_counted_at"]).where("driver_id", "=", driverId))
     .insertInto("driver_locations")
     .values(values)
-    .onConflict((c) => c.column("driver_id").doUpdateSet(storedPlaceSet(latest, good)).where(sql<boolean>`(${newerHeard(latest)} OR ${newerPlace(good)})`))
-    .returning(["driver_locations.lat", "driver_locations.lng", "driver_locations.measured_at"])
+    .onConflict((c) => c.column("driver_id").doUpdateSet(storedPlaceSet(latest, good, facts, now)).where(sql<boolean>`(${newerHeard(latest)} OR ${newerPlace(good)})`))
+    .returning(["driver_locations.lat", "driver_locations.lng", "driver_locations.measured_at", "driver_locations.online_quarter"])
+    .returning([sql<Date | null>`(SELECT online_quarter FROM prev)`.as("prev_quarter"), sql<number | null>`(SELECT online_ms FROM prev)`.as("prev_ms"), sql<Date | null>`(SELECT online_counted_at FROM prev)`.as("prev_counted")])
     .returning([sql<number | null>`(SELECT lat FROM prev WHERE good_at IS NOT NULL OR NOT wide)`.as("prev_lat"), sql<number | null>`(SELECT lng FROM prev WHERE good_at IS NOT NULL OR NOT wide)`.as("prev_lng"), sql<Date | null>`(SELECT measured_at FROM prev WHERE good_at IS NOT NULL OR NOT wide)`.as("prev_at")])
     .executeTakeFirst();
+  // contract.json#driverOnlineTime: a finished quarter hour of his online time becomes its row (at most four an hour).
+  if (replaced) await closeQuarter(trx, driverId, facts, { quarter: replaced.prev_quarter, ms: replaced.prev_ms, at: replaced.prev_counted }, replaced.online_quarter, now);
   /** The batch's good place, when it is now the stored one (undefined: a wide or an older batch). */
   const placed = good !== undefined && replaced !== undefined && replaced.measured_at.getTime() === good.at.getTime() && Number(replaced.lat) === good.fix.lat && Number(replaced.lng) === good.fix.lng ? good : undefined;
   // S7 B3.2 (owner W2 Q113 "Yes, skip repeats", 2026-11-15): a new fix = another than the stored one (or the first).

@@ -262,6 +262,8 @@ async function eraseOne(trx: Trx, a: Due, now: Date): Promise<Record<string, num
   } else {
     await run("driver_phone_data", sql`DELETE FROM driver_phone_data WHERE driver_id = ${a.id}`);
     await run("driver_locations", sql`DELETE FROM driver_locations WHERE driver_id = ${a.id}`);
+    // contract.json#driverOnlineTime.erase: when he was online.
+    await run("driver_online_quarters", sql`DELETE FROM driver_online_quarters WHERE driver_id = ${a.id}`);
     await run("documents", sql`DELETE FROM documents WHERE driver_id = ${a.id}`);
     // v0.18.226 (contract.json#payoutHold.bankChange.storage): bank fingerprints go; notice addresses and texts blanked.
     for (const [name, q] of BANK_ERASE_SQL(a.id)) await run(name, q);

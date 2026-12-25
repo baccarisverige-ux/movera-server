@@ -98,8 +98,19 @@ export interface DriverLocationsTable {
   good_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** LOC-5: the last good place's own width (accuracy is the newest heard one's). */
   good_accuracy: ColumnType<number | null, number | null | undefined, number | null>;
+  /** contract.json#driverOnlineTime (migration 0247, drivers/onlineTime.ts): the running quarter hour of his online time, its milliseconds so far, and when the last good place was counted. */
+  online_quarter: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  online_ms: Generated<number>;
+  online_counted_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** v0.18.220: when that push was sent (before received_at = an earlier silence). */
   silent_push_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+}
+
+/** contract.json#driverOnlineTime (migration 0247): one finished quarter hour of a driver's online time. */
+export interface DriverOnlineQuartersTable {
+  driver_id: string;
+  quarter: Timestamp;
+  online_ms: number;
 }
 
 export interface VehiclesTable {

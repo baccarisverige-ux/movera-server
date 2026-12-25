@@ -2,7 +2,7 @@
 import type { ColumnType, Generated } from "kysely";
 import type { Timestamp } from "./common.js";
 import type { RiderGroupMembersTable, RiderGroupPreviewHitsTable, RiderGroupRecountHitsTable, RiderGroupSettingsTable, RiderGroupsTable, RiderGroupUsesTable, RidersTable } from "./riders.js";
-import type { DriversTable, DriverLocationsTable, VehiclesTable, DriverCancelsTable, DriverPublicProfilesTable, DriverComplimentCountsTable, DriverReviewsTable } from "./drivers.js";
+import type { DriversTable, DriverLocationsTable, DriverOnlineQuartersTable, VehiclesTable, DriverCancelsTable, DriverPublicProfilesTable, DriverComplimentCountsTable, DriverReviewsTable } from "./drivers.js";
 import type { TripSellerSnapshotsTable, InvoiceSettingsTable, SellerInvoiceSequencesTable, RideInvoicesTable, RideCreditNotesTable } from "./invoices.js";
 import type { FleetsTable, FleetJoinAttemptsTable, FleetInvitationsTable, SellerDetailsHistoryTable } from "./fleets.js";
 import type { DocumentUploadAttemptsTable, DocumentsTable, DocumentFilesTable, DocumentRenewalsTable, LegalTextsTable, LegalAcceptancesTable, DocumentNoticesTable, SignUpRemindersTable, TermsAcceptancesTable } from "./documents.js";
@@ -37,6 +37,7 @@ export interface Database {
   rider_group_preview_hits: RiderGroupPreviewHitsTable;
   drivers: DriversTable;
   driver_locations: DriverLocationsTable;
+  driver_online_quarters: DriverOnlineQuartersTable;
   driver_public_profiles: DriverPublicProfilesTable;
   driver_compliment_counts: DriverComplimentCountsTable;
   driver_reviews: DriverReviewsTable;

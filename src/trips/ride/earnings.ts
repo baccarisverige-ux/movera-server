@@ -1,5 +1,6 @@
 import { sql } from "kysely";
 import type { Executor } from "../../db/db.js";
+import { onlineSeconds } from "../../drivers/onlineTime.js";
 import { badRequest } from "../../http/errors.js";
 
 /* ---------------------------------------------------------------- earnings */
@@ -88,5 +89,7 @@ export async function driverEarnings(ex: Executor, driverId: string, input: { pe
       rideCounts: { completed: Number(r.rides_completed), cancelled: Number(r.rides_cancelled), noShow: Number(r.rides_no_show) },
     });
   }
-  return { driverId, period: input.period, timeZone: tz, currency: input.currency, currencies: [...new Set([input.currency, ...others.map((o) => o.currency)])].sort(), periods };
+  // contract.json#driverOnlineTime: his online time in the whole asked time; absent when it began before the counting.
+  const online = await onlineSeconds(ex, driverId, from, to, now);
+  return { driverId, period: input.period, timeZone: tz, currency: input.currency, currencies: [...new Set([input.currency, ...others.map((o) => o.currency)])].sort(), periods, ...(online !== undefined ? { onlineSeconds: online } : {}) };
 }
