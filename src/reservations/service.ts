@@ -17,7 +17,8 @@ import { pushTripMoment } from "../notifications/tripPush.js";
 import { cancelTimer, scheduleTimer, TimerBusy, type Timer } from "../jobs/timers.js";
 import { applyCommand, expectVersion } from "../trips/commands.js";
 import { cashToCollectOf, driverTotalOf, tripProjection } from "../trips/projection.js";
-import { startEta } from "../trips/eta.js";
+import { startEta, stopEta } from "../trips/eta.js";
+import { releaseDriver } from "../trips/ride/money.js";
 import { reservationView } from "./view.js";
 import { EstimateRouter, haversineKm, legKey, type LatLng, type Router } from "../maps/routing.js";
 import { driverPhotoUrl } from "../trips/driverPhoto.js";
@@ -559,6 +560,8 @@ async function backToList(trx: Trx, trip: TripRow, input: { command: "cancel" | 
   await clearDriverTimers(trx, trip.trip_id);
   const state = stateOf(back);
   if (state) await saveState(trx, trip.trip_id, { ...withoutDriverState(state), held: false });
+  // W1-14: a ride that was his current trip (not kept for later) leaves him free, as in trips/ride/cancel.ts backToDispatch.
+  if (stateOf(trip)?.held !== true) await releaseDriver(trx, trip.driver_id, input.now);
   const fresh = await trx.selectFrom("trips").selectAll().where("trip_id", "=", trip.trip_id).executeTakeFirstOrThrow();
   if (state && Date.parse(state.dispatchAt) <= input.now.getTime()) return startSearchNow(trx, fresh, input.now);
   return fresh;
@@ -658,18 +661,26 @@ export async function rescheduleTrip(trx: Trx, riderId: string, tripId: string, 
   await trx.updateTable("quotes").set({ used_at: now }).where("quote_id", "=", quote.quote_id).execute();
   if (trip.status === "accepted" && trip.driver_id) {
     // Owner BL-Q6: the driver who holds it is asked "Keep it at the new time?"; it stays his until he says No or the time runs out.
-    await trx.updateTable("trips").set({ ...money, version: trip.version + 1, updated_at: now }).where("trip_id", "=", tripId).execute();
+    // W1-14: a ride whose new time is before its search is kept for later, as one from the list: no ETA, no heading check,
+    // its driver is free and the booked-start rule starts it.
+    const plan = planOf(now, quote.scheduled_at!, s);
+    const keptAgain = stateOf(trip)?.held !== true && plan.mode === "list" && plan.dispatchAt > now;
+    await trx.updateTable("trips").set({ ...money, ...(keptAgain ? { eta: null, heading_check: null, accept_pickup_meters: null } : {}), version: trip.version + 1, updated_at: now }).where("trip_id", "=", tripId).execute();
     let changed = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
     await bookedChangeHold(trx, trip, changed, now, hold);
-    const plan = planOf(now, changed.scheduled_at!, s);
     const until = new Date(now.getTime() + s.changeAnswerMin * 60_000);
     await clearTimers(trx, tripId);
-    await saveState(trx, tripId, { ...stateOf(changed)!, mode: plan.mode, dispatchAt: plan.dispatchAt.toISOString(), freeChangeUntil: plan.freeChangeUntil.toISOString(), noDriver: false, overdue: false, changeAsk: { until: until.toISOString(), previousAt: trip.scheduled_at!.toISOString() } });
+    const state = keptAgain ? { ...withoutDriverState(stateOf(changed)!), held: true, listHeld: true } : stateOf(changed)!;
+    await saveState(trx, tripId, { ...state, mode: plan.mode, dispatchAt: plan.dispatchAt.toISOString(), freeChangeUntil: plan.freeChangeUntil.toISOString(), noDriver: false, overdue: false, changeAsk: { until: until.toISOString(), previousAt: trip.scheduled_at!.toISOString() } });
     changed = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
     // v0.18.51 §73: a held ride rescheduled is a list change (the driver's row shows "Keep it at the new time?").
     await appendTripEvent(trx, { tripId, kind: "trip_projection", version: changed.version, occurredAt: now, projection: tripProjection(changed, "admin", { forEvent: true, sequence: Number(changed.sequence) + 1 }), reservations: true });
     await scheduleTimer(trx, { kind: TIMER.changeAsk, refId: tripId, dueAt: until, payload: { driverId: trip.driver_id } });
     await push(trx, changed, { audience: "driver", id: trip.driver_id }, "reservation_change_ask", now);
+    if (keptAgain) {
+      await stopEta(trx, tripId);
+      await releaseDriver(trx, trip.driver_id, now);
+    }
     return changed;
   }
   const changed = await applyCommand(trx, trip, { command: "reschedule", actor: "rider", now, set: money });
