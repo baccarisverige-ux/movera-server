@@ -1,6 +1,6 @@
 import { sql } from "kysely";
 import type { Executor } from "../db/db.js";
-import { PERFORMANCE, performanceFromCounts } from "../drivers/performance.js";
+import { performanceCounts, performanceFromCounts } from "../drivers/performance.js";
 import { driversAtDrivingLimit } from "../drivers/drivingTime.js";
 import { missedInRowOf } from "./autoOffline.js";
 
@@ -10,7 +10,7 @@ export const MISSED_IN_ROW_CAP = 50;
 /**
  * Contract v0.18.21 §45 (contract.json#dispatchDriverFacts, owner 2026-11-04 "real driver facts"): what dispatch knows
  * about each online driver of a zone, for the admin Dispatch page. Facts the server does not track yet are always null
- * (the admin shows "—"); nothing is made up. Offers, cancels and rides are read in one grouped query each per zone.
+ * (the admin shows "—"); nothing is made up. Offers, cancels and rides are read in grouped queries per zone.
  */
 export type DispatchDriverFacts = {
   driverId: string;
@@ -48,25 +48,8 @@ export async function zoneDriverFacts(ex: Executor, zoneId: string, now: Date): 
     .execute();
   if (rows.length === 0) return { zoneId, serverTime: now.toISOString(), items: [] };
   const ids = rows.map((r) => r.driver_id);
-  const since = new Date(now.getTime() - PERFORMANCE.windowDays * 24 * 3600_000);
   const hourAgo = new Date(now.getTime() - 3600_000);
-  const offers = await ex
-    .selectFrom("offers")
-    .select(["driver_id", sql<string>`count(*) FILTER (WHERE status = 'claimed')`.as("took"), sql<string>`count(*) FILTER (WHERE status = 'claimed' OR (status IN ('declined', 'expired') AND NOT driver_on_trip))`.as("all")])
-    .where("driver_id", "in", ids)
-    .where("kind", "in", ["exclusive", "assigned"])
-    .where("sent_at", ">", since)
-    .where("sent_at", "<=", now)
-    .groupBy("driver_id")
-    .execute();
-  const cancels = await ex
-    .selectFrom("driver_cancels")
-    .select(["driver_id", (eb) => eb.fn.countAll<string>().as("n")])
-    .where("driver_id", "in", ids)
-    .where("at", ">", since)
-    .where("at", "<=", now)
-    .groupBy("driver_id")
-    .execute();
+  const counts = await performanceCounts(ex, ids, now);
   const rides = await ex
     .selectFrom("trips")
     .select(["driver_id", (eb) => eb.fn.countAll<string>().as("n")])
@@ -76,8 +59,6 @@ export async function zoneDriverFacts(ex: Executor, zoneId: string, now: Date): 
     .where("ended_at", "<=", now)
     .groupBy("driver_id")
     .execute();
-  const offerOf = new Map(offers.map((o) => [o.driver_id, o]));
-  const cancelOf = new Map(cancels.map((c) => [c.driver_id, Number(c.n)]));
   const rideOf = new Map(rides.map((r) => [r.driver_id as string, Number(r.n)]));
   // B1.19 (owner 2026-11-10): missed-in-a-row and the driving-time limit in one query each for all the zone's drivers
   // (was two queries per driver), with the very rules of missedInRow / drivingLimitReached.
@@ -86,8 +67,7 @@ export async function zoneDriverFacts(ex: Executor, zoneId: string, now: Date): 
   const items: DispatchDriverFacts[] = [];
   for (const row of rows) {
     const onTrip = row.online_status === "on_trip";
-    const o = offerOf.get(row.driver_id);
-    const perf = performanceFromCounts(since, Number(o?.all ?? 0), Number(o?.took ?? 0), cancelOf.get(row.driver_id) ?? 0, Number(row.rating_sum ?? 0), Number(row.rating_count ?? 0));
+    const perf = performanceFromCounts(counts.since, counts.of(row.driver_id), Number(row.rating_sum ?? 0), Number(row.rating_count ?? 0));
     items.push({
       driverId: row.driver_id,
       zoneId,

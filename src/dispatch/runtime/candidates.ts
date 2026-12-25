@@ -1,7 +1,7 @@
 import { overOwesLimit } from "../../drivers/owes.js";
 import { driversWithClashingBooking, driversWithCurrentTrip } from "../../reservations/service.js";
 import { driversAtDrivingLimit } from "../../drivers/drivingTime.js";
-import { PERFORMANCE, performanceFromCounts, scoreInputs } from "../../drivers/performance.js";
+import { performanceCounts, performanceFromCounts, scoreInputs } from "../../drivers/performance.js";
 import { TimerBusy } from "../../jobs/timers.js";
 import { sql } from "kysely";
 import { documentsExpiredFor } from "../../drivers/reminders.js";
@@ -295,7 +295,7 @@ export async function candidatesFrom(trx: Trx, trip: TripRow, now: Date, base: P
 const metaOf = (km: number) => ({ km, etaSeconds: Math.max(60, Math.round((km / PICKUP_KMH) * 3600)), meters: Math.round(km * 1000) });
 
 /** The per-driver checks of a round, each one query for all `drivers`. */
-async function roundFacts(trx: Trx, trip: TripRow, drivers: Array<{ driver_id: string; zone_ids: string[]; driving_since: Date | null; country: string | null; account_type: string | null; vehicle_id: string | null; km: number; moving: boolean; measured_at: Date }>, now: Date, onTrip: Set<string> = new Set()) {
+async function roundFacts(trx: Trx, trip: TripRow, drivers: Array<{ driver_id: string; zone_ids: string[]; driving_since: Date | null; country: string | null; account_type: string | null; vehicle_id: string | null; km: number; moving: boolean; measured_at: Date; lat: number; lng: number }>, now: Date, onTrip: Set<string> = new Set()) {
   const ids = drivers.map((d) => d.driver_id);
   const out = new Set<string>();
   const radarFull = new Set<string>();
@@ -316,7 +316,9 @@ async function roundFacts(trx: Trx, trip: TripRow, drivers: Array<{ driver_id: s
     for (const id of await driversWithCurrentTrip(trx, ids)) if (!onTrip.has(id)) out.add(id);
     // Job 1 (fix plan R10): a driver holding a booked ride gets no live ride that would clash with it.
     const etaOf = new Map(drivers.map((d) => [d.driver_id, metaOf(d.km).etaSeconds]));
-    for (const id of await driversWithClashingBooking(trx, trip, ids, (id) => etaOf.get(id) ?? 0, now)) out.add(id);
+    // W1-12 (v0.18.289): and, close to that booked pickup, only a ride that leads toward it, seen from his last position.
+    const at = new Map(drivers.map((d) => [d.driver_id, { lat: d.lat, lng: d.lng }]));
+    for (const id of await driversWithClashingBooking(trx, trip, ids, (id) => etaOf.get(id) ?? 0, now, (id) => at.get(id))) out.add(id);
     // Deep fix 2026-11-02 (g1-g3 H1, checker MED 8): no offer while one of his REQUIRED papers, or of the car he drives,
     // is past its end date — the very rule of the offline sweep. Only drivers with such a paper at all are checked one by one.
     const left = drivers.filter((d) => !out.has(d.driver_id));
@@ -334,19 +336,11 @@ async function roundFacts(trx: Trx, trip: TripRow, drivers: Array<{ driver_id: s
     for (const id of await driversAtDrivingLimit(trx, drivers.filter((d) => !out.has(d.driver_id)), now)) out.add(id);
   }
   // Score numbers (contract.json#driverHome.performance), as driverPerformance, for all drivers at once.
-  const since = new Date(now.getTime() - PERFORMANCE.windowDays * 24 * 3600_000);
-  const free = ids.filter((id) => !out.has(id));
-  const offers = free.length ? await trx.selectFrom("offers").select(["driver_id", sql<string>`count(*) FILTER (WHERE status = 'claimed')`.as("took"), sql<string>`count(*) FILTER (WHERE status = 'claimed' OR (status IN ('declined', 'expired') AND NOT driver_on_trip))`.as("all")]).where("driver_id", "in", free).where("kind", "in", ["exclusive", "assigned"]).where("sent_at", ">", since).where("sent_at", "<=", now).groupBy("driver_id").execute() : [];
-  const cancels = free.length ? await trx.selectFrom("driver_cancels").select(["driver_id", (eb) => eb.fn.countAll<string>().as("n")]).where("driver_id", "in", free).where("at", ">", since).where("at", "<=", now).groupBy("driver_id").execute() : [];
-  const offerOf = new Map(offers.map((o) => [o.driver_id, o]));
-  const cancelOf = new Map(cancels.map((c) => [c.driver_id, Number(c.n)]));
+  const counts = await performanceCounts(trx, ids.filter((id) => !out.has(id)), now);
   return {
     free: (id: string) => !out.has(id),
     radarFull: (id: string) => radarFull.has(id),
-    score: (id: string, ratingSum: number | string | null, ratingCount: number | string | null) => {
-      const o = offerOf.get(id);
-      return scoreInputs(performanceFromCounts(since, Number(o?.all ?? 0), Number(o?.took ?? 0), cancelOf.get(id) ?? 0, Number(ratingSum ?? 0), Number(ratingCount ?? 0)));
-    },
+    score: (id: string, ratingSum: number | string | null, ratingCount: number | string | null) => scoreInputs(performanceFromCounts(counts.since, counts.of(id), Number(ratingSum ?? 0), Number(ratingCount ?? 0))),
   };
 }
 
