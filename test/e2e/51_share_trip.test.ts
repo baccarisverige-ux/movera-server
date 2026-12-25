@@ -7,6 +7,7 @@ import { CLEANUP_TRIP_SHARES, HOUSEKEEPING_KINDS, housekeepingHandlers } from ".
 import { TimerWorker } from "../../src/jobs/timers.js";
 import { TEST_PHONES } from "../../src/auth/testPhones.js";
 import { HIDE_NEAR_DROPOFF_METERS, HIDE_NEAR_STOP_METERS, mayShowPosition, shareKey, shareToken } from "../../src/safety/tripShare.js";
+import { haversineKm } from "../../src/maps/routing.js";
 import { bookAndAccept, drive, newKey, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "./harness.js";
 
 /**
@@ -55,6 +56,15 @@ const page = (token: string, options?: Parameters<typeof read>[1]) => read(`/s/$
 const share = (who: Rider, tripId: string, key?: string) => who.post(`/rider/trips/${tripId}/share`, {}, key);
 const stop = (who: Rider, tripId: string) => who.send("DELETE", `/rider/trips/${tripId}/share`);
 const tokenOf = (url: string) => /\/s\/([A-Za-z0-9_-]{22})$/.exec(url)![1]!;
+/** Owner 2026-12-26: the car is shown 100 to 200 m behind where it is, and its own place is nowhere in the answer. */
+const shownBehind = (text: string, position: Json | null, car: { lat: number; lng: number }): void => {
+  expect(position).toMatchObject({ lat: expect.any(Number), lng: expect.any(Number), at: expect.any(String) });
+  const metres = haversineKm(position as unknown as { lat: number; lng: number }, car) * 1000;
+  expect(metres).toBeGreaterThanOrEqual(100);
+  expect(metres).toBeLessThanOrEqual(200);
+  expect(text).not.toContain(String(car.lat));
+  expect(text).not.toContain(String(car.lng));
+};
 const ENDED = { state: "ended", reason: "share_ended" };
 
 async function sharedTrip(): Promise<{ tripId: string; token: string; link: Json }> {
@@ -103,7 +113,8 @@ describe("S10 privacy: the public answer is a fixed allow-list", () => {
     expect(Object.keys(body["position"]).sort()).toEqual(["at", "lat", "lng"]);
     if (body["eta"] !== null) expect(Object.keys(body["eta"]).sort()).toEqual(["arriveAround", "minutes", "target"]);
     const mine = await rider.trip(tripId);
-    expect(body).toMatchObject({ state: "live", phase: "on_trip", refreshSeconds: 20, car: { plate: mine["driver"]["vehicle"]["plate"], make: mine["driver"]["vehicle"]["make"] }, position: { lat: PLACES.odenplan.lat, lng: PLACES.odenplan.lng } });
+    expect(body).toMatchObject({ state: "live", phase: "on_trip", refreshSeconds: 20, car: { plate: mine["driver"]["vehicle"]["plate"], make: mine["driver"]["vehicle"]["make"] } });
+    shownBehind(res.body, body["position"], PLACES.odenplan);
     const text = res.body;
     for (const word of await forbiddenOf(tripId, link)) expect(text, `the public JSON carries ${word}`).not.toContain(word);
     for (const key of ["phone", "name", "firstName", "address", "pickup", "dropoff", "destination", "stops", "fare", "price", "payment", "rating", "photo", "riderId", "driverId", "tripId", "zoneId", "shareId"]) {
@@ -117,7 +128,7 @@ describe("S10 privacy: the public answer is a fixed allow-list", () => {
     expect(res.headers["x-content-type-options"]).toBe("nosniff");
   });
 
-  it("HTML: the same allow-list; no script, reload every 20 s, noindex / no-store, no preview tags with trip data, a Maps link for the car", async () => {
+  it("HTML: the same allow-list; complete without script, renewed every 20 s, noindex / no-store, no preview tags with trip data, a Maps link for the car", async () => {
     const { tripId, token, link } = await sharedTrip();
     await drive(a, tripId, "in_trip");
     await a.moveTo(PLACES.odenplan);
@@ -127,13 +138,15 @@ describe("S10 privacy: the public answer is a fixed allow-list", () => {
     const html = res.body;
     const mine = await rider.trip(tripId);
     expect(html).toContain(mine["driver"]["vehicle"]["plate"]);
-    expect(html).toContain("On the trip");
-    expect(html).toContain(`href="https://maps.google.com/?q=${PLACES.odenplan.lat},${PLACES.odenplan.lng}"`);
+    expect(html).toContain("Ride in progress");
+    const at = ((await json(token)).json() as Json)["position"];
+    expect(html).toContain(`href="https://maps.google.com/?q=${at.lat},${at.lng}"`);
+    shownBehind(html, at, PLACES.odenplan);
     expect(html).toContain('<meta http-equiv="refresh" content="20">');
     expect(html).toContain('<meta name="robots" content="noindex, nofollow">');
     for (const word of await forbiddenOf(tripId, link)) expect(html, `the page carries ${word}`).not.toContain(word);
     expect(html).not.toMatch(/\+\d{6,}/);
-    expect(html.toLowerCase()).not.toMatch(/<script|javascript:|onload=|onclick=|<iframe|<img|<form/);
+    expect(html.toLowerCase()).not.toMatch(/<script(?! nonce=)|javascript:| onload=| onclick=|<iframe|<img|<form/);
     // Link previews: no Open Graph / Twitter tags at all, and the title is the fixed text only.
     expect(html).not.toMatch(/og:|twitter:|<meta name="description"/);
     expect(/<title>([^<]*)<\/title>/.exec(html)![1]).toBe("Movera · Shared trip");
@@ -142,7 +155,7 @@ describe("S10 privacy: the public answer is a fixed allow-list", () => {
     expect(res.headers["referrer-policy"]).toBe("no-referrer");
     expect(res.headers["x-robots-tag"]).toBe("noindex, nofollow");
     expect(res.headers["x-content-type-options"]).toBe("nosniff");
-    expect(res.headers["content-security-policy"]).toBe("default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+    expect(res.headers["content-security-policy"]).toMatch(/^default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; script-src 'nonce-[A-Za-z0-9+/=_-]+'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'$/);
   });
 
   it("HTML: every value is escaped (the plate and the car model are typed by drivers), and the language follows Accept-Language, else the zone's country", async () => {
@@ -177,7 +190,7 @@ describe("S10 privacy: the public answer is a fixed allow-list", () => {
     expect(body["phase"]).toBe("on_trip");
     expect(body["eta"]).toMatchObject({ target: "dropoff" });
     const html = (await page(token, { headers: { "accept-language": "en" } })).body;
-    expect(html).toContain("On the trip");
+    expect(html).toContain("Ride in progress");
     expect(html).toMatch(/Arriving in about \d+ min/);
     expect(html).not.toContain(PLACES.medborgar.address);
   });
@@ -263,13 +276,15 @@ describe("S10 round 3: owner answers Q-A and Q-B (decisions/driver-g14.md, 19:32
     await a.moveTo(PLACES.nearSergels);
     await hidden(token, PLACES.nearSergels, "On the way to pick up");
     await drive(a, tripId, "arrived");
-    expect((await hidden(token, PLACES.sergels, "The car is waiting at the pickup")).body["phase"]).toBe("at_pickup");
+    expect((await hidden(token, PLACES.sergels, "The car is waiting")).body["phase"]).toBe("at_pickup");
     // The rider is in the car: the car's spot is shown.
     await drive(a, tripId, "rider_onboard");
     await a.moveTo(PLACES.odenplan);
     const res = await json(token);
-    expect(res.json()).toMatchObject({ phase: "on_trip", position: { lat: PLACES.odenplan.lat, lng: PLACES.odenplan.lng } });
-    expect((await page(token)).body).toContain(`href="https://maps.google.com/?q=${PLACES.odenplan.lat},${PLACES.odenplan.lng}"`);
+    const at = (res.json() as Json)["position"];
+    expect((res.json() as Json)["phase"]).toBe("on_trip");
+    shownBehind(res.body, at, PLACES.odenplan);
+    expect((await page(token)).body).toContain(`href="https://maps.google.com/?q=${at.lat},${at.lng}"`);
   });
 
   it("Q-B 'Hide last 500 m': within about 500 m of the drop-off the position and the Maps link are hidden, only 'Arriving in about N min'; the drop-off and the distance are never sent", async () => {
@@ -280,12 +295,14 @@ describe("S10 round 3: owner answers Q-A and Q-B (decisions/driver-g14.md, 19:32
     const far = { lat: 59.3208, lng: 18.0735 };
     await a.moveTo(far);
     await sim.advance(35);
-    expect((await json(token)).json()).toMatchObject({ phase: "on_trip", position: { lat: far.lat, lng: far.lng } });
+    const shown = await json(token);
+    expect((shown.json() as Json)["phase"]).toBe("on_trip");
+    shownBehind(shown.body, (shown.json() as Json)["position"], far);
     // About 400 m from it: hidden.
     const near = { lat: 59.3179, lng: 18.0735 };
     await a.moveTo(near);
     await sim.advance(35);
-    const { body, html } = await hidden(token, near, "On the trip");
+    const { body, html } = await hidden(token, near, "Ride in progress");
     expect(body["phase"]).toBe("on_trip");
     expect(body["eta"]).toMatchObject({ target: "dropoff", minutes: expect.any(Number) });
     expect(html).toMatch(/Arriving in about \d+ min/);
@@ -297,7 +314,8 @@ describe("S10 round 3: owner answers Q-A and Q-B (decisions/driver-g14.md, 19:32
     expect((await page(token)).body).not.toContain("maps.google.com");
     // Back outside the 500 m: shown again (the rule is the distance, nothing is remembered).
     await a.moveTo(far);
-    expect(((await json(token)).json() as Json)["position"]).toEqual({ lat: far.lat, lng: far.lng, at: expect.any(String) });
+    const again = await json(token);
+    shownBehind(again.body, (again.json() as Json)["position"], far);
   });
 });
 
@@ -310,7 +328,9 @@ describe("S10 round 3b: the same 500 m hide around every middle stop (session de
     const car = PLACES.odenplan; // about 3 km from the drop-off
     await a.moveTo(car);
     const shown = async () => {
-      expect((await json(token)).json()).toMatchObject({ phase: "on_trip", position: { lat: car.lat, lng: car.lng } });
+      const res = await json(token);
+      expect((res.json() as Json)["phase"]).toBe("on_trip");
+      shownBehind(res.body, (res.json() as Json)["position"], car);
       expect((await page(token)).body).toContain("maps.google.com");
     };
     const hiddenNow = async () => {
@@ -327,7 +347,7 @@ describe("S10 round 3b: the same 500 m hide around every middle stop (session de
         expect(text).not.toMatch(/"stops?":|distance|met(er|re)s/i);
       }
       expect(html).not.toContain("maps.google.com");
-      expect(html).toContain("On the trip");
+      expect(html).toContain("Ride in progress");
     };
     await shown();
     // A stop about 400 m north of the car: hidden. (A second stop far away does not help.)
@@ -363,14 +383,16 @@ describe("S10 round 3c: the pickup is a hide zone too (Q-D, session decision und
         expect(text).not.toMatch(/"pickup":|distance|met(er|re)s/i);
       }
       expect(html).not.toContain("maps.google.com");
-      expect(html).toContain("On the trip");
+      expect(html).toContain("Ride in progress");
     }
     await drive(a, tripId, "in_trip");
     await a.moveTo(PLACES.nearSergels);
     expect(((await json(token)).json() as Json)["position"]).toBeNull();
     // About 1 km from the pickup (and 3 km from the drop-off): shown.
     await a.moveTo(PLACES.odenplan);
-    expect((await json(token)).json()).toMatchObject({ phase: "on_trip", position: { lat: PLACES.odenplan.lat, lng: PLACES.odenplan.lng } });
+    const res = await json(token);
+    expect((res.json() as Json)["phase"]).toBe("on_trip");
+    shownBehind(res.body, (res.json() as Json)["position"], PLACES.odenplan);
     expect((await page(token)).body).toContain("maps.google.com");
   });
 
