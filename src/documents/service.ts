@@ -472,7 +472,7 @@ export async function adminDocumentFile(trx: Trx, key: DocumentKey, who: { subje
  * document or its renewal, written in the audit with the version) must be of the item he approves, at its version now.
  * A file the driver sent after it was opened (an upload moves the version) is refused: 409 version_mismatch with the
  * document as it is now, nothing approved; the admin opens it again. A 2 (owner 2026-12-25, v0.18.297,
- * contract.json#driverOnboarding.approveAfterOpening): an admin who never opened it, or whose opening has no version in
+ * contract.json#driverOnboarding.documents.approveAfterOpening): an admin who never opened it, or whose opening has no version in
  * the audit (before R4 / R5), is refused too: 409 conflict, reason not_opened. The review body carries no version
  * (contract: Document has no version, Idempotency-Key only); the audit is what counts.
  */
