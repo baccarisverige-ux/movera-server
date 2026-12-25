@@ -26,7 +26,7 @@ import { DISPATCH, dispatchKm } from "../dispatch/engine.js";
 import { commissionOf } from "../rules/commission.js";
 import { TERMINAL } from "../rules/transitions.js";
 import { startSearch, stopBookedNoDriver, stopSearch } from "../dispatch/runtime.js";
-import { driverTimes, freeByTime, leaveAtOf, planOf, reservationSettings, rideTypeOf, windowError, type Plan, type ReservationSettings, type RideTypeKey } from "./plan.js";
+import { driverTimes, freeByTime, headsToward, leaveAtOf, planOf, reservationSettings, rideTypeOf, windowError, type Plan, type ReservationSettings, type RideTypeKey } from "./plan.js";
 import { pokeAlerts } from "../alerts/detector.js";
 import { bookedNotStarted, cancelForBlockedRider, riderIsBlocked, tellBlockedRider } from "./blockedRider.js";
 import { BOOKED_LATE_REASON, takeBackDecision } from "./takeBack.js";
@@ -137,21 +137,33 @@ export async function driversWithCurrentTrip(ex: Executor, driverIds: string[]):
  * Job 1 (fix plan R10, ledger L10): the drivers of `driverIds` for whom a live ride starting now clashes with a booked
  * ride they hold — the same smart gap as the booking list (rideTypes.normal.spareMin), always (owner Q3): the live ride
  * [now, now + drive to pickup + trip + spareMin] overlaps the booked [scheduledAt, scheduledAt + trip + spareMin].
+ *
+ * W1-12 (v0.18.289, contract.json#bookLater.driver.towardPickup): with `positionOf` (a round picking drivers) also the
+ * drivers within towardPickupBeforeMin of their next booked pickup for whom this drop-off does not lead toward it. The
+ * same one query; only the booked pickup is read with it. An accept of an offer he already has does not ask this.
  */
-export async function driversWithClashingBooking(ex: Executor, trip: TripRow, driverIds: string[], pickupSecondsOf: (driverId: string) => number, now: Date): Promise<Set<string>> {
+export async function driversWithClashingBooking(ex: Executor, trip: TripRow, driverIds: string[], pickupSecondsOf: (driverId: string) => number, now: Date, positionOf?: (driverId: string) => { lat: number; lng: number } | undefined): Promise<Set<string>> {
   if (driverIds.length === 0) return new Set();
   const s = await settingsFor(ex, trip.zone_id);
   // Owner Q3 2026-11-04: ALWAYS, whatever hideClashing says (that switch is only about the Scheduled rides list).
-  const held = await ex.selectFrom("trips").select(["driver_id", "scheduled_at", "duration_seconds"]).where("driver_id", "in", driverIds).where("kind", "=", "scheduled").where("status", "=", "accepted").where("trip_id", "!=", trip.trip_id).execute();
+  const held = await ex.selectFrom("trips").select(["driver_id", "scheduled_at", "duration_seconds", "pickup"]).where("driver_id", "in", driverIds).where("kind", "=", "scheduled").where("status", "=", "accepted").where("trip_id", "!=", trip.trip_id).execute();
   const spare = s.rideTypes.normal.spareMin * 60_000;
   const out = new Set<string>();
+  const next = new Map<string, { at: number; pickup: { lat: number; lng: number } }>();
   for (const h of held) {
     if (!h.scheduled_at || !h.driver_id) continue;
+    if (h.scheduled_at.getTime() < (next.get(h.driver_id)?.at ?? Infinity)) next.set(h.driver_id, { at: h.scheduled_at.getTime(), pickup: h.pickup as { lat: number; lng: number } });
     const a0 = now.getTime();
     const a1 = a0 + (pickupSecondsOf(h.driver_id) + (trip.duration_seconds ?? 0)) * 1000 + spare;
     const b0 = h.scheduled_at.getTime();
     const b1 = b0 + (h.duration_seconds ?? 0) * 1000 + spare;
     if (a0 < b1 && b0 < a1) out.add(h.driver_id);
+  }
+  if (positionOf && s.towardPickup) {
+    for (const [driverId, booked] of next) {
+      const from = positionOf(driverId);
+      if (from && now.getTime() > booked.at - s.towardPickupBeforeMin * 60_000 && !headsToward(from, trip.dropoff as { lat: number; lng: number }, booked.pickup)) out.add(driverId);
+    }
   }
   return out;
 }
