@@ -8,6 +8,7 @@ import { lockTrip } from "../db/tripLog.js";
 import { openIncident, openOf } from "../safety/incidents.js";
 import { isAdminRole, permissionsOf } from "../admin/permissions.js";
 import { AUTO_DEFAULTS, checkAutoMessages, type AutoMessage, SILENCES } from "./autoList.js";
+import { holderDetails, type Staff } from "./access.js";
 import { CLAIM_OVER, givenTo, leftBy, SUPPORT_FALLBACK_COUNTRY } from "./claims.js";
 import { riderBlocked } from "../riders/moderation.js";
 
@@ -224,7 +225,7 @@ async function personsOf(ex: Executor, rows: readonly DeskRow[], now: Date): Pro
   return (r) => people.get(r.rider_id ?? r.driver_id ?? "");
 }
 
-export async function deskExtras(ex: Executor, rows: readonly DeskRow[], now: Date): Promise<Map<string, Record<string, unknown>>> {
+export async function deskExtras(ex: Executor, rows: readonly DeskRow[], now: Date, staff: ReadonlyMap<string, Staff>): Promise<Map<string, Record<string, unknown>>> {
   const zoneIds = [...new Set(rows.map((r) => r.zone_id).filter((z): z is string => Boolean(z)))];
   const zones = zoneIds.length ? await ex.selectFrom("zones").select(["zone_id", "country"]).where("zone_id", "in", zoneIds).execute() : [];
   const countryOf = new Map(zones.map((z) => [z.zone_id, z.country as string | null]));
@@ -232,7 +233,7 @@ export async function deskExtras(ex: Executor, rows: readonly DeskRow[], now: Da
   const limitsCountry = (r: DeskRow) => (r.zone_id ? countryOf.get(r.zone_id) : null) ?? r.country ?? SUPPORT_FALLBACK_COUNTRY;
   const settings = new Map<string, SupportSettings>();
   for (const c of new Set(rows.map(limitsCountry))) settings.set(c, await settingsOf(ex, c));
-  const adminIds = [...new Set(rows.flatMap((r) => [r.assigned_admin_id, r.left_by, ...(r.worked_by ?? [])]).filter((a): a is string => Boolean(a)))];
+  const adminIds = [...new Set(rows.flatMap((r) => [r.assigned_admin_id, r.left_by, r.solved_by, ...(staff.get(r.ticket_id)?.had ?? [])]).filter((a): a is string => Boolean(a)))];
   const admins = adminIds.length ? await ex.selectFrom("admins").select(["admin_id", "first_name as name"]).where("admin_id", "in", adminIds).execute() : [];
   const nameOf = new Map(admins.map((a) => [a.admin_id, a.name]));
   const personOf = await personsOf(ex, rows, now);
@@ -246,7 +247,7 @@ export async function deskExtras(ex: Executor, rows: readonly DeskRow[], now: Da
     // v0.18.188 (contract.json#deletionFollowUp.deadline): only account_deletion tickets carry the follow-up deadline.
     const followUpDue = r.category === DELETION_CATEGORY ? new Date(r.created_at.getTime() + s.deletionFollowUpDays * 86_400_000) : null;
     const person = personOf(r);
-    const before = (r.worked_by ?? []).filter((a) => a !== r.assigned_admin_id).map((a) => nameOf.get(a)).filter((n): n is string => Boolean(n));
+    const before = (staff.get(r.ticket_id)?.had ?? []).filter((a) => a !== r.assigned_admin_id).map((a) => nameOf.get(a)).filter((n): n is string => Boolean(n));
     out.set(r.ticket_id, {
       // v0.18.231 (contract.json#supportDesk.adminState).
       ...(person === "erased" ? { personErased: true } : person ? { person } : {}),
@@ -257,6 +258,8 @@ export async function deskExtras(ex: Executor, rows: readonly DeskRow[], now: Da
       ...(r.assigned_admin_id ? { assignedTo: { adminId: r.assigned_admin_id, ...(nameOf.get(r.assigned_admin_id!) ? { name: nameOf.get(r.assigned_admin_id!) } : {}) } } : {}),
       ...(r.solved_by ? { solvedBy: r.solved_by } : {}),
       ...(r.solved_at ? { solvedAt: r.solved_at.toISOString() } : {}),
+      // v0.18.308 (contract.json#supportDesk.history.endedBy): {} = it ended before this was stored.
+      ...(done ? { endedBy: { ...(r.solved_by && nameOf.get(r.solved_by) ? { adminFirstName: nameOf.get(r.solved_by) } : {}), ...(r.solved_at ? { at: r.solved_at.toISOString() } : {}) } } : {}),
       ...(r.incident_id ? { incidentId: r.incident_id } : {}),
       ...(r.first_reply_at ? { firstReplyAt: r.first_reply_at.toISOString() } : {}),
       ...(r.waiting_since ? { waitingSince: r.waiting_since.toISOString() } : {}),
@@ -353,14 +356,14 @@ export async function claim(trx: Trx, who: Principal, row: Row, now: Date) {
   // v0.18.231 (autoFree, before: "Never"): a claim stays until the ticket is solved, handed over, left or freed.
   const other = row.assigned_admin_id && row.assigned_admin_id !== who.subjectId ? row.assigned_admin_id : null;
   // Owner 2026-11-03: a Super admin can take over a ticket another admin claimed (audited); nobody else.
-  if (other && who.role !== "super") throw new ApiError("conflict", "Another admin works on this ticket.", { reason: "ticket_claimed" });
+  if (other && who.role !== "super") throw new ApiError("conflict", "Another admin works on this ticket.", { reason: "ticket_claimed", details: await holderDetails(trx, other) });
   await trx.updateTable("support_tickets").set({ ...givenTo(who.subjectId, now, row), updated_at: now }).where("ticket_id", "=", row.ticket_id).execute();
   await audit(trx, { adminId: who.subjectId, action: other ? "ticket.takeover" : "ticket.claim", targetType: "ticket", targetId: row.ticket_id, zoneId: row.zone_id, detail: other ? { from: other } : {}, at: now });
 }
 
 /** Owner 2026-11-02 "Leave ticket": the admin who works on it gives it back to the queue, not finished. */
 export async function leave(trx: Trx, who: Principal, row: Row, now: Date) {
-  if (row.assigned_admin_id !== who.subjectId) throw new ApiError("conflict", "Only the admin who works on this ticket can leave it.", { reason: "ticket_not_yours" });
+  if (row.assigned_admin_id !== who.subjectId) throw new ApiError("conflict", "Only the admin who works on this ticket can leave it.", { reason: "ticket_not_yours", ...(row.assigned_admin_id ? { details: await holderDetails(trx, row.assigned_admin_id) } : {}) });
   await trx.updateTable("support_tickets").set({ ...leftBy(who.subjectId, "left", now), updated_at: now }).where("ticket_id", "=", row.ticket_id).execute();
   await audit(trx, { adminId: who.subjectId, action: "ticket.leave", targetType: "ticket", targetId: row.ticket_id, zoneId: row.zone_id, detail: {}, at: now });
 }

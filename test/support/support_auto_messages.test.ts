@@ -269,7 +269,9 @@ describe("finish", () => {
     const audit = await sim.db.selectFrom("admin_audit").select("detail").where("target_id", "=", id).where("action", "=", "ticket.finish").execute();
     expect(audit).toHaveLength(1);
     expect(JSON.stringify(audit)).not.toContain("money");
-    await bo.post(`/admin/tickets/${id}/reopen`, { reason: "Again" });
+    // 0.18.308: who took part reopens it; then it is free for a colleague.
+    expect((await bo.post(`/admin/tickets/${id}/reopen`, { reason: "Again" })).status).toBe(403);
+    expect((await anna.post(`/admin/tickets/${id}/reopen`, { reason: "Again" })).status).toBe(200);
     expect((await bo.post(`/admin/tickets/${id}/finish`, {})).status).toBe(200);
     expect(await autos(id)).toEqual(["rider", "support_joined", "support", "finished", "finished"]);
     expect(await pushes(id)).toBe(2);

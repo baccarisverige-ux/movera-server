@@ -15,6 +15,8 @@ import { CLAIM_OVER, givenTo } from "./claims.js";
 import { pokeAlerts } from "../alerts/detector.js";
 import { pushSupportAnswer } from "./answerPush.js";
 import { greet, sendAuto, unreadForPerson } from "./autoMessages.js";
+import { assertMayOpen, holderDetails, mayOpen, type Staff, staffOf } from "./access.js";
+import { historyOf } from "./history.js";
 import { join } from "./joined.js";
 import { moveraNotice } from "./moveraMessage.js";
 import { countsPerSide, isNewestCursor, lastWordsOf, messageRows, type MessageRow, newestPage, type PersonKind, ridesOf, SAFETY_TOPICS, type Stage, stageOf } from "./inbox.js";
@@ -213,6 +215,7 @@ export async function openTicket(trx: Trx, who: Who, body: { tripId?: string; ca
     .returningAll()
     .executeTakeFirstOrThrow();
   await trx.insertInto("ticket_messages").values({ message_id: newId("tmg", now.getTime()), ticket_id: ticketId, sender: who.actor, admin_id: null, text: body.text, at: now }).execute();
+  if (assignee) await audit(trx, { adminId: null, action: "ticket.assign", targetType: "ticket", targetId: ticketId, zoneId, detail: { before: null, after: assignee, reason: "topic" }, at: now });
   await sendAuto(trx, row as TicketRow, "person_wrote", now);
   await desk.refreshWaiting(trx, ticketId);
   // v0.18.23: the "Support ticket waiting" admin alert at once.
@@ -349,7 +352,8 @@ export async function adminTickets(ex: Executor, who: Principal, input: { cursor
   // The page asked first; the count follows it (L78-S, listTotal.ts).
   const counting = firstPageTotal(ex, filtered, input);
   const { page, nextCursor } = await reading;
-  const extras = await desk.deskExtras(ex, page as TicketRow[], now);
+  const staff = await staffOf(ex, page as TicketRow[]);
+  const extras = await desk.deskExtras(ex, page as TicketRow[], now, staff);
   const words = await lastWordsOf(ex, page.map((r) => r.ticket_id));
   const rides = await ridesOf(ex, page.map((r) => r.trip_id));
   const counts = input.counts && !input.cursor ? await countsPerSide(forChips) : undefined;
@@ -357,9 +361,19 @@ export async function adminTickets(ex: Executor, who: Principal, input: { cursor
     const last = words.get(r.ticket_id);
     const trip = r.trip_id ? rides.get(r.trip_id) : undefined;
     // unreadCountForAdmin is above 0 exactly when unreadForAdmin is true: a ticket that is not open waits for nobody.
-    return ticketView(r as TicketRow, undefined, { extra: { ...extras.get(r.ticket_id), unreadCountForAdmin: r.waiting_since ? (last?.unanswered ?? 0) : 0, ...(trip ? { trip } : {}) }, last });
+    return staffView(who, r as TicketRow, staff, { extra: { ...extras.get(r.ticket_id), unreadCountForAdmin: r.waiting_since ? (last?.unanswered ?? 0) : 0, ...(trip ? { trip } : {}) }, last });
   });
   return withTotal({ items, nextCursor, ...(counts ? { counts } : {}) }, await totalAfterPage(counting));
+}
+
+/**
+ * v0.18.308 (contract.json#supportDesk.access): a ticket as this staff member may see it. One he may not open keeps who,
+ * what and who has it, and leaves out everything anybody wrote on it.
+ */
+function staffView(who: Principal, row: TicketRow, staff: ReadonlyMap<string, Staff>, parts: { messages?: MessageRow[]; last?: MessageRow | undefined; extra: Record<string, unknown> }) {
+  const canOpen = mayOpen(who, row, staff.get(row.ticket_id));
+  const extra = { ...parts.extra, canOpen };
+  return canOpen ? ticketView(row, parts.messages, { extra, last: parts.last }) : ticketView({ ...row, feedback_text: null }, undefined, { extra });
 }
 
 /** v0.18.112: the inbox cursor; a part-2 cursor is the old admin-list form, so a cursor made before 0.18.112 still reads. */
@@ -385,8 +399,18 @@ async function ticketForAdmin(ex: Executor, who: Principal, ticketId: string, lo
 
 export async function adminTicket(ex: Executor, who: Principal, ticketId: string, now: Date = new Date()) {
   const row = await ticketForAdmin(ex, who, ticketId);
-  const extras = await desk.deskExtras(ex, [row], now);
-  return ticketView(row, await messagesOf(ex, ticketId), { extra: extras.get(ticketId) });
+  await assertMayOpen(ex, who, row);
+  return afterCommand(ex, who, ticketId, now);
+}
+
+/** The answer of a command: the ticket, or its row in the list when it is now a colleague's (assign). */
+async function afterCommand(ex: Executor, who: Principal, ticketId: string, now: Date) {
+  const row = await ticketForAdmin(ex, who, ticketId);
+  const staff = await staffOf(ex, [row]);
+  const extra = (await desk.deskExtras(ex, [row], now, staff)).get(ticketId)!;
+  if (!mayOpen(who, row, staff.get(ticketId))) return staffView(who, row, staff, { extra });
+  const { history, endedBy } = await historyOf(ex, row);
+  return staffView(who, row, staff, { messages: await messagesOf(ex, ticketId), extra: { ...extra, history, ...("endedBy" in extra ? { endedBy: row.solved_at ? extra["endedBy"] : endedBy } : {}) } });
 }
 
 /** v0.18.15: Admin › Support claim | assign | topic | waiting | solve | reopen | case (contract.json#supportDesk.adminCommands). */
@@ -402,13 +426,15 @@ export type DeskCommand =
   | { verb: "case"; reason: string };
 
 /** Owner 2026-11-02 "Never" + "Leave ticket": a claimed ticket is the claimer's alone until he leaves or solves it. */
-function assertMine(who: Principal, row: TicketRow): void {
-  if (row.assigned_admin_id && row.assigned_admin_id !== who.subjectId) throw new ApiError("conflict", "Another admin works on this ticket.", { reason: "ticket_not_yours" });
+async function assertMine(ex: Executor, who: Principal, row: TicketRow): Promise<void> {
+  if (row.assigned_admin_id && row.assigned_admin_id !== who.subjectId) throw new ApiError("conflict", "Another admin works on this ticket.", { reason: "ticket_not_yours", details: await holderDetails(ex, row.assigned_admin_id) });
+  // v0.18.308: an ended one only by who may open it.
+  await assertMayOpen(ex, who, row);
 }
 
 export async function adminDeskCommand(trx: Trx, who: Principal, ticketId: string, command: DeskCommand, now: Date) {
   const row = await ticketForAdmin(trx, who, ticketId, true);
-  if (command.verb !== "claim" && command.verb !== "leave") assertMine(who, row);
+  if (command.verb !== "claim" && command.verb !== "leave") await assertMine(trx, who, row);
   const r = { ...row, country: row.country ?? null, assigned_admin_id: row.assigned_admin_id ?? null, incident_id: row.incident_id ?? null };
   switch (command.verb) {
     case "claim":
@@ -436,11 +462,18 @@ export async function adminDeskCommand(trx: Trx, who: Principal, ticketId: strin
       break;
     case "case": await desk.openCase(trx, who, r, command.reason, now); break;
   }
-  return adminTicket(trx, who, ticketId, now);
+  return afterCommand(trx, who, ticketId, now);
 }
 
-/** A staff member's answer on the ticket; just before it the line that he joined, and his first one here greets the person. */
+/**
+ * A staff member's answer on the ticket; just before it the line that he joined, and his first one here greets the person.
+ * v0.18.308: an answer to a free ticket takes it (the ticket's row is locked: of two at once the second is refused).
+ */
 async function writeAnswer(trx: Trx, who: Principal, row: TicketRow, text: string, now: Date): Promise<void> {
+  if (!row.assigned_admin_id) {
+    await trx.updateTable("support_tickets").set(givenTo(who.subjectId, now)).where("ticket_id", "=", row.ticket_id).execute();
+    await audit(trx, { adminId: who.subjectId, action: "ticket.claim", targetType: "ticket", targetId: row.ticket_id, zoneId: row.zone_id, detail: { by: "answer" }, at: now });
+  }
   await join(trx, row, who.subjectId, now);
   await greet(trx, row, who.subjectId, now);
   await trx.insertInto("ticket_messages").values({ message_id: newId("tmg", now.getTime()), ticket_id: row.ticket_id, sender: "support", admin_id: who.subjectId, text, at: now }).execute();
@@ -464,28 +497,30 @@ async function finishTicket(trx: Trx, who: Principal, row: TicketRow, text: stri
  */
 export async function adminReply(trx: Trx, who: Principal, ticketId: string, body: { text: string; status?: "pending" | "resolved" | "closed" }, now: Date) {
   const row = await ticketForAdmin(trx, who, ticketId, true);
-  assertMine(who, row);
+  await assertMine(trx, who, row);
   if (row.status === "closed") throw new ApiError("invalid_transition", "This ticket is closed.", { reason: "ticket_closed" });
   const status = body.status ?? "pending";
   await writeAnswer(trx, who, row, body.text, now);
-  await trx.updateTable("support_tickets").set({ status, ...(status === "resolved" ? { solved_by: who.subjectId, solved_at: now } : {}), ...(status === "pending" ? {} : CLAIM_OVER) }).where("ticket_id", "=", ticketId).execute();
+  await trx.updateTable("support_tickets").set({ status, ...(status !== "pending" ? { solved_by: who.subjectId, solved_at: now } : {}), ...(status === "pending" ? {} : CLAIM_OVER) }).where("ticket_id", "=", ticketId).execute();
   await desk.refreshWaiting(trx, ticketId);
   await audit(trx, { adminId: who.subjectId, action: "ticket.reply", targetType: "ticket", targetId: ticketId, zoneId: row.zone_id, detail: { status }, at: now });
   // v0.18.53 §75 (owner Q39): the answer pushes the ticket's owner at once (never for a case the person cannot see).
   // v0.18.202 (moveraSend.reply): on a movera ticket the answer is a movera_message.
   if (row.origin === "movera") await moveraNotice(trx, row, body.text, undefined, now);
   else await pushSupportAnswer(trx, row, now);
-  return adminTicket(trx, who, ticketId, now);
+  return afterCommand(trx, who, ticketId, now);
 }
 
 /** v0.18.202 step 3 fix 3 (moveraSend.close): close a Movera ticket without a message; no notice, no push. */
 export async function closeMoveraTicket(trx: Trx, who: Principal, ticketId: string, now: Date) {
   const row = await ticketForAdmin(trx, who, ticketId, true);
   if (row.origin !== "movera") throw new ApiError("invalid_transition", "Only a Movera ticket closes without an answer.", { reason: "not_movera_ticket" });
+  await assertMayOpen(trx, who, row);
   if (row.status !== "closed") {
-    await trx.updateTable("support_tickets").set({ status: "closed", updated_at: now, ...CLAIM_OVER }).where("ticket_id", "=", ticketId).execute();
+    // Who ended it stays who ended it: closing a solved one changes only its state.
+    await trx.updateTable("support_tickets").set({ status: "closed", ...(row.solved_at ? {} : { solved_by: who.subjectId, solved_at: now }), updated_at: now, ...CLAIM_OVER }).where("ticket_id", "=", ticketId).execute();
     await desk.refreshWaiting(trx, ticketId);
     await audit(trx, { adminId: who.subjectId, action: "ticket.close", targetType: "ticket", targetId: ticketId, zoneId: row.zone_id, detail: { before: row.status }, at: now });
   }
-  return adminTicket(trx, who, ticketId, now);
+  return afterCommand(trx, who, ticketId, now);
 }

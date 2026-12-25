@@ -15,6 +15,7 @@ const ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000);
 let database: TestDatabase;
 let app: FastifyInstance;
 let staff: { headers: Record<string, string> };
+let boss: { headers: Record<string, string> };
 let rider: string;
 let driver: string;
 
@@ -22,6 +23,7 @@ beforeAll(async () => {
   database = await freshDatabase();
   app = await testWorld(database.db, database.url, { now });
   staff = await adminSession(app, database.db, "support", { now });
+  boss = await adminSession(app, database.db, "super", { now });
   rider = await insertRider(database.db);
   driver = await insertDriver(database.db);
 });
@@ -215,7 +217,7 @@ describe("stage: new, ongoing, closed", () => {
     // The chips are counted under every other filter, not under the stage chosen.
     expect((await list("?counts=true&stage=new"))["counts"]).toEqual(page["counts"]);
     expect((await call(app, "GET", "/admin/tickets?stage=old", staff.headers)).statusCode).toBe(400);
-    for (const id of ["nobody", "held", "solved"]) expect((await call(app, "GET", `/admin/tickets/${id}`, staff.headers)).json().stage).toBe(stages(page)[id]);
+    for (const id of ["nobody", "held", "solved"]) expect((await call(app, "GET", `/admin/tickets/${id}`, boss.headers)).json().stage).toBe(stages(page)[id]);
   });
 });
 

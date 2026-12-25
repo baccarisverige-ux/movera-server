@@ -133,7 +133,9 @@ describe("(b) the automatic message `reopened`", () => {
 
   it("a case the person cannot see: nothing written, nobody told; {name} and minutes are refused", async () => {
     await sim.db.insertInto("support_tickets").values({ ticket_id: "tkt_hidden", opened_by: "admin", visible_to_person: false, rider_id: rider.id, driver_id: null, trip_id: null, zone_id: "Z001", country: "SE", category: "help", subject: "Hidden", priority: "normal", status: "resolved", created_at: sim.clock.now, updated_at: sim.clock.now, last_message_at: sim.clock.now }).execute();
-    expect((await staff.post("/admin/tickets/tkt_hidden/reopen", { reason: "look" })).status).toBe(200);
+    // 0.18.308: it ended with no staff member on it, so only a Super admin opens and reopens it.
+    expect((await staff.post("/admin/tickets/tkt_hidden/reopen", { reason: "look" })).status).toBe(403);
+    expect((await owner.post("/admin/tickets/tkt_hidden/reopen", { reason: "look" })).status).toBe(200);
     expect(await words("tkt_hidden")).toEqual([]);
     expect(await notices(rider.id, "tkt_hidden")).toEqual([]);
     expect((await save([{ id: "reopened", when: "reopened", on: true, text: { ...TEXT, sv: "Hej {name}" } }])).body).toMatchObject({ reason: "auto_message_name_not_allowed" });
