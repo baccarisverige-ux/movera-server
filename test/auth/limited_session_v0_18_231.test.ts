@@ -171,7 +171,8 @@ describe("sign-in with limitedSession", () => {
 describe("the server decides, on every request", () => {
   it("the closed list: every other rider route of the server is refused before it reads anything", async () => {
     // Read from the server and the contract, so a new route is refused until the contract opens it.
-    const ops = contractOps();
+    // Contract 0.18.312 (contract.json#payoutById): an admin call the contract copy does not list yet; remove it with the copy.
+    const ops = contractOps({ "GET /admin/payouts/:payoutId": { actors: ["admin"], permission: "finance.read" } });
     const open = new Set([...RULES.open, ...RULES.runningRide.open.filter((r) => !r.includes("{"))].map((r) => r.replace(/\{(\w+)\}/g, ":$1")));
     await rider.get("/rider/profile"); // a token older than 15 minutes is refreshed first, like the app
     await moderate("banned");
