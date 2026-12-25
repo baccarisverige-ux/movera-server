@@ -82,3 +82,32 @@ export async function pushSupportAnswer(ex: Executor, ticket: Ticket, now: Date)
     data: { ticketId: ticket.ticket_id, texts: SUPPORT_ANSWER_PUSH.texts },
   }, now);
 }
+
+/** Contract 0.18.299: the words of a reopened ticket's notice (PROPOSED sv, fr). */
+export const REOPENED_BODY: Texts = {
+  en: "Support opened your conversation again.",
+  sv: "Supporten har öppnat ditt ärende igen.",
+  fr: "L'assistance a rouvert votre conversation.",
+};
+
+/**
+ * Contract 0.18.299: staff reopened the ticket: its owner is told once, the way an answer is (the same kind, link and
+ * data.ticketId, so the apps read the ticket again): support_reply, or movera_message on a ticket Movera opened. The words
+ * do not say there is an answer; the staff member's reason is never sent. Never for a case the person cannot see.
+ */
+export async function pushReopened(ex: Executor, ticket: Ticket & { origin?: string }, now: Date): Promise<string | null> {
+  if (ticket.opened_by === "admin" && ticket.visible_to_person !== true) return null;
+  const to = personOf(ticket);
+  const language = await answerLanguage(ex, ticket);
+  if (to === null || language === null) return null;
+  return notify(ex, {
+    audience: to.audience,
+    subjectId: to.subjectId,
+    kind: ticket.origin === "movera" && to.audience === "driver" ? "movera_message" : SUPPORT_ANSWER_PUSH.kind,
+    title: STAFF_TITLE[language],
+    body: REOPENED_BODY[language],
+    deepLink: SUPPORT_ANSWER_PUSH.deepLink[to.audience].replace("{ticketId}", ticket.ticket_id),
+    bell: true,
+    data: { ticketId: ticket.ticket_id, texts: { title: STAFF_TITLE, body: REOPENED_BODY } },
+  }, now);
+}

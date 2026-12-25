@@ -13,7 +13,7 @@ import { permissionsOf, isAdminRole } from "../admin/permissions.js";
 import * as desk from "./desk.js";
 import { CLAIM_OVER, givenTo } from "./claims.js";
 import { pokeAlerts } from "../alerts/detector.js";
-import { pushSupportAnswer } from "./answerPush.js";
+import { pushSupportAnswer, pushReopened } from "./answerPush.js";
 import { greet, sendAuto, unreadForPerson } from "./autoMessages.js";
 import { moveraNotice } from "./moveraMessage.js";
 
@@ -65,11 +65,15 @@ type TicketRow = {
 type MessageRow = { message_id: string; sender: "rider" | "driver" | "support"; text: string; at: Date; n?: string; auto?: string | null; admin_name?: string | null; admin_first?: string | null };
 
 /** v0.18.15: `person` = the rider's / driver's own view (support names = first name only, QO-2); `extra` = admin desk fields. */
-export function ticketView(row: TicketRow, messages?: readonly MessageRow[], opts: { person?: boolean; unread?: boolean; extra?: Record<string, unknown> | undefined } = {}) {
+export function ticketView(row: TicketRow, messages?: readonly MessageRow[], opts: { person?: boolean; unread?: boolean; extra?: Record<string, unknown> | undefined; last?: MessageRow | undefined } = {}) {
   // v0.18.18 (owner "Real name from Team"): the first name set in Team; never an e-mail. The person's apps fall back
   // to the first word of the name only when it is not an e-mail (older accounts).
   // Checker LOW4: without a first name the apps show only "Movera Support" (no word of the old name).
   const nameOf = (m: MessageRow) => m.admin_first || undefined;
+  const messageView = (m: MessageRow) => {
+    const name = m.sender === "support" ? nameOf(m) : undefined;
+    return { messageId: m.message_id, from: m.sender, text: m.text, at: m.at.toISOString(), ...(m.auto ? { auto: m.auto } : {}), ...(name ? { adminName: name, ...(opts.person ? { supportName: name } : {}) } : {}) };
+  };
   return {
     ticketId: row.ticket_id,
     ...(row.trip_id ? { tripId: row.trip_id } : {}),
@@ -90,28 +94,39 @@ export function ticketView(row: TicketRow, messages?: readonly MessageRow[], opt
     ...(opts.person ? {} : { unreadForAdmin: row.waiting_since != null }),
     // v0.18.231 (personUnread): the person's own views only.
     ...(opts.unread === undefined ? {} : { unread: opts.unread }),
-    ...(messages
-      ? {
-          messages: messages.map((m) => {
-            const name = m.sender === "support" ? nameOf(m) : undefined;
-            return { messageId: m.message_id, from: m.sender, text: m.text, at: m.at.toISOString(), ...(m.auto ? { auto: m.auto } : {}), ...(name ? { adminName: name, ...(opts.person ? { supportName: name } : {}) } : {}) };
-          }),
-        }
-      : {}),
+    ...(messages ? { messages: messages.map(messageView) } : {}),
+    // v0.18.299: the staff list: the newest message, as one item of `messages`.
+    ...(opts.last ? { lastMessage: messageView(opts.last) } : {}),
     // v0.18.231: text is "" when the person gave only stars (older admins read it).
     ...(row.feedback_at ? { feedback: { ...(row.feedback_stars ? { stars: row.feedback_stars } : {}), text: row.feedback_text ?? "", at: row.feedback_at.toISOString() } } : {}),
     ...(opts.extra ?? {}),
   };
 }
 
-async function messagesOf(ex: Executor, ticketId: string): Promise<MessageRow[]> {
-  return ex
+const messageRows = (ex: Executor) =>
+  ex
     .selectFrom("ticket_messages")
     .leftJoin("admins", "admins.admin_id", "ticket_messages.admin_id")
-    .select(["ticket_messages.n", "ticket_messages.auto", "ticket_messages.message_id", "ticket_messages.sender", "ticket_messages.text", "ticket_messages.at", "admins.first_name as admin_first", "admins.name as admin_name"])
-    .where("ticket_messages.ticket_id", "=", ticketId)
-    .orderBy("ticket_messages.n")
+    .select(["ticket_messages.n", "ticket_messages.auto", "ticket_messages.message_id", "ticket_messages.sender", "ticket_messages.text", "ticket_messages.at", "admins.first_name as admin_first", "admins.name as admin_name"]);
+
+async function messagesOf(ex: Executor, ticketId: string): Promise<MessageRow[]> {
+  return messageRows(ex).where("ticket_messages.ticket_id", "=", ticketId).orderBy("ticket_messages.n").execute();
+}
+
+/**
+ * v0.18.299: the newest message of each of these tickets, in one question. Only what is written on the ticket: a private
+ * note or reason of the staff is in the audit log, never in ticket_messages.
+ */
+async function lastMessagesOf(ex: Executor, ticketIds: readonly string[]): Promise<Map<string, MessageRow>> {
+  if (ticketIds.length === 0) return new Map();
+  const rows = await messageRows(ex)
+    .select("ticket_messages.ticket_id")
+    .distinctOn("ticket_messages.ticket_id")
+    .where("ticket_messages.ticket_id", "in", [...ticketIds])
+    .orderBy("ticket_messages.ticket_id")
+    .orderBy("ticket_messages.n", "desc")
     .execute();
+  return new Map(rows.map((r) => [r.ticket_id, r]));
 }
 
 /** Plan job 19: how long the same ticket sent again (with another key) gives the first one back. */
@@ -347,7 +362,8 @@ export async function adminTickets(ex: Executor, who: Principal, input: { cursor
   const counting = firstPageTotal(ex, filtered, input);
   const { page, nextCursor } = await reading;
   const extras = await desk.deskExtras(ex, page as TicketRow[], now);
-  return withTotal({ items: page.map((r) => ticketView(r as TicketRow, undefined, { extra: extras.get(r.ticket_id) })), nextCursor }, await totalAfterPage(counting));
+  const last = await lastMessagesOf(ex, page.map((r) => r.ticket_id));
+  return withTotal({ items: page.map((r) => ticketView(r as TicketRow, undefined, { extra: extras.get(r.ticket_id), last: last.get(r.ticket_id) })), nextCursor }, await totalAfterPage(counting));
 }
 
 /** v0.18.112: the inbox cursor; a part-2 cursor is the old admin-list form, so a cursor made before 0.18.112 still reads. */
@@ -410,7 +426,12 @@ export async function adminDeskCommand(trx: Trx, who: Principal, ticketId: strin
     case "waiting": await desk.setWaiting(trx, who, r, command.waiting, now); break;
     case "solve": await desk.solve(trx, who, r, command.note, now); break;
     // v0.18.202 (moveraSend.reopen): an open or pending movera ticket: nothing to do.
-    case "reopen": if (!(row.origin === "movera" && (row.status === "open" || row.status === "pending"))) await desk.reopen(trx, who, r, command.reason, now); break;
+    case "reopen":
+      if (row.origin === "movera" && (row.status === "open" || row.status === "pending")) break;
+      await desk.reopen(trx, who, r, command.reason, now);
+      // v0.18.299: the person hears of it as of an answer, so an open app reads the ticket again.
+      await pushReopened(trx, row, now);
+      break;
     case "case": await desk.openCase(trx, who, r, command.reason, now); break;
   }
   return adminTicket(trx, who, ticketId, now);
