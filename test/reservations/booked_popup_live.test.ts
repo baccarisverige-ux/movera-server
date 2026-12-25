@@ -108,3 +108,43 @@ describe("the booked ride pop-up reaches every open driver app live", () => {
     stream.close();
   });
 });
+
+describe("a booked ride opened to all drivers reaches every open driver app live", () => {
+  // listTo rating with a floor of 5: the driver below it does not see the ride until it is opened to all.
+  const rated = async () => {
+    await sim.db.updateTable("drivers").set({ rating_sum: 40, rating_count: 10 }).where("driver_id", "=", quiet.id).execute();
+    await sim.db.updateTable("drivers").set({ rating_sum: 50, rating_count: 10 }).where("driver_id", "=", told.id).execute();
+  };
+  for (const noticeOn of [true, false]) {
+    it(`a driver who did not see the ride gets one live signal and then sees it (notice ${noticeOn ? "on" : "off"})`, async () => {
+      await rated();
+      await setReservations({ listTo: "rating", listMinRating: 5, listOpenAll: true, listOpenAllAfterMin: 15, homePopup: false, noticeOn });
+      const stream = await sim.stream("/driver/config/stream?zoneId=Z001", quiet.token);
+      const tripId = await book();
+      await settle();
+      const before = hints(stream, tripId);
+      const was = await row(tripId);
+      expect(await popupOf(quiet, tripId), "not in his list yet").toBeUndefined();
+      await sim.advance(15 * 60 + 5);
+      await settle();
+      expect(await popupOf(quiet, tripId), "in his list now").toBe(false);
+      expect(hints(stream, tripId) - before, "live signals when it is opened").toBe(1);
+      expect(await row(tripId)).toEqual(was);
+      stream.close();
+    });
+  }
+
+  it("a ride already taken is not opened and sends no signal", async () => {
+    await rated();
+    await setReservations({ listTo: "rating", listMinRating: 5, listOpenAll: true, listOpenAllAfterMin: 15, homePopup: false });
+    const tripId = await book();
+    expect((await told.post(`/driver/reservations/${tripId}/accept`, {})).status).toBe(200);
+    const stream = await sim.stream("/driver/config/stream?zoneId=Z001", quiet.token);
+    await settle();
+    const before = hints(stream, tripId);
+    await sim.advance(15 * 60 + 5);
+    await settle();
+    expect(hints(stream, tripId) - before).toBe(0);
+    stream.close();
+  });
+});

@@ -410,6 +410,14 @@ async function sendNotice(trx: Trx, trip: TripRow, s: ReservationSettings, kind:
   return trx.selectFrom("trips").selectAll().where("trip_id", "=", trip.trip_id).executeTakeFirstOrThrow();
 }
 
+/**
+ * The booked ride's lists changed at its own time (Home pop-up, opened to all): every driver app of the zone reads its
+ * list again (contract.json#driverReservationsLive). The push goes only to the picked drivers. Same trip version.
+ */
+async function tellDriverLists(trx: Trx, trip: TripRow, now: Date): Promise<void> {
+  await appendTripEvent(trx, { tripId: trip.trip_id, kind: "trip_projection", version: trip.version, occurredAt: now, projection: tripProjection(trip, "admin", { forEvent: true, sequence: Number(trip.sequence) + 1 }), reservations: true });
+}
+
 /* ---------------------------------------------------------------- driver */
 
 async function rideTypeFor(ex: Executor, trip: TripRow, s: ReservationSettings): Promise<RideTypeKey> {
@@ -773,15 +781,14 @@ export async function reservationTimer(trx: Trx, timer: Timer): Promise<void> {
     case TIMER.popup:
       if (trip.status === "requested" && s.homePopup) {
         const shown = await sendNotice(trx, trip, s, "reservation_popup", now);
-        // The push goes only to the drivers picked for the notice; every driver app of the zone reads its list again
-        // (contract.json#driverReservationsLive), so the pop-up is live for the others too. Same trip version.
-        await appendTripEvent(trx, { tripId, kind: "trip_projection", version: shown.version, occurredAt: now, projection: tripProjection(shown, "admin", { forEvent: true, sequence: Number(shown.sequence) + 1 }), reservations: true });
+        await tellDriverLists(trx, shown, now);
       }
       return;
     case TIMER.openAll:
       if (trip.status === "requested") {
         await saveState(trx, tripId, { ...state, openAll: true });
         if (s.noticeOn) await sendNotice(trx, { ...trip, reservation: { ...state, openAll: true } }, s, "reservation_new", now, { onlyNew: true });
+        await tellDriverLists(trx, await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow(), now);
       }
       return;
     case TIMER.dispatch:

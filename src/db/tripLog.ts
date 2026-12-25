@@ -103,8 +103,8 @@ export type NewTripEvent = {
   /**
    * v0.18.51 §73 (contract.json#driverReservationsLive.when, S4 ISSUE 1): this change moves a booked ride on or off the
    * drivers' lists or changes a listed ride (created, accepted, released, cancelled, rescheduled, started,
-   * its Home pop-up). Only then do the zone's driver streams get driver_reservations_changed; a location fix, message, call, search step or island
-   * alert leaves it unset.
+   * opened to all, its Home pop-up). Only then do the zone's driver streams get driver_reservations_changed; a location
+   * fix, message, call, search step or island alert leaves it unset.
    */
   reservations?: boolean;
 };
