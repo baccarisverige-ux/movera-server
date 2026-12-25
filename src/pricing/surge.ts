@@ -1,6 +1,5 @@
 import type { Executor, Trx } from "../db/db.js";
 import { liveDocument } from "../config/service.js";
-import { placeCounts } from "../drivers/fixAge.js";
 import { surgeAt, type SurgeSchedule } from "../rules/surge.js";
 import type { PricingDocument } from "../rules/fare.js";
 
@@ -195,8 +194,6 @@ export async function freeDriversIn(ex: Executor, zoneId: string, now: Date): Pr
     .where("drivers.online_status", "=", "online")
     .where("driver_locations.zone_id", "=", zoneId)
     .where("driver_locations.received_at", ">", new Date(now.getTime() - FRESH_FIX_SECONDS * 1000))
-    // LOC-5: by a place of the car that dispatch still counts, never by wide positions only.
-    .where(placeCounts(now))
     .executeTakeFirstOrThrow();
   return Number(row.n);
 }
