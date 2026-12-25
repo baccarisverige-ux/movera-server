@@ -27,6 +27,7 @@ export function runVirtual(options?: {
   accessTtlSeconds?: number;
   noDriverShare?: number;
   etaPollSeconds?: number;
+  closeMs?: number;
   riderDwell?: Record<string, number>;
   driverDwell?: Record<string, number>;
 }): Promise<{ report: PhoneReport; arrivals: number; expectedArrivals: number; zones: { rider: Record<string, number>; driver: Record<string, number> }; refreshCalls: number }>;

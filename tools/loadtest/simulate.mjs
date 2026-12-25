@@ -5,12 +5,12 @@
 // does, drivers/service.ts:376-378 + realtime/streams.ts:128-133).
 import { Counter } from "./counts.mjs";
 import { VirtualClock, poissonArrivals, seededRandom } from "./clock.mjs";
-import { Auth, DriverPhone, RiderPhone } from "./phones.mjs";
+import { Auth, DriverPhone, RiderPhone, leaveAll } from "./phones.mjs";
 import { parseZoneShare, zoneForIndex } from "./zones.mjs";
 
 class FakeServer {
-  constructor(clock, rng, { accessTtlSeconds, noDriverShare, etaPollSeconds }) {
-    Object.assign(this, { clock, rng, accessTtlSeconds, noDriverShare, etaPollSeconds });
+  constructor(clock, rng, { accessTtlSeconds, noDriverShare, etaPollSeconds, closeMs }) {
+    Object.assign(this, { clock, rng, accessTtlSeconds, noDriverShare, etaPollSeconds, closeMs });
     this.streams = new Map(); // path → Set(onEvent)
     this.refresh = new Map(); // refresh token → subject
     this.trips = new Map();
@@ -110,7 +110,12 @@ class FakeServer {
     const set = this.streams.get(key) ?? new Set();
     this.streams.set(key, set);
     set.add(onEvent);
-    return { close: () => set.delete(onEvent) };
+    return {
+      close: () => {
+        set.delete(onEvent);
+        this.clock.t += this.closeMs; // closing a stream takes real time, and no timer runs meanwhile
+      },
+    };
   }
 }
 
@@ -118,11 +123,11 @@ class FakeServer {
  * Runs riders arriving by Poisson rate + a fixed driver population for `minutes` of simulated time and returns the
  * counter's report (measured requests per state vs the cadence table) plus what the run did.
  */
-export async function runVirtual({ minutes = 60, riderArrivalsPerMinute = 6, drivers = 150, driverOfflineShare = 0.2, zoneShare, seed = 60, accessTtlSeconds = 120, noDriverShare = 0.25, etaPollSeconds = 5, riderDwell, driverDwell } = {}) {
+export async function runVirtual({ minutes = 60, riderArrivalsPerMinute = 6, drivers = 150, driverOfflineShare = 0.2, zoneShare, seed = 60, accessTtlSeconds = 120, noDriverShare = 0.25, etaPollSeconds = 5, closeMs = 0, riderDwell, driverDwell } = {}) {
   const clock = new VirtualClock();
   const rng = seededRandom(seed);
   const counter = new Counter();
-  const server = new FakeServer(clock, rng, { accessTtlSeconds, noDriverShare, etaPollSeconds });
+  const server = new FakeServer(clock, rng, { accessTtlSeconds, noDriverShare, etaPollSeconds, closeMs });
   const shares = parseZoneShare(zoneShare);
   const zones = { rider: {}, driver: {} };
   const end = clock.now() + minutes * 60_000;
@@ -152,7 +157,7 @@ export async function runVirtual({ minutes = 60, riderArrivalsPerMinute = 6, dri
     r.start();
   }, end);
   await clock.run(end);
-  for (const p of [...riders, ...server.drivers.values()]) p.leave();
+  leaveAll([...riders, ...server.drivers.values()], clock);
   // As phone-load.mjs at the end of a run: every phone that is still there leaves, and its timers are counted.
   return { report: counter.report(), arrivals: arrived, expectedArrivals: expected, zones, refreshCalls: server.refreshCalls };
 }

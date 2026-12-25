@@ -30,7 +30,7 @@ import { realClock, poissonArrivals, seededRandom } from "./clock.mjs";
 import { cadenceRows } from "./cadences.mjs";
 import { Counter, summaryLines } from "./counts.mjs";
 import { checkPhoneLimits, checkTarget, dropAllowed, LoadtestGuardError, redact, serverEnv } from "./guards.mjs";
-import { Auth, DriverPhone, RiderPhone } from "./phones.mjs";
+import { Auth, DriverPhone, RiderPhone, leaveAll } from "./phones.mjs";
 import { httpTransport } from "./transport.mjs";
 import { DEFAULT_SHARE, near, parseZoneShare, phoneNumber, zoneForIndex } from "./zones.mjs";
 
@@ -194,7 +194,7 @@ try {
     console.log(`t+${Math.round((Date.now() - started) / 1000)} s: ${phones.size} phones, ${counter.extra["rider.arrivals"] ?? 0} arrivals, ${counter.extra["rider.booked"] ?? 0} booked, ${counter.extra["driver.completed"] ?? 0} completed`);
   }
   arrivals.stop();
-  for (const p of [...phones]) p.leave();
+  leaveAll([...phones], realClock);
   await sleep(2_000);
 
   /* ------------------------------------------------------------ results */

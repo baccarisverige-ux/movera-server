@@ -94,6 +94,13 @@ describe("the exact count check", () => {
     }
   });
 
+  it("the end of a run is one moment for all phones, although closing them one by one takes time", async () => {
+    // 100 drivers, 40 ms each: 4 s of closing, in which calls of the phones that still wait would fall due and never go out.
+    const { timers } = (await runVirtual({ minutes: 10, riderArrivalsPerMinute: 0.000001, drivers: 100, closeMs: 20 })).report;
+    expect(Object.keys(timers).length).toBeGreaterThan(3);
+    expect(problems(timers)).toEqual({});
+  });
+
   const MIN = 60_000;
   /** Visits of the busy-map timer (at once, then every 60 s) with the ticks that ran; `edge` = the run's longest delay. */
   const visits = (edge: number, ...list: { end: number; ticks: number[] }[]) => {

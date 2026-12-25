@@ -65,9 +65,8 @@ class Phone {
   get ctx() {
     return { lat: this.pos.lat, lng: this.pos.lng, tripId: this.tripId, toLat: this.target?.lat ?? this.pos.lat, toLng: this.target?.lng ?? this.pos.lng };
   }
-  enter(state) {
+  enter(state, now = this.clock.now()) {
     if (this.gone) return;
-    const now = this.clock.now();
     if (this.state) this.counter.stay(this.app, this.state, now - this.since);
     this.state = state;
     this.since = now;
@@ -145,13 +144,24 @@ class Phone {
     const h = this.clock.at(this.clock.now() + expWait(this.rng, meanMs), () => !this.gone && fn());
     return h;
   }
-  leave() {
+  /** `at`: when it stops; by default now. */
+  leave(at) {
     if (this.gone) return;
-    this.enter(null); // no state: every timer still running stops here and goes into the check
+    this.enter(null, at); // no state: every timer still running stops here and goes into the check
     this.gone = true;
     for (const name of [...this.streams.keys()]) this.closeStream(name);
     this.onLeave?.();
   }
+}
+
+/**
+ * The end of a run: every phone stops at the SAME moment. Closing 900 phones takes about 0.2 s in which no timer can run;
+ * with a moment of their own the last ones would owe calls that fell due while the tool was closing the others
+ * (measured 2026-12-25: all 23 missing calls of two large runs).
+ */
+export function leaveAll(phones, clock) {
+  const at = clock.now();
+  for (const p of phones) p.leave(at);
 }
 
 const RIDE_STATE = {
