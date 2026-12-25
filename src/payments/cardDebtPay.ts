@@ -11,6 +11,7 @@ import { notBackedOff, noteFailure, noteSuccess, OpBusy, plannedOp, type OpRow }
 import { sql } from "kysely";
 import { chargeable, type StripeCardApi } from "./stripe.js";
 import { dropSmallDebt } from "./cardDebtSmall.js";
+import { tripWalletOffSessionAllowed } from "./walletAgreement.js";
 import "./cardSchema.js";
 
 /**
@@ -30,6 +31,8 @@ const rowsOf = (ex: Executor, debtId: string) => ex.selectFrom("rider_card_debt_
  */
 export async function nextRideTakesDebts(db: Db, card: StripeCardApi, trip: { trip_id: string; rider_id: string; currency: string; payment_method_id: string | null; payment_method?: string | null }, now: Date): Promise<number> {
   if (!trip.payment_method_id || !CARD_METHODS.includes(trip.payment_method ?? "card")) return 0;
+  // Owner 2026-12-25: never on a wallet. The method is read from the ride: the settling caller does not carry it.
+  if (!(await tripWalletOffSessionAllowed(db, trip.trip_id))) return 0;
   const debts = await db.selectFrom("rider_card_debts").select([...DEBT_COLUMNS]).where("rider_id", "=", trip.rider_id).where("currency", "=", trip.currency).where("status", "in", ["open", "next_payment"]).where("trip_id", "<>", trip.trip_id).orderBy("created_at").orderBy("debt_id").execute();
   let tried = 0;
   for (const d of debts) {

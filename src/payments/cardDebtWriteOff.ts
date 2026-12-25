@@ -4,6 +4,7 @@ import { contract } from "../contract/contract.js";
 import type { Db, Executor } from "../db/db.js";
 import { moneyText } from "../rules/money.js";
 import { liveClaim, retrySettingsOfZone } from "./cardDebtRetry.js";
+import { tripWalletOffSessionAllowed } from "./walletAgreement.js";
 import { alertOnce } from "./cardEvents.js";
 import "./cardSchema.js";
 
@@ -37,6 +38,8 @@ export type WriteOffInput = {
   maxTries: number;
   paymentMethodId: string | null;
   cardOpPending: boolean;
+  /** v0.18.316 (debtWallet.erasedRider.walletRide): the debt of an Apple Pay / Google Pay ride whose tries never ended: it waits for the rider from the start. */
+  waitsForRider?: boolean;
   erasedAt: Date | null;
   lastTryAt: Date | null;
   createdAt: Date;
@@ -46,8 +49,8 @@ export type WriteOffInput = {
 /** The pure rule (contracts fixtures/card_debt_wallet.json#erasedWriteOff, one to one). Null = not written off now. */
 export function writeOffReason(x: WriteOffInput): WriteOffReason | null {
   if (!x.erased || x.cardOpPending) return null;
-  if (x.status === "next_payment") return "next_payment";
-  if (x.status !== "open") return null;
+  if (x.status === "next_payment" && !x.waitsForRider) return "next_payment";
+  if (x.status !== "open" && x.status !== "next_payment") return null;
   if (x.tries >= x.maxTries) return "max_tries";
   if (!x.paymentMethodId) return "no_card";
   const from = Math.max(x.erasedAt?.getTime() ?? 0, (x.lastTryAt ?? x.createdAt).getTime());
@@ -92,7 +95,7 @@ export async function writeOffErasedDebts(db: Db, now: Date, limit = 200): Promi
     .selectFrom("rider_card_debts as d")
     .innerJoin("riders as r", "r.rider_id", "d.rider_id")
     .leftJoin("trips as t", "t.trip_id", "d.trip_id")
-    .select(["d.debt_id", "d.trip_id", "d.rider_id", "d.status", "d.amount_minor", "d.currency", "d.payment_method_id", "d.retries", "d.created_at", "d.last_try_at", "d.paid_by", "r.erased_at", "t.zone_id"])
+    .select(["d.debt_id", "d.trip_id", "d.rider_id", "d.status", "d.amount_minor", "d.currency", "d.payment_method_id", "d.retries", "d.created_at", "d.last_try_at", "d.paid_by", "d.stop_reason", "r.erased_at", "t.zone_id"])
     .select(cardOpOut.as("op_out"))
     .where("r.erased_at", "is not", null)
     .where((eb) =>
@@ -119,7 +122,8 @@ export async function writeOffErasedDebts(db: Db, now: Date, limit = 200): Promi
       }
       if (d.op_out || liveClaim(d.paid_by, now) || (await walletAboveZero(db, d.rider_id, d.currency))) continue;
       const { maxTries } = await retrySettingsOfZone(db, d.zone_id ?? null);
-      const first = writeOffReason({ erased: true, status: d.status, tries: await triesOf(db, d.debt_id, d.retries), maxTries, paymentMethodId: d.payment_method_id, cardOpPending: false, erasedAt: d.erased_at, lastTryAt: d.last_try_at, createdAt: d.created_at, now });
+      const waitsForRider = d.status === "next_payment" && d.stop_reason === null && !(await tripWalletOffSessionAllowed(db, d.trip_id));
+      const first = writeOffReason({ erased: true, status: d.status, tries: await triesOf(db, d.debt_id, d.retries), maxTries, paymentMethodId: d.payment_method_id, cardOpPending: false, waitsForRider, erasedAt: d.erased_at, lastTryAt: d.last_try_at, createdAt: d.created_at, now });
       if (!first) continue;
       const done = await db.transaction().execute(async (trx) => {
         // Under the debt row lock: everything read again (a refund, a dispute, Movera credit or a try may have won).
@@ -132,7 +136,7 @@ export async function writeOffErasedDebts(db: Db, now: Date, limit = 200): Promi
           .executeTakeFirst();
         if (!locked || locked.op_out || liveClaim(locked.paid_by, now) || (await walletAboveZero(trx, d.rider_id, locked.currency))) return false;
         const tries = await triesOf(trx, locked.debt_id, locked.retries);
-        const reason = writeOffReason({ erased: true, status: locked.status, tries, maxTries, paymentMethodId: locked.payment_method_id, cardOpPending: false, erasedAt: d.erased_at, lastTryAt: locked.last_try_at, createdAt: locked.created_at, now });
+        const reason = writeOffReason({ erased: true, status: locked.status, tries, maxTries, paymentMethodId: locked.payment_method_id, cardOpPending: false, waitsForRider, erasedAt: d.erased_at, lastTryAt: locked.last_try_at, createdAt: locked.created_at, now });
         if (!reason) return false;
         const res = await trx
           .updateTable("rider_card_debts")

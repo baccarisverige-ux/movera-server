@@ -389,9 +389,12 @@ export const cardDueOf = (trip: Pick<HeldTrip, "status" | "payment_status" | "fa
  */
 async function openDebt(trx: Trx, trip: HeldTrip, amountMinor: number, now: Date): Promise<void> {
   const debtId = newId("cdb", now.getTime());
+  // Owner 2026-12-25: a wallet ride's debt is never tried by the daily job, so it is not "open" (the app would promise a try
+  // tomorrow, contract debtWallet.stateTexts): next_payment with no stop reason shows the amount and Pay now only.
+  const status = (await tripWalletOffSessionAllowed(trx, trip.trip_id)) ? "open" : "next_payment";
   await trx
     .insertInto("rider_card_debts")
-    .values({ debt_id: debtId, rider_id: trip.rider_id, trip_id: trip.trip_id, currency: trip.currency, amount_minor: amountMinor, payment_method_id: trip.payment_method_id, retries: 0, next_retry_at: null, status: "open", created_at: now, paid_at: null })
+    .values({ debt_id: debtId, rider_id: trip.rider_id, trip_id: trip.trip_id, currency: trip.currency, amount_minor: amountMinor, payment_method_id: trip.payment_method_id, retries: 0, next_retry_at: null, status, created_at: now, paid_at: null })
     .onConflict((oc) => oc.column("trip_id").doNothing())
     .execute();
   await dropSmallDebt(trx, debtId, now); // owner 2026-12-22: under Stripe's smallest charge Movera carries it
@@ -677,12 +680,6 @@ async function renewalAmount(db: Db, trip: HeldTrip, now: Date): Promise<{ amoun
 export async function renewHold(db: Db, card: StripeCardApi, trip: HeldTrip, now: Date): Promise<boolean> {
   if (!trip.payment_method_id || !trip.hold_expires_at) return false;
   const customerId = await customerOf(db, card, trip.rider_id, now);
-  // v0.18.226 P1 step 6 (cardPayments.walletAgreement.offSession): a wallet ride without an accepted agreement is not
-  // renewed off-session; the rider is asked in the app (the same path as a bank that wants the rider).
-  if (!(await tripWalletOffSessionAllowed(db, trip.trip_id))) {
-    await askRiderToConfirm(db, trip, now);
-    return false;
-  }
   const refusedOps = await renewalRefusals(db, trip.trip_id, trip.hold_expires_at);
   const refused = refusedOps.length;
   if (refused >= RENEW_TRIES) return false;
@@ -692,6 +689,14 @@ export async function renewHold(db: Db, card: StripeCardApi, trip: HeldTrip, now
   const plan = await renewalAmount(db, trip, now);
   if (plan === null) return false; // the extra holds cover the ride to its end
   const key = `ride_hold:${trip.trip_id}:${trip.hold_expires_at.getTime()}${refused > 0 ? `:${refused}` : ""}`;
+  // A wallet ride is not renewed behind the rider's back (walletAgreement.ts). Nothing is asked at Stripe; it is the same
+  // state as a bank that wants the rider (authentication_required): one notice, the ride says confirm_needed, her new
+  // approval in the sheet holds it, and unanswered it is paid in the car 2 h before pickup (reholdRefused.ts).
+  if (!(await tripWalletOffSessionAllowed(db, trip.trip_id))) {
+    await db.insertInto("card_ops").values({ op_key: key, kind: "hold", ref_id: trip.trip_id, status: "declined", stripe_id: null, result: JSON.stringify({ declineCode: "authentication_required", notAsked: true }), payload: null, created_at: now, done_at: now }).onConflict((oc) => oc.column("op_key").doNothing()).execute();
+    await askRiderToConfirm(db, trip, now);
+    return false;
+  }
   const answer = (i: CardIntent | StoredIntentLike & { captureBefore?: Date }): OpAnswer => ({ id: i.id, ok: i.status === "requires_capture", result: { status: i.status, captureBefore: i.captureBefore?.toISOString() ?? null } });
   const op = await stripeOnce(
     db,

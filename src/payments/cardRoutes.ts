@@ -7,6 +7,7 @@ import { ApiError, badRequest } from "../http/errors.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
 import { driverPayoutAccount, onboardingLink } from "./connect.js";
+import { savedCardsChanged } from "./cardDebtRetry.js";
 import { cardFlows, cardServer, customerOf, riderCardDebts } from "./rideCard.js";
 import { contract } from "../contract/contract.js";
 import { noticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
@@ -125,6 +126,7 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
       .execute();
     const row = await deps.db.selectFrom("rider_cards").selectAll().where("payment_method_id", "=", pm.id).where("rider_id", "=", who.subjectId).executeTakeFirst();
     if (!row) throw badRequest("This card was not added from this account.", "card_not_found");
+    await savedCardsChanged(deps.db, who.subjectId, "added"); // v0.18.316 debtWallet.newCard: the daily tries of a debt go on with it
     // Fable 2 M5: 201 with SavedCard (contract).
     reply.code(201);
     return cardView(row);
@@ -155,6 +157,7 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
     if (held || owed) throw new ApiError("conflict", "This card is used by a ride or an amount you owe. Remove it after that is paid.", { reason: "card_in_use" });
     await card.detachPaymentMethod(paymentMethodId);
     await deps.db.updateTable("rider_cards").set({ removed_at: now() }).where("payment_method_id", "=", paymentMethodId).execute();
+    await savedCardsChanged(deps.db, who.subjectId, "removed");
     // Fable 2 M5: 204, no body (contract).
     return reply.code(204).send();
   });

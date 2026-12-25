@@ -530,7 +530,7 @@ async function raisedPrice(ex: Executor, trip: TripRow, body: RaiseBody) {
  * Payment audit 2b: the card step of a raise, with no transaction open. A raise that is not allowed (or a trip that moved)
  * asks the bank nothing: the transaction gives that answer.
  */
-export async function prepareRaise(db: Db, riderId: string, tripId: string, body: RaiseBody, now: Date): Promise<PreparedExtra | null> {
+export async function prepareRaise(db: Db, riderId: string, tripId: string, body: RaiseBody, now: Date, walletPaymentMethodId?: string): Promise<PreparedExtra | null> {
   if (schemaProblem("RaisePriceCommand", body) !== null) return null;
   const trip = await readOwnTrip(db, tripId, { actor: "rider", subjectId: riderId });
   if (trip.version !== body.expectedVersion || !isCardMethod(trip.payment_method)) return null;
@@ -541,7 +541,7 @@ export async function prepareRaise(db: Db, riderId: string, tripId: string, body
     if (error instanceof ApiError) return null;
     throw error;
   }
-  return prepareRaiseHold(db, trip, to.fareMinor, to.lines, now);
+  return prepareRaiseHold(db, trip, to.fareMinor, to.lines, now, walletPaymentMethodId);
 }
 
 /**
