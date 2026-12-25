@@ -36,5 +36,8 @@ export function verdict(off, on, bar = BAR) {
     { name: "95 of 100 answers in time (ms)", ok: p95On !== null && limit !== null && p95On <= limit, got: p95On, bar: limit },
     { name: "the tool kept up (ms)", ok: [off, on].every((r) => (r.toolLagMs?.p95 ?? Infinity) <= bar.maxToolLagMs), got: [off.toolLagMs?.p95 ?? null, on.toolLagMs?.p95 ?? null], bar: bar.maxToolLagMs },
   ];
-  return { pass: checks.every((c) => c.ok), checks, p95: { off: p95Off, on: p95On } };
+  // Shown, never judged: refusals for too many requests, and every timer's ticks against what the app's timer gives.
+  const tooMany = (r) => Object.fromEntries(Object.entries(r.errors ?? {}).filter(([k]) => k.includes("→ 429")));
+  const shown = { tooManyRequests: { off: tooMany(off), on: tooMany(on) }, timers: { off: off.timers ?? {}, on: on.timers ?? {} } };
+  return { pass: checks.every((c) => c.ok), checks, shown, p95: { off: p95Off, on: p95On } };
 }

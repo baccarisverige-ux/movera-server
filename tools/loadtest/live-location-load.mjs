@@ -59,6 +59,11 @@ try {
     fs.writeFileSync(path.join(outDir, `${size.name}-verdict.json`), JSON.stringify({ commit: head, ...v }, null, 2));
     console.log(`\n${size.name}: ${v.pass ? "PASSED" : "NOT PASSED"} (95 of 100 answers within: off ${v.p95.off} ms, on ${v.p95.on} ms)`);
     for (const c of v.checks) console.log(`  ${c.ok ? "ok " : "NOT"} ${c.name}: ${JSON.stringify(c.got)} (bar ${JSON.stringify(c.bar)})`);
+    console.log("  shown, not judged:");
+    for (const share of ["off", "on"]) {
+      console.log(`    too many requests (429), sharing ${share}: ${JSON.stringify(v.shown.tooManyRequests[share])}`);
+      for (const [name, t] of Object.entries(v.shown.timers[share])) console.log(`    sharing ${share}, ${name}: sent ${t.sent}, the app's timer gives ${t.due}, one even rate would be ${t.atOneRate} (${t.spans} spans)`);
+    }
   }
   process.exit(pass ? 0 : 1);
 } catch (e) {

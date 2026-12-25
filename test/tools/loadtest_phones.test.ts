@@ -42,6 +42,11 @@ describe("short local run: measured counts per phone state = cadence table ± 10
     expect(report.gatedStates).toBe(states);
     expect(report.pass).toBe(true);
   });
+  it("every timer sends exactly the ticks an app timer gives in the time it ran", () => {
+    const rows = Object.entries(report.timers);
+    expect(rows.length).toBeGreaterThan(8);
+    for (const [name, t] of rows) expect(t.sent, name).toBe(t.due);
+  });
   it("reacts to every rider_trip_changed with the app's 2 GETs", () => {
     const r = report.reactions["rider.rider_trip_changed"]!;
     expect(r.events).toBeGreaterThan(1000);

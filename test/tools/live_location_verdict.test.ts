@@ -23,6 +23,12 @@ describe("live location load test: the verdict", () => {
   it("a position refused because the rider just got in is not a fault", () => {
     expect(verdict(off, on({ errors: { "rider PUT /trips/{id}/live-location (rider) → 409 live_location_not_active": 9 } })).pass).toBe(true);
   });
+  it("shows refusals for too many requests, also when it passes", () => {
+    const key = "rider GET /rider/nearby-vehicles (choose) → 429 too_many_requests Too many requests.";
+    const v = verdict(off, on({ errors: { [key]: 7, "driver POST /offers/{id}/accept → 409 version_mismatch": 2 } }));
+    expect(v.pass).toBe(true);
+    expect(v.shown.tooManyRequests).toEqual({ off: {}, on: { [key]: 7 } });
+  });
   it.each<[string, LoadReport, LoadReport]>([
     ["enough positions sent", off, on({ extra: { "live.frames": 90 } }, 100)],
     ["none sent in the run with sharing off", report({}, 3), on()],
