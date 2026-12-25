@@ -1,6 +1,6 @@
 import { driversWithCategoryOff } from "../../accounts/phoneData.js";
 import { overOwesLimit, owesDetails, owesLimitOf } from "../../drivers/owes.js";
-import { aheadOf, notifyOffered, currentTripOf } from "../../reservations/service.js";
+import { aheadOf, notifyOffered, currentTripOf, driversWithClashingBooking, clashesWithHeldBooking } from "../../reservations/service.js";
 import { scopeCovers, sideOfKind, type BonusScope } from "../bonusScope.js";
 import type { Trx } from "../../db/db.js";
 import type { TripRow } from "../../db/tripLog.js";
@@ -85,6 +85,16 @@ export async function sendAdminOffers(trx: Trx, trip: TripRow, driverIds: string
     const fix = await trx.selectFrom("driver_locations").select(["lat", "lng", "received_at", "measured_at", "stale_until", "silent_after"]).where("driver_id", "=", driverId).executeTakeFirst();
     // v0.18.218 (contract.json#staleFix): measured in the last 300 s, or a re-sent point of a still car (drivers/fixAge.ts).
     const fresh = fix && now.getTime() - fix.received_at.getTime() <= STALE_AFTER_SECONDS * 1000 && (now.getTime() - fix.measured_at.getTime() <= DISPATCH_FIX_MAX_AGE_SECONDS * 1000 || positionCountsRow(fix, now)) && notSilentRow(fix, now); // v0.18.220: and not silent
+    const km = fix ? dispatchKm(fix, trip.pickup as Place) : 0;
+    const etaSeconds = Math.max(60, Math.round((km / PICKUP_KMH) * 3600));
+    // L-CLASH-WORDS (release session 2026-12-23): a ride that would clash with a booked ride he holds is not sent to him,
+    // and an open offer he has is not kept (the automatic search leaves him out the same way); the admin sees the reason.
+    // A live ride: from now, with his drive to pickup (driversWithClashingBooking); a booked ride: its own time.
+    const clash = trip.kind === "scheduled" ? await clashesWithHeldBooking(trx, driverId, trip) : (await driversWithClashingBooking(trx, trip, [driverId], () => etaSeconds, now)).has(driverId);
+    if (clash) {
+      skipped.push({ driverId, name: d.first_name || driverId, reason: "reservation_clash" });
+      continue;
+    }
     const already = await trx.selectFrom("offers").select("offer_id").where("trip_id", "=", trip.trip_id).where("driver_id", "=", driverId).where("status", "=", "open").where("expires_at", ">", now).executeTakeFirst();
     if (already && kind === "radar" && d.account_status === "active" && d.online_status === "online" && !busy) {
       let mine = (await loadOffer(trx, already.offer_id))!;
@@ -115,8 +125,6 @@ export async function sendAdminOffers(trx: Trx, trip: TripRow, driverIds: string
       await trx.updateTable("offers").set({ status: "withdrawn", version: old.version + 1, answered_at: now }).where("offer_id", "=", old.offer_id).execute();
       queue.push(driverId, "offer_withdrawn", offerView({ ...old, status: "withdrawn", version: old.version + 1 }, trip));
     }
-    const km = fix ? dispatchKm(fix, trip.pickup as Place) : 0;
-    const etaSeconds = Math.max(60, Math.round((km / PICKUP_KMH) * 3600));
     const pickupPay = rate ? pickupPayMinor(rate, kinds, kind, km, etaSeconds / 60) : 0;
     const offer = {
       offer_id: newId("ofr", now.getTime()),
@@ -147,7 +155,7 @@ export async function sendAdminOffers(trx: Trx, trip: TripRow, driverIds: string
   }
   if (made.length === 0 && kept.length === 0) {
     const first = skipped[0]!;
-    throw new ApiError("conflict", first.reason === "driver_owes_movera" ? `${first.name} owes Movera over the limit and gets no pay-in-car trips.` : `${first.name} cannot take a ride now.`, { reason: first.reason, ...(first.details ? { details: first.details } : {}) });
+    throw new ApiError("conflict", first.reason === "driver_owes_movera" ? `${first.name} owes Movera over the limit and gets no pay-in-car trips.` : first.reason === "reservation_clash" ? `${first.name} has a booked ride that clashes with this ride.` : `${first.name} cannot take a ride now.`, { reason: first.reason, ...(first.details ? { details: first.details } : {}) });
   }
   await queue.flush(trx, now);
   // The round timer expires these offers (and lets the search go on) when they run out.

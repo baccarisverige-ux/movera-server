@@ -308,6 +308,11 @@ async function clashes(ex: Executor, driverId: string, trip: TripRow, s: Reserva
   });
 }
 
+/** L-CLASH-WORDS: a booked ride's time overlaps another booked ride this driver holds (the same smart gap as the list). */
+export async function clashesWithHeldBooking(ex: Executor, driverId: string, trip: TripRow): Promise<boolean> {
+  return clashes(ex, driverId, trip, await settingsFor(ex, trip.zone_id));
+}
+
 async function pickOnce(ex: Executor, trip: TripRow, s: ReservationSettings, now: Date): Promise<string[] | null> {
   if (s.listTo !== "random" && s.listTo !== "nearNow") return null;
   const all = await listedDrivers(ex, { ...trip, reservation: null }, { ...s, listTo: "all" }, now);
