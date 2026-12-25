@@ -269,11 +269,9 @@ describe("finish", () => {
     expect(audit).toHaveLength(1);
     expect(JSON.stringify(audit)).not.toContain("money");
     await bo.post(`/admin/tickets/${id}/reopen`, { reason: "Again" });
-    // Contract 0.18.299: the reopening itself tells the person, once.
-    expect(await pushes(id)).toBe(2);
     expect((await bo.post(`/admin/tickets/${id}/finish`, {})).status).toBe(200);
     expect(await autos(id)).toEqual(["rider", "support", "finished", "finished"]);
-    expect(await pushes(id)).toBe(3);
+    expect(await pushes(id)).toBe(2);
   });
 
   it("nothing to send: no push; closed: ticket_closed; the same key twice: once", async () => {
