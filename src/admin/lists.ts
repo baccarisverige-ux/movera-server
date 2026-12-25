@@ -261,6 +261,7 @@ export async function listAudit(ex: Executor, who: Principal, input: { cursor?: 
         action: r.action,
         targetType: r.target_type,
         targetId: r.target_id,
+        ...(r.zone_id ? { zoneId: r.zone_id } : {}),
         ...(typeof detail["note"] === "string" ? { reason: detail["note"] } : typeof detail["reason"] === "string" ? { reason: detail["reason"] } : {}),
         result: r.action.endsWith(".requested") ? "pending_approval" : "committed",
         after: detail,
