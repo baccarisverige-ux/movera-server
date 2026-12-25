@@ -268,7 +268,11 @@ export async function areaView(ex: Executor, driver: { driver_id: string; zone_i
   return { outsideArea: true, areaZones: named };
 }
 
-/** Decision 2 / G3-R5: a position measured and received within freshSeconds. */
+/**
+ * Decision 2 / G3-R5: a position measured and received within freshSeconds. LOC-5: a wide position just heard counts too
+ * (the row's place columns then keep an older good place, migration 0234), by its heard time, else the received time: he
+ * may go online under a roof, and gets no offer until a good place comes (fixAge.ts positionCounts).
+ */
 export async function hasFreshPosition(ex: Executor, driverId: string, now: Date): Promise<boolean> {
   const since = new Date(now.getTime() - DRIVER_HOME.locationRequired.freshSeconds * 1000);
   const row = await ex
@@ -276,7 +280,7 @@ export async function hasFreshPosition(ex: Executor, driverId: string, now: Date
     .select("driver_id")
     .where("driver_id", "=", driverId)
     .where("received_at", ">=", since)
-    .where("measured_at", ">=", since)
+    .where((eb) => eb.or([eb("measured_at", ">=", since), eb.and([eb("wide", "=", true), eb(eb.fn.coalesce("heard_at", "received_at"), ">=", since)])]))
     .executeTakeFirst();
   return row !== undefined;
 }
