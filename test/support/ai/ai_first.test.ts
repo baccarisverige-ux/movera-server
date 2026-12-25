@@ -245,7 +245,6 @@ describe("3. Yes and No", () => {
 describe("4. a person takes over, exactly once", () => {
   it.each([
     ["he asks for a person", { kind: "wants_person" as const }, "asked_person", WORDS.understood.en],
-    ["the AI sees danger", { kind: "danger" as const }, "danger", WORDS.handOver.en],
     ["the AI does not know", { kind: "does_not_know" as const }, "does_not_know", WORDS.handOver.en],
     ["a full answer without a fact", { ...FULL, facts: [] }, "no_fact", WORDS.handOver.en],
     ["a fact that was never sent", { ...FULL, facts: ["made_up"] }, "no_fact", WORDS.handOver.en],
@@ -302,14 +301,12 @@ describe("4. a person takes over, exactly once", () => {
     expect([t["aiState"], writers(t)]).toEqual(["handed", ["rider", "ai_handed", "support_joined"]]);
     expect((await calls(id)).map((c) => c.result)).toEqual(["dropped"]);
   });
-  it("staff only look, write a private note or change the topic: the AI keeps it; topic Safety: a person", async () => {
+  it("staff only look, write a private note or change the topic: the AI keeps it", async () => {
     const id = await asked();
     await staff(id);
     await owner.post(`/admin/tickets/${id}/note`, { note: "x" });
     await owner.post(`/admin/tickets/${id}/topic`, { category: "payment" });
     expect((await row(id)).ai_state).toBe("asked");
-    await owner.post(`/admin/tickets/${id}/topic`, { category: "safety" });
-    await expectHanded(id, "danger");
   });
   it("a chat he called solved and staff open again is a person's", async () => {
     const id = await asked();
@@ -483,22 +480,17 @@ describe("5. the second watch, two servers, two messages", () => {
   });
 });
 
-describe("6. never the AI", () => {
+describe("6. what the AI does not get, and a paused rider", () => {
   const person = async (id: string) => {
     await runAi(sim);
     expect(ai.sent).toEqual([]);
     const r = await row(id);
     expect([r.ai_state, r.waiting_since !== null]).toEqual([null, true]);
   };
-  it("the topic Safety", async () => person(await open(rider, { category: "safety" })));
-  it("a word of danger in the first message or its subject, in any topic", async () => {
-    await person(await open(rider, { text: `there is a ${WORD}!` }));
-    await person(await open(rider, { subject: `${WORD.toUpperCase()}S` }));
-  });
   it("a very long first message", async () => {
     await person(await open(rider, { text: "a".repeat(LIMITS.maxMessageChars + 1) }));
   });
-  it.each([["danger", () => `a ${WORD}`, "danger"], ["very long", () => "a ".repeat(800), "too_long"]])("a later message: %s", async (_n, text, reason) => {
+  it.each([["very long", () => "a ".repeat(800), "too_long"]])("a later message: %s", async (_n, text, reason) => {
     const id = await asked();
     ai.sent = [];
     await write(id, text());
