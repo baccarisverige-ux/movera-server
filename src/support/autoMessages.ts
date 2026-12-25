@@ -1,9 +1,8 @@
 import { sql } from "kysely";
-import { contract } from "../contract/contract.js";
 import type { Trx } from "../db/db.js";
 import { newId } from "../ids.js";
 import { answerLanguage, pushSupportAnswer } from "./answerPush.js";
-import { NAME, NAMED, SILENCES, type AutoMessage, type AutoWhen } from "./autoList.js";
+import { DELETION_CATEGORY, NAME, NAMED, SILENCES, type AutoMessage, type AutoWhen } from "./autoList.js";
 import * as desk from "./desk.js";
 
 /**
@@ -11,7 +10,6 @@ import * as desk from "./desk.js";
  * chat, a list per country in the support settings, all off until an admin switches one on. An automatic message is
  * never an answer: every reader of "has staff answered" skips the rows with ticket_messages.auto.
  */
-const DELETION_CATEGORY = (contract as unknown as { deletionFollowUp: { category: string } }).deletionFollowUp.category;
 /** How many tickets one sweep sends one silence message to; the rest follow 30 seconds later. */
 const SILENCE_BATCH = 200;
 
@@ -124,5 +122,5 @@ export async function sendSilenceMessages(trx: Trx, now: Date): Promise<number> 
 /** v0.18.231 (personUnread), for a query on support_tickets: did support write after the person last opened the ticket? */
 export const unreadForPerson = sql<boolean>`EXISTS (
   SELECT 1 FROM ticket_messages u
-   WHERE u.ticket_id = support_tickets.ticket_id AND u.sender = 'support' AND u.auto IS DISTINCT FROM 'person_wrote'
+   WHERE u.ticket_id = support_tickets.ticket_id AND u.sender = 'support' AND coalesce(u.auto, '') NOT IN ('person_wrote', 'support_joined')
      AND u.n > support_tickets.person_read_n)`;

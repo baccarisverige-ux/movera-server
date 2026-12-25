@@ -15,6 +15,7 @@ import { CLAIM_OVER, givenTo } from "./claims.js";
 import { pokeAlerts } from "../alerts/detector.js";
 import { pushSupportAnswer } from "./answerPush.js";
 import { greet, sendAuto, unreadForPerson } from "./autoMessages.js";
+import { join } from "./joined.js";
 import { moveraNotice } from "./moveraMessage.js";
 import { countsPerSide, isNewestCursor, lastWordsOf, messageRows, type MessageRow, newestPage, type PersonKind, ridesOf, SAFETY_TOPICS, type Stage, stageOf } from "./inbox.js";
 
@@ -412,12 +413,17 @@ export async function adminDeskCommand(trx: Trx, who: Principal, ticketId: strin
   switch (command.verb) {
     case "claim":
       await desk.claim(trx, who, r, now);
+      await join(trx, row, who.subjectId, now);
       if ((await greet(trx, row, who.subjectId, now)) > 0) await pushSupportAnswer(trx, row, now);
       break;
     case "finish": await finishTicket(trx, who, row, command.text, now); break;
     // v0.18.231: free again, so the team hears of it at once.
     case "leave": await desk.leave(trx, who, r, now); await pokeAlerts(trx, now); break;
-    case "assign": await desk.assign(trx, who, r, command, now, (role) => (isAdminRole(role) ? permissionsOf(role) : [])); if (command.adminId === null) await pokeAlerts(trx, now); break;
+    case "assign":
+      await desk.assign(trx, who, r, command, now, (role) => (isAdminRole(role) ? permissionsOf(role) : []));
+      if (command.adminId === null) await pokeAlerts(trx, now);
+      else await join(trx, row, command.adminId, now);
+      break;
     case "topic": await desk.setTopic(trx, who, r, command.category, now); break;
     case "waiting": await desk.setWaiting(trx, who, r, command.waiting, now); break;
     case "solve": await desk.solve(trx, who, r, command.note, now); break;
@@ -433,8 +439,9 @@ export async function adminDeskCommand(trx: Trx, who: Principal, ticketId: strin
   return adminTicket(trx, who, ticketId, now);
 }
 
-/** A staff member's answer on the ticket; his first one here greets the person just before it (v0.18.231). */
+/** A staff member's answer on the ticket; just before it the line that he joined, and his first one here greets the person. */
 async function writeAnswer(trx: Trx, who: Principal, row: TicketRow, text: string, now: Date): Promise<void> {
+  await join(trx, row, who.subjectId, now);
   await greet(trx, row, who.subjectId, now);
   await trx.insertInto("ticket_messages").values({ message_id: newId("tmg", now.getTime()), ticket_id: row.ticket_id, sender: "support", admin_id: who.subjectId, text, at: now }).execute();
   await trx.updateTable("support_tickets").set({ updated_at: now, last_message_at: now, ...(row.first_reply_at ? {} : { first_reply_at: now }) }).where("ticket_id", "=", row.ticket_id).execute();

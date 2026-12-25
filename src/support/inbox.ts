@@ -2,6 +2,7 @@ import { sql, type SelectQueryBuilder } from "kysely";
 import type { Executor } from "../db/db.js";
 import { cursorOf, readCursor } from "../admin/lists.js";
 import { badRequest } from "../http/errors.js";
+import { JOINED } from "./joined.js";
 
 /**
  * Contract 0.18.299 (contract.json#supportDesk.staffInbox): what the staff ticket list adds to a page. Each part is one
@@ -18,8 +19,8 @@ export const messageRows = (ex: Executor) =>
 
 /**
  * The newest message of each of these tickets, and how many of the person's messages have no staff answer after them (an
- * automatic message is no answer: the rule of waiting_since). Only what is written on the ticket: a private note or
- * reason of the staff is in the audit log, never in ticket_messages.
+ * automatic message is no answer: the rule of waiting_since). The line that a staff member joined is nobody's words.
+ * Only what is written on the ticket: a private note or reason of the staff is in the audit log, never in ticket_messages.
  */
 export async function lastWordsOf(ex: Executor, ticketIds: readonly string[]): Promise<Map<string, MessageRow & { unanswered: number }>> {
   if (ticketIds.length === 0) return new Map();
@@ -29,6 +30,7 @@ export async function lastWordsOf(ex: Executor, ticketIds: readonly string[]): P
       AND p.n > coalesce((SELECT max(a.n) FROM ticket_messages a WHERE a.ticket_id = ticket_messages.ticket_id AND a.sender = 'support' AND a.auto IS NULL), 0))`.as("unanswered"))
     .distinctOn("ticket_messages.ticket_id")
     .where("ticket_messages.ticket_id", "in", [...ticketIds])
+    .where(sql<boolean>`ticket_messages.auto IS DISTINCT FROM ${JOINED}`)
     .orderBy("ticket_messages.ticket_id")
     .orderBy("ticket_messages.n", "desc")
     .execute();

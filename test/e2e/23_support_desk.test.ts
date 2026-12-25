@@ -59,7 +59,7 @@ describe("person replies chat-style (QO-1) and sees only the agent's first name 
     expect(seen.body["messages"].at(-1)).toMatchObject({ from: "support", adminName: "Sara", supportName: "Sara" });
     const again = await rider.post(`/support/tickets/${id}/messages`, { text: "Thanks, here is the receipt." });
     expect(again.status).toBe(201);
-    expect(again.body).toMatchObject({ status: "open", messages: [{ from: "rider" }, { from: "support" }, { from: "rider", text: "Thanks, here is the receipt." }] });
+    expect(again.body).toMatchObject({ status: "open", messages: [{ from: "rider" }, { from: "support", auto: "support_joined" }, { from: "support", text: "We look at it." }, { from: "rider", text: "Thanks, here is the receipt." }] });
     // another person's ticket is not found
     const other = await sim.rider(2);
     expect((await other.post(`/support/tickets/${id}/messages`, { text: "x" })).status).toBe(404);

@@ -9,6 +9,7 @@ import { scheduleTimer, type TimerHandler } from "../jobs/timers.js";
 import { ownLanguage, personCountry, pickNoticeLanguage } from "../notifications/noticeLanguage.js";
 import { cutReason } from "../notifications/refundDriverNotice.js";
 import { notify } from "../notifications/service.js";
+import { join } from "./joined.js";
 import * as desk from "./desk.js";
 
 /**
@@ -45,10 +46,14 @@ export async function moveraNotice(ex: Executor, ticket: Ticket, text: string, t
   }, now);
 }
 
-/** One message from Movera to one driver: into his open (or pending) movera ticket, else a new one; then the notice. */
-export async function sendMoveraMessage(trx: Trx, adminId: string, driverId: string, body: { text: string; title?: string | undefined }, zoneId: string | null, now: Date) {
+/**
+ * One message from Movera to one driver: into his open (or pending) movera ticket, else a new one; then the notice. `joins`:
+ * a staff member writes to this driver himself, so he joins an open conversation (0.18.305); a message to many does not.
+ */
+export async function sendMoveraMessage(trx: Trx, adminId: string, driverId: string, body: { text: string; title?: string | undefined }, zoneId: string | null, now: Date, joins = false) {
   let ticket = await trx.selectFrom("support_tickets").selectAll().where("driver_id", "=", driverId).where("origin", "=", "movera").where("status", "in", ["open", "pending"]).orderBy("created_at", "desc").limit(1).forUpdate().executeTakeFirst();
   if (ticket) {
+    if (joins) await join(trx, ticket, adminId, now);
     await trx.updateTable("support_tickets").set({ updated_at: now, last_message_at: now }).where("ticket_id", "=", ticket.ticket_id).execute();
   } else {
     const country = (await desk.countryOfZone(trx, zoneId)) ?? (await desk.personCountry(trx, { actor: "driver", subjectId: driverId }));

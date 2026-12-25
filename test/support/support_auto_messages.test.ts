@@ -72,7 +72,8 @@ describe("the list in the settings", () => {
     expect((s["autoMessages"] as Json[]).every((m) => m["on"] === false)).toBe(true);
     const id = await open();
     await anna.post(`/admin/tickets/${id}/claim`, {});
-    expect(await autos(id)).toEqual(["rider"]);
+    // Only the line that Anna joined (0.18.305), which is no setting.
+    expect(await autos(id)).toEqual(["rider", "support_joined"]);
   });
 
   it("the whole list is saved; without the field the stored list stays; a removed standard message stays removed", async () => {
@@ -130,8 +131,8 @@ describe("the beginning", () => {
     await anna.post(`/admin/tickets/${id}/leave`, {});
     await anna.post(`/admin/tickets/${id}/claim`, {});
     await anna.post(`/admin/tickets/${id}/reply`, { text: "Hello." });
-    expect(await autos(id)).toEqual(["rider", "support_took", "support"]);
-    const first = (await messages(id))[1]!;
+    expect(await autos(id)).toEqual(["rider", "support_joined", "support_took", "support"]);
+    const first = (await messages(id))[2]!;
     expect(first).toMatchObject({ text: textOf("support_took", "sv", "Anna"), adminName: "Anna", supportName: "Anna" });
     expect(JSON.stringify(first)).not.toContain("Lastname");
     // the greeting and the answer: one push each
@@ -145,7 +146,7 @@ describe("the beginning", () => {
     await on("support_took");
     const id = await open(driver);
     await anna.post(`/admin/tickets/${id}/reply`, { text: "Hello." });
-    expect(await autos(id, driver)).toEqual(["driver", "support_took", "support"]);
+    expect(await autos(id, driver)).toEqual(["driver", "support_joined", "support_took", "support"]);
     expect(await pushes(id)).toBe(1);
     const id2 = await open(driver);
     const claimed = (await anna.post(`/admin/tickets/${id2}/claim`, {})).body;
@@ -159,9 +160,9 @@ describe("the beginning", () => {
     // the owner has no first name in Team
     await owner.post(`/admin/tickets/${id}/claim`, {});
     await owner.post(`/admin/tickets/${id}/assign`, { adminId: anna.id, reason: "Knows it" });
-    expect(await autos(id)).toEqual(["rider"]);
+    expect(await autos(id)).toEqual(["rider", "support_joined", "support_joined"]);
     await anna.post(`/admin/tickets/${id}/reply`, { text: "Hello." });
-    expect(await autos(id)).toEqual(["rider", "support_took", "support"]);
+    expect(await autos(id)).toEqual(["rider", "support_joined", "support_joined", "support_took", "support"]);
     const internal = await open();
     await sim.db.updateTable("support_tickets").set({ opened_by: "admin", visible_to_person: false }).where("ticket_id", "=", internal).execute();
     await anna.post(`/admin/tickets/${internal}/claim`, {});
@@ -193,7 +194,7 @@ describe("silence (the 30-second check)", () => {
     expect(await pushes(id)).toBe(1);
     await age(id, 601);
     await sweep();
-    expect((await autos(id)).slice(3)).toEqual(["support", "rider", "support_silent"]);
+    expect((await autos(id)).slice(3)).toEqual(["support_joined", "support", "rider", "support_silent"]);
     expect(await pushes(id)).toBe(1);
   });
 
@@ -207,7 +208,7 @@ describe("silence (the 30-second check)", () => {
     expect(JSON.stringify([saved.body, (await owner.get("/admin/support/settings?country=SE")).body])).not.toContain("autoSince");
     await sweep();
     expect(await autos(old)).toEqual(["rider"]);
-    expect(await autos(oldAnswered)).toEqual(["rider", "support"]);
+    expect(await autos(oldAnswered)).toEqual(["rider", "support_joined", "support"]);
     // A silence that began after the switch-on gets it; the same settings saved again do not move the start.
     const setBack = (seconds: number) => sql`UPDATE support_settings SET doc = jsonb_set(doc, '{autoSince,support_silent}', to_jsonb(to_char((${sim.clock.now}::timestamptz - make_interval(secs => ${seconds})) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))) WHERE country = 'SE'`.execute(sim.db);
     await setBack(700);
@@ -235,17 +236,17 @@ describe("silence (the 30-second check)", () => {
     const movera = (await owner.post(`/admin/drivers/${driver.id}/message`, { text: "News" })).body["ticketId"] as string;
     for (const t of [id, solved, movera]) await age(t, 86_400 - 60);
     await sweep();
-    expect(await autos(id)).toEqual(["rider", "support"]);
+    expect(await autos(id)).toEqual(["rider", "support_joined", "support"]);
     for (const t of [id, solved, movera]) await age(t, 61);
     await sweep();
     // a second answer without a word from the person is the same silence
     await anna.post(`/admin/tickets/${id}/reply`, { text: "Are you there?" });
     await age(id, 2 * 86_400);
     await sweep();
-    expect(await autos(id)).toEqual(["rider", "support", "person_silent", "support"]);
+    expect(await autos(id)).toEqual(["rider", "support_joined", "support", "person_silent", "support"]);
     expect(await pushes(id)).toBe(3);
     expect((await anna.get(`/admin/tickets/${id}`)).body["status"]).toBe("pending");
-    expect(await autos(solved)).toEqual(["rider", "support"]);
+    expect(await autos(solved)).toEqual(["rider", "support_joined", "support"]);
     expect(await autos(movera, driver)).toEqual(["support"]);
   });
 });
@@ -261,8 +262,8 @@ describe("finish", () => {
     expect(done.body).toMatchObject({ status: "resolved", solvedBy: anna.id, unreadForAdmin: false });
     expect(done.body).toHaveProperty("firstReplyAt");
     expect(done.body).not.toHaveProperty("assignedTo");
-    expect(await autos(id)).toEqual(["rider", "support", "finished"]);
-    expect((await messages(id))[2]).not.toHaveProperty("adminName");
+    expect(await autos(id)).toEqual(["rider", "support_joined", "support", "finished"]);
+    expect((await messages(id))[3]).not.toHaveProperty("adminName");
     expect(await pushes(id)).toBe(1);
     expect((await anna.post(`/admin/tickets/${id}/finish`, {})).body["reason"]).toBe("ticket_not_open");
     const audit = await sim.db.selectFrom("admin_audit").select("detail").where("target_id", "=", id).where("action", "=", "ticket.finish").execute();
@@ -270,7 +271,7 @@ describe("finish", () => {
     expect(JSON.stringify(audit)).not.toContain("money");
     await bo.post(`/admin/tickets/${id}/reopen`, { reason: "Again" });
     expect((await bo.post(`/admin/tickets/${id}/finish`, {})).status).toBe(200);
-    expect(await autos(id)).toEqual(["rider", "support", "finished", "finished"]);
+    expect(await autos(id)).toEqual(["rider", "support_joined", "support", "finished", "finished"]);
     expect(await pushes(id)).toBe(2);
   });
 

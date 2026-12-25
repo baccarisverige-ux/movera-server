@@ -79,11 +79,11 @@ export async function adminMessagePerson(trx: Trx, who: Principal, actor: "rider
   if (actor === "driver") {
     const rawTitle = (body as { title?: unknown } | null)?.title;
     if (rawTitle !== undefined && (typeof rawTitle !== "string" || rawTitle.trim() === "" || rawTitle.length > 80)) throw badRequest("title (1–80 characters).", "invalid_body");
-    const id = await sendMoveraMessage(trx, who.subjectId, personId, { text, title: rawTitle as string | undefined }, zoneId, now);
+    const id = await sendMoveraMessage(trx, who.subjectId, personId, { text, title: rawTitle as string | undefined }, zoneId, now, true);
     await audit(trx, { adminId: who.subjectId, action: "driver.message", targetType: "driver", targetId: personId, zoneId, detail: { ticketId: id }, at: now });
     const row = await trx.selectFrom("support_tickets").selectAll().where("ticket_id", "=", id).executeTakeFirstOrThrow();
     const msgs = await trx.selectFrom("ticket_messages").leftJoin("admins", "admins.admin_id", "ticket_messages.admin_id")
-      .select(["ticket_messages.message_id", "ticket_messages.sender", "ticket_messages.text", "ticket_messages.at", "admins.first_name as admin_first", "admins.name as admin_name"])
+      .select(["ticket_messages.message_id", "ticket_messages.auto", "ticket_messages.sender", "ticket_messages.text", "ticket_messages.at", "admins.first_name as admin_first", "admins.name as admin_name"])
       .where("ticket_messages.ticket_id", "=", id).orderBy("ticket_messages.n").execute();
     return ticketView(row as never, msgs);
   }
@@ -100,7 +100,7 @@ export async function adminMessagePerson(trx: Trx, who: Principal, actor: "rider
   await pushStaffMessage(trx, row, text, now);
   await audit(trx, { adminId: who.subjectId, action: `${actor}.message`, targetType: actor, targetId: personId, zoneId, detail: { ticketId }, at: now });
   const messages = await trx.selectFrom("ticket_messages").leftJoin("admins", "admins.admin_id", "ticket_messages.admin_id")
-    .select(["ticket_messages.message_id", "ticket_messages.sender", "ticket_messages.text", "ticket_messages.at", "admins.first_name as admin_first", "admins.name as admin_name"])
+    .select(["ticket_messages.message_id", "ticket_messages.auto", "ticket_messages.sender", "ticket_messages.text", "ticket_messages.at", "admins.first_name as admin_first", "admins.name as admin_name"])
     .where("ticket_messages.ticket_id", "=", ticketId).orderBy("ticket_messages.n").execute();
   return ticketView(row as never, messages);
 }

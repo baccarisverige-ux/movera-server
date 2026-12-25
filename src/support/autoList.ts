@@ -5,6 +5,8 @@ import { ApiError } from "../http/errors.js";
 export type AutoWhen = "person_wrote" | "support_took" | "support_silent" | "person_silent" | "finished" | "reopened";
 export type AutoMessage = { id: string; when: AutoWhen; on: boolean; minutes?: number; text: { sv: string; fr: string; en: string } };
 
+/** The tickets nobody is written to: the account is closed. */
+export const DELETION_CATEGORY = (contract as unknown as { deletionFollowUp: { category: string } }).deletionFollowUp.category;
 const SPEC = (contract as unknown as { supportDesk: { autoMessages: { when: AutoWhen[]; defaults: AutoMessage[] } } }).supportDesk.autoMessages;
 export const AUTO_DEFAULTS: readonly AutoMessage[] = SPEC.defaults;
 /** 0.18.299 `reopened`: not one of the standard messages; it is in a country's list only when staff put it there. */

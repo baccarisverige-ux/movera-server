@@ -133,7 +133,9 @@ describe("when the line is written", () => {
     expect((await thread(id)).at(-1)).toBe("+Bo");
     // A second Movera message to the same driver goes into the open conversation: the colleague who writes it joins.
     const d = (await anna.post(`/admin/drivers/${driver.id}/message`, { text: "One." })).body["ticketId"] as string;
-    expect((await bo.post(`/admin/drivers/${driver.id}/message`, { text: "Two." })).body["ticketId"]).toBe(d);
+    const two = (await bo.post(`/admin/drivers/${driver.id}/message`, { text: "Two." })).body;
+    expect(two["ticketId"]).toBe(d);
+    expect((two["messages"] as Json[]).map((m) => m["auto"] ?? m["from"])).toEqual(["support", "support_joined", "support"]);
     expect(await thread(d, driver)).toEqual(["support", "+Bo", "support"]);
   });
 
