@@ -37,6 +37,8 @@ const EXTRA: Record<string, Op> = {
   "GET /rider/payment-defaults": { actors: ["rider"] },
   "PUT /rider/payment-defaults": { actors: ["rider"] },
   "GET /admin/riders/:riderId/payment-defaults": { actors: ["admin"], permission: "riders.read" },
+  // Contract 0.18.312 (contract.json#payoutById): one payout by its id. Remove this one with the contract copy.
+  "GET /admin/payouts/:payoutId": { actors: ["admin"], permission: "finance.read" },
 };
 const contractOps = () => contractOpsOf(EXTRA);
 

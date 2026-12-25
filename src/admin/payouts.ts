@@ -477,10 +477,22 @@ export const closeWeeks = closePeriods;
 
 const SELECT_PAYOUT = ["payouts.payout_id", "payouts.driver_id", "payouts.zone_id", "payouts.currency", "payouts.amount_minor", "payouts.lines", "payouts.trip_count", "payouts.source", "payouts.status", "payouts.period_start", "payouts.period_end", "payouts.note", "payouts.created_at", "payouts.paid_at", "payouts.paid_by", "payouts.paid_summary", "payouts.payee_fleet_id", "payouts.payee_split", "drivers.first_name", "drivers.last_name"] as const;
 
-export async function listPayouts(ex: Executor, who: Principal, input: { cursor?: string; limit: number; status?: string[]; driverId?: string; from?: string; to?: string; total?: boolean }) {
-  let q = ex.selectFrom("payouts").innerJoin("drivers", "drivers.driver_id", "payouts.driver_id").select(SELECT_PAYOUT);
+/** The payouts this admin may read (his zones; a Super admin all): the list and one payout by its id. */
+function payoutsFor(ex: Executor, who: Principal) {
+  const q = ex.selectFrom("payouts").innerJoin("drivers", "drivers.driver_id", "payouts.driver_id").select(SELECT_PAYOUT);
   const zones = zonesOf(who);
-  if (zones) q = q.where("payouts.zone_id", "in", zones.length ? zones : ["-"]);
+  return zones ? q.where("payouts.zone_id", "in", zones.length ? zones : ["-"]) : q;
+}
+
+/** v0.18.312 (contract.json#payoutById): GET /admin/payouts/{payoutId}, the list's row. Unknown and outside the admin's zones: the same 404. */
+export async function onePayout(ex: Executor, who: Principal, payoutId: string) {
+  const row = await payoutsFor(ex, who).where("payouts.payout_id", "=", payoutId).executeTakeFirst();
+  if (row === undefined) throw notFound("No such payout.", "payout_not_found");
+  return (await payoutViews(ex, [row as PayoutRow], "admin"))[0]!;
+}
+
+export async function listPayouts(ex: Executor, who: Principal, input: { cursor?: string; limit: number; status?: string[]; driverId?: string; from?: string; to?: string; total?: boolean }) {
+  let q = payoutsFor(ex, who);
   const statuses = (input.status ?? []).filter((s) => s === "pending" || s === "pending_approval" || s === "paid") as ("pending" | "pending_approval" | "paid")[];
   // A status the server never gives (failed, held) matches nothing.
   if (input.status?.length) q = statuses.length ? q.where("payouts.status", "in", statuses) : q.where(sql<boolean>`false`);
