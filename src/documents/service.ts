@@ -368,12 +368,13 @@ export async function reviewDocument(trx: Trx, who: Principal, documentId: strin
   if (renewal) return reviewRenewal(trx, who, renewal, body, now, gate);
   const row = await loadForAdmin(trx, who, documentId, true);
   assertReason(body.decision, body.note);
-  if (body.decision === "approved") await approveWhatWasOpened(trx, who, { reviewedId: row.document_id, mainId: row.document_id, version: row.version }, () => documentView(row, "admin"));
   // v0.18.164 (owner 2026-11-25 "Yes, fix all 3", upload safety): a file document with no file is never approved.
   if (body.decision === "approved" && (await documentKindIn(trx, row)) === "file") {
     const file = row.file_name === null ? undefined : await trx.selectFrom("document_files").select("document_id").where("document_id", "=", row.document_id).executeTakeFirst();
     if (file === undefined) throw badRequest("This document has no file yet; it cannot be approved.", "no_file");
   }
+  // A paper without a file has nothing to open: today's rule.
+  if (body.decision === "approved" && row.file_name !== null) await approveWhatWasOpened(trx, who, { reviewedId: row.document_id, mainId: row.document_id, version: row.version }, () => documentView(row, "admin"));
   const expiresAt = await approvalExpiry(trx, row, body, row.expires_at, now);
   // v0.18.226 (contract.json#documentNumbers): the licence number / the tick, else refused.
   const numbers = body.decision === "approved" ? await applyDocumentNumbers(trx, who, row, body, now, gate) : { olderPanel: false };
@@ -470,17 +471,17 @@ export async function adminDocumentFile(trx: Trx, key: DocumentKey, who: { subje
  * counts only for the file this admin opened. His last opening of this document (GET /admin/documents/{id}/file, the
  * document or its renewal, written in the audit with the version) must be of the item he approves, at its version now.
  * A file the driver sent after it was opened (an upload moves the version) is refused: 409 version_mismatch with the
- * document as it is now, nothing approved; the admin opens it again. An admin who never opened it, or opened it before
- * this release (no version in the audit), keeps today's rule. The review body carries no version (contract: Document has
- * no version, Idempotency-Key only); a version sent by the admin page needs a contract line first.
+ * document as it is now, nothing approved; the admin opens it again. A 2 (owner 2026-12-25, v0.18.297,
+ * contract.json#driverOnboarding.approveAfterOpening): an admin who never opened it, or whose opening has no version in
+ * the audit (before R4 / R5), is refused too: 409 conflict, reason not_opened. The review body carries no version
+ * (contract: Document has no version, Idempotency-Key only); the audit is what counts.
  */
 async function approveWhatWasOpened(trx: Trx, who: Principal, item: { reviewedId: string; mainId: string; version: number }, view: () => unknown): Promise<void> {
   const ids = [...new Set([item.reviewedId, item.mainId])];
   const last = await trx.selectFrom("admin_audit").select(["target_id", "detail"]).where("action", "=", "document.file").where("admin_id", "=", who.subjectId).where("target_id", "in", ids)
     .orderBy("at", "desc").orderBy(sql`audit_id`, "desc").limit(1).executeTakeFirst();
-  if (!last) return;
-  const opened = (last.detail as { version?: unknown } | null)?.version;
-  if (typeof opened !== "number") return;
+  const opened = (last?.detail as { version?: unknown } | null | undefined)?.version;
+  if (last === undefined || typeof opened !== "number") throw new ApiError("conflict", "Open the file before you approve it.", { reason: "not_opened" });
   if (last.target_id === item.reviewedId && opened === item.version) return;
   throw new ApiError("version_mismatch", "The driver sent a new file after you opened it. Open it again before you approve.", { projection: view() });
 }

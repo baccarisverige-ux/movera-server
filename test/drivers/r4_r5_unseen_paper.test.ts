@@ -5,6 +5,7 @@
 import { signup } from "../support/seed.js";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { audit } from "../../src/admin/audit.js";
 import { TEST_PHONES } from "../../src/auth/testPhones.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
@@ -130,8 +131,9 @@ describe("A 2 (owner 2026-12-25): a paper with a file is approved only by an adm
     const other = await adminSession(app, database.db, "super", { now: clock.now });
     expect(await fileSeen(id)).toBe(5);
     expect((await approve(id, other.headers)).json().reason).toBe("not_opened");
-    await database.db.updateTable("admin_audit").set({ detail: JSON.stringify({ driverId, type: "driving_license" }) }).where("action", "=", "document.file").where("target_id", "=", id).execute();
-    expect((await approve(id)).json().reason).toBe("not_opened");
+    // An opening written before R4 / R5: the audit has no version, so it does not say which file was seen.
+    await database.db.transaction().execute((trx) => audit(trx, { adminId: other.adminId, action: "document.file", targetType: "document", targetId: id, zoneId: null, detail: { driverId, type: "driving_license" }, at: clock.now }));
+    expect((await approve(id, other.headers)).json().reason).toBe("not_opened");
     expect(await statusOf(id)).toBe("in_review");
   });
 
