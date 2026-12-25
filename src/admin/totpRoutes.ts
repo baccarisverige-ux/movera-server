@@ -6,7 +6,7 @@ import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { runIdempotent } from "../http/idempotency.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
-import { ADMIN, openAdminSession, type AdminDeps } from "./auth.js";
+import { ADMIN, openAdminSession, releaseSignInTry, reserveSignInTry, type AdminDeps } from "./auth.js";
 import { requireFreshSecondFactor, withSecondFactorFailures } from "./secondFactor.js";
 import { anyCardOnLive } from "../payments/cardZone.js"; // v0.18.226 P1 step 8
 import { contract } from "../contract/contract.js";
@@ -67,12 +67,11 @@ export async function adminTotpRoutes(app: FastifyInstance, deps: AdminDeps): Pr
    */
   async function passwordCheck(who: { email: string; passwordHash: string | null }, password: string | undefined, ip: string | undefined, at: Date): Promise<void> {
     if (password === undefined) throw badRequest("Enter your password.", "password_required");
-    await notLocked(who.email, at);
+    // R8 (route 19): counted before the slow check, one at a time per e-mail and address, like the sign-in.
+    const tryId = await reserveSignInTry(deps.db, who.email, ip, new Date(at.getTime() - ADMIN.failureWindowMs), at);
     const ok = who.passwordHash !== null && (await argonVerify(who.passwordHash, password).catch(() => false));
-    if (!ok) {
-      await deps.db.insertInto("admin_sign_in_failures").values({ email: who.email, ip: ip ?? null, at }).execute();
-      throw new ApiError("unauthenticated", "Wrong password.", { reason: "invalid_credentials" });
-    }
+    if (!ok) throw new ApiError("unauthenticated", "Wrong password.", { reason: "invalid_credentials" });
+    await releaseSignInTry(deps.db, tryId);
   }
   /** Wrong confirm codes count like wrong passwords (the same 5-per-15-minutes lock on the e-mail). */
   async function notLocked(email: string, at: Date): Promise<void> {
