@@ -152,7 +152,8 @@ export async function driversWithClashingBooking(ex: Executor, trip: TripRow, dr
   const next = new Map<string, { at: number; pickup: { lat: number; lng: number } }>();
   for (const h of held) {
     if (!h.scheduled_at || !h.driver_id) continue;
-    if (h.scheduled_at.getTime() < (next.get(h.driver_id)?.at ?? Infinity)) next.set(h.driver_id, { at: h.scheduled_at.getTime(), pickup: h.pickup as { lat: number; lng: number } });
+    // Past its pickup time it is not his next one any more, as in the driver app (home_scheduled.dart _passedUnplanned).
+    if (h.scheduled_at > now && h.scheduled_at.getTime() < (next.get(h.driver_id)?.at ?? Infinity)) next.set(h.driver_id, { at: h.scheduled_at.getTime(), pickup: h.pickup as { lat: number; lng: number } });
     const a0 = now.getTime();
     const a1 = a0 + (pickupSecondsOf(h.driver_id) + (trip.duration_seconds ?? 0)) * 1000 + spare;
     const b0 = h.scheduled_at.getTime();
