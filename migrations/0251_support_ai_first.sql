@@ -32,7 +32,6 @@ CREATE TABLE IF NOT EXISTS support_ai_calls (
   started_at    timestamptz,
   ended_at      timestamptz,
   result        text,
-  language      text,
   input_tokens  integer,
   output_tokens integer,
   UNIQUE (ticket_id, message_n)

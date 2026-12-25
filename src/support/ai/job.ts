@@ -4,12 +4,12 @@ import type { Timer, TimerHandler } from "../../jobs/timers.js";
 import { pushSupportAnswer } from "../answerPush.js";
 import { AiFailure, type AiReply, type AiRequest, costOf, type FailureKind, type Usage } from "./client.js";
 import { rideFacts } from "./facts.js";
-import { AI_MESSAGE, aiFor, answersIn, handOver, SUPPORT_AI, type AiTicket, type Handed } from "./flow.js";
+import { AI_MESSAGE, aiFor, answersIn, handOver, SUPPORT_AI, talkLanguage, type AiTicket, type Handed } from "./flow.js";
 import { supportAi } from "./parts.js";
 import { cleanWords, withoutRideLines } from "./sent.js";
 import { aiSettings } from "./settings.js";
 import { wrongWithText } from "./textChecks.js";
-import { isLang, LANGS, WORDS } from "./words.js";
+import { LANGS, type Lang, WORDS } from "./words.js";
 import * as desk from "../desk.js";
 
 export { SUPPORT_AI };
@@ -74,7 +74,7 @@ async function inTime<T>(work: Promise<T>, ms: number): Promise<T> {
 const NO_WORDS = "(no words, only the ride was chosen)";
 /** contract.json#supportDesk.aiFirst.sent: the whole of what leaves the server. */
 export async function requestOf(db: Db, ticketId: string, now: Date): Promise<AiRequest> {
-  const t = await db.selectFrom("support_tickets").select(["rider_id", "driver_id", "trip_id", "category"]).where("ticket_id", "=", ticketId).executeTakeFirstOrThrow();
+  const t = await db.selectFrom("support_tickets").selectAll().where("ticket_id", "=", ticketId).executeTakeFirstOrThrow();
   const person = t.rider_id ? "rider" : "driver";
   const { facts, hide } = await rideFacts(db, { actor: person, subjectId: (t.rider_id ?? t.driver_id)! }, t.trip_id, now);
   const rows = await db.selectFrom("ticket_messages").select(["sender", "text", "auto"]).where("ticket_id", "=", ticketId).orderBy("n").execute();
@@ -82,9 +82,9 @@ export async function requestOf(db: Db, ticketId: string, now: Date): Promise<Ai
     if (m.sender !== "support") return [{ from: "person", text: cleanWords(withoutRideLines(m.text), hide) || NO_WORDS }];
     return m.auto === AI_MESSAGE ? [{ from: "ai", text: withoutQuestion(m.text) }] : [];
   });
-  return { person, topic: t.category, facts: [...supportAi().general, ...facts], lines };
+  return { person, language: await talkLanguage(db, t), topic: t.category, facts: [...supportAi().general, ...facts], lines };
 }
-const withQuestion = (text: string, lang: keyof typeof WORDS.question) => `${text}\n\n${WORDS.question[lang]}`;
+const withQuestion = (text: string, lang: Lang) => `${text}\n\n${WORDS.question[lang]}`;
 function withoutQuestion(text: string): string {
   const end = LANGS.map((l) => `\n\n${WORDS.question[l]}`).find((q) => text.endsWith(q));
   return end ? text.slice(0, -end.length) : text;
@@ -97,7 +97,6 @@ function judge(came: Came): { reason: Handed } | { text: string; full: boolean }
   if (reply.kind === "danger") return { reason: "danger" };
   if (reply.kind === "wants_person") return { reason: "asked_person" };
   if (reply.kind === "does_not_know") return { reason: "does_not_know" };
-  if (!isLang(reply.language)) return { reason: "language" };
   const full = reply.kind === "answer";
   const sent = new Set(request.facts.map((f) => f.id));
   if (full && (reply.facts.length === 0 || reply.facts.some((id) => !sent.has(id)))) return { reason: "no_fact" };
@@ -107,7 +106,7 @@ function judge(came: Came): { reason: Handed } | { text: string; full: boolean }
     console.warn(JSON.stringify({ msg: "support AI: a text was not shown, a person takes over", check: wrong }));
     return { reason: "text_refused" };
   }
-  return { text: full ? withQuestion(reply.text, reply.language) : reply.text, full };
+  return { text: full ? withQuestion(reply.text, request.language) : reply.text, full };
 }
 
 /** Under the ticket's lock: only when the AI still has it and he has not written since. */
@@ -119,10 +118,9 @@ async function settle(trx: Trx, call: Call, came: Came, now: Date): Promise<void
   const result = !current ? "dropped" : "failed" in came ? (came.failed === "slow" ? "slow" : "error") : came.reply.kind;
   await trx.updateTable("support_ai_calls").set({
     ended_at: now, result, ...(usage ? { cost_microusd: costOf(call.model, usage), input_tokens: usage.input, output_tokens: usage.output } : {}),
-    ...("reply" in came && isLang(came.reply.language) ? { language: came.reply.language } : {}),
   }).where("call_id", "=", call.call_id).execute();
   if (!current || !t) return;
-  const s = await aiFor(trx, t.rider_id ? { actor: "rider", subjectId: t.rider_id } : { actor: "driver", subjectId: t.driver_id! }, await desk.ticketCountry(trx, t), now);
+  const s = await aiFor(trx, t.rider_id ? { actor: "rider", subjectId: t.rider_id } : { actor: "driver", subjectId: t.driver_id! }, await desk.ticketCountry(trx, t));
   if (s === null) return handOver(trx, t, "switched_off", now);
   const next = judge(came);
   if ("reason" in next) return handOver(trx, t, next.reason, now);

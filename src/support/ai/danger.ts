@@ -33,6 +33,3 @@ export function dangerMatcher(list: readonly string[]): (text: string) => boolea
     return exact?.test(said) === true || folded?.test(noAccents(said)) === true;
   };
 }
-
-/** No list covers Arabic letters, so such a text is a person's. */
-export const hasArabicLetters = (text: string): boolean => /\p{Script=Arabic}/u.test(text);

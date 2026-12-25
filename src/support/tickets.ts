@@ -15,7 +15,7 @@ import * as desk from "./desk.js";
 import { CLAIM_OVER, givenTo } from "./claims.js";
 import { pokeAlerts } from "../alerts/detector.js";
 import { pushSupportAnswer } from "./answerPush.js";
-import { AI_HANDED, AI_MESSAGE, aiHas, aiStarts, handOver, heChose, heWrote } from "./ai/flow.js";
+import { AI_HANDED, AI_MESSAGE, aiHas, aiStarts, aiStateFor, handOver, heChose, heWrote } from "./ai/flow.js";
 import { AI_NAME } from "./ai/words.js";
 import { greet, sendAuto, unreadForPerson } from "./autoMessages.js";
 import { assertMayOpen, holderDetails, mayOpen, mayOpenSql, type Staff, staffOf } from "./access.js";
@@ -81,6 +81,7 @@ export function ticketView(row: TicketRow, messages?: readonly MessageRow[], opt
   // v0.18.18 (owner "Real name from Team"): the first name set in Team; never an e-mail. The person's apps fall back
   // to the first word of the name only when it is not an e-mail (older accounts).
   // Checker LOW4: without a first name the apps show only "Movera Support" (no word of the old name).
+  const aiState = aiStateFor(row, opts.person === true || opts.toPerson === true);
   const nameOf = (m: MessageRow) => m.admin_first || undefined;
   const messageView = (m: MessageRow) => {
     const name = m.sender === "support" ? nameOf(m) : undefined;
@@ -108,7 +109,7 @@ export function ticketView(row: TicketRow, messages?: readonly MessageRow[], opt
     ...(opts.person ? {} : { unreadForAdmin: row.waiting_since != null }),
     ...(row.stage ? { stage: row.stage } : {}),
     // 0.18.323 (contract.json#supportDesk.aiFirst.state): absent = a person's from the start. Why it was handed over: staff only.
-    ...(row.ai_state ? { aiState: row.ai_state } : {}),
+    ...(aiState ? { aiState } : {}),
     ...(row.handed_at && !opts.person && !opts.toPerson ? { handedAt: row.handed_at.toISOString(), handedReason: row.handed_reason } : {}),
     // v0.18.231 (personUnread): the person's own views only.
     ...(opts.unread === undefined ? {} : { unread: opts.unread }),

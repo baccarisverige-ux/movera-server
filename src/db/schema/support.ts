@@ -68,7 +68,6 @@ export interface SupportAiCallsTable {
   started_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   ended_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   result: ColumnType<string | null, string | null | undefined, string | null>;
-  language: ColumnType<string | null, string | null | undefined, string | null>;
   input_tokens: ColumnType<number | null, number | null | undefined, number | null>;
   output_tokens: ColumnType<number | null, number | null | undefined, number | null>;
 }
