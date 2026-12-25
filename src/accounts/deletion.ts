@@ -14,6 +14,7 @@ import { openDeletionTicket, reactivationTicketNote } from "./deletionFollowUp.j
 import { eraseFleetDocumentNumbers } from "../documents/documentNumbers.js";
 import { newId } from "../ids.js";
 import { eraseOwnedFleetSellerData } from "../drivers/sellerDetails.js";
+import { eraseOldContacts } from "./oldContacts.js";
 
 /**
  * contract v0.18.134 (contract.json#accountDeletion; owner button 2026-11-20 "Accept, keep debt (Rec.)", Rules
@@ -212,6 +213,8 @@ async function eraseOne(trx: Trx, a: Due, now: Date): Promise<Record<string, num
   await run("push_devices", sql`DELETE FROM push_devices WHERE actor = ${a.kind} AND subject_id = ${a.id}`);
   // Fable round 3: every Face ID row of the person (devices, status reports, old token hashes).
   counts["biometric"] = await eraseBiometricRows(trx, a.kind, a.id);
+  // Owner 2026-12-25: the numbers and e-mails he had before, and typed ones; before the bell notices go (it reads them).
+  Object.assign(counts, await eraseOldContacts(trx, a.kind, a.id));
   await run("notifications", sql`DELETE FROM notifications WHERE audience = ${a.kind} AND subject_id = ${a.id}`);
   // Review round 3 SHOULD: unused Apple / Google sign-in link tokens of the person's identities (name, e-mail) first.
   await run("auth_link_tokens", sql`DELETE FROM auth_link_tokens WHERE provider_subject IN (SELECT provider_subject FROM auth_provider_links WHERE actor = ${a.kind} AND subject_id = ${a.id}) AND app = ${a.kind}`);

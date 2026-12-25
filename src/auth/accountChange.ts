@@ -125,10 +125,9 @@ export async function startPhoneChange(deps: AuthDeps, who: Who, phone: string, 
     const codeLength = await silentSmsWait(deps, phone, who.actor);
     return { requestId: newId("otp"), sessionId: newId("otp", now.getTime()), expiresAt: new Date(now.getTime() + OTP.expiresSeconds * 1000).toISOString(), retryAfterSeconds: OTP.retryAfterSeconds, codeLength };
   }
-  const challenge = await requestOtp(deps, { phone, app: who.actor, requestId: newId("otp") }, client);
-  // P1 step 2d: the code is this account's phone change code (its wrong tries count for the account).
-  await deps.db.updateTable("otp_sessions").set({ change_subject: changeSubjectOf(who) }).where("session_id", "=", challenge.sessionId).execute();
-  return challenge;
+  // P1 step 2d: the code is this account's phone change code (its wrong tries count for the account). Written with the
+  // code itself, so it is there also when the SMS is refused.
+  return requestOtp(deps, { phone, app: who.actor, requestId: newId("otp"), changeSubject: changeSubjectOf(who) }, client);
 }
 
 export async function verifyPhoneChange(deps: AuthDeps, who: Who, input: { phone: string; sessionId: string; code: string }, now: Date) {
@@ -314,7 +313,7 @@ const TEXT = {
 async function afterChange(trx: Trx, who: Who, what: "phone" | "email", old: string | null, now: Date) {
   const row = await trx.selectFrom(table(who.actor) as "drivers").select("language").where(idCol(who.actor) as "driver_id", "=", who.subjectId).executeTakeFirst();
   const l = row?.language === "sv" || row?.language === "fr" ? row.language : "en";
-  if (old) await trx.insertInto("outbound_notices").values({ channel: what === "phone" ? "sms" : "email", to_address: old, kind: `${what}_changed`, language: l, status: "pending_provider", created_at: now }).execute();
+  if (old) await trx.insertInto("outbound_notices").values({ channel: what === "phone" ? "sms" : "email", to_address: old, kind: `${what}_changed`, language: l, status: "pending_provider", created_at: now, actor: who.actor, subject_id: who.subjectId }).execute();
   // v0.18.66 §87: the bell + push follow the one notice-language rule (own → country → en); the SMS / e-mail to the OLD
   // address keeps its own language rule above (supervisor answer 13, owner to review).
   const n = await noticeLanguage(trx, { actor: who.actor, id: who.subjectId, language: row?.language ?? null });
