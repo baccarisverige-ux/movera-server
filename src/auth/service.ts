@@ -210,7 +210,7 @@ export type OtpChallenge = { requestId: string; sessionId: string; expiresAt: st
 
 export async function requestOtp(
   deps: AuthDeps,
-  input: { phone: string; app: App; locale?: string | undefined; linkToken?: string | undefined; requestId: string },
+  input: { phone: string; app: App; locale?: string | undefined; linkToken?: string | undefined; requestId: string; changeSubject?: string },
   client: ClientInfo,
 ): Promise<OtpChallenge> {
   const now = deps.clock?.() ?? new Date();
@@ -336,6 +336,7 @@ export async function requestOtp(
         max_attempts: OTP.maxAttempts,
         expires_at: expiresAt,
         created_at: now,
+        change_subject: input.changeSubject ?? null,
       })
       .execute();
     const challenge = { requestId: input.requestId, sessionId, expiresAt: expiresAt.toISOString(), retryAfterSeconds: fast ? 0 : OTP.retryAfterSeconds, codeLength: code.length };
