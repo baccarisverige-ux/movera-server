@@ -68,22 +68,28 @@ export async function countsPerSide(query: TicketQuery): Promise<Record<PersonKi
   return out;
 }
 
-const NEWEST = "n1|";
+/** L-TICKET-TWICE-TOPIC: the topics that are safety. */
+export const SAFETY_TOPICS: readonly string[] = ["safety"];
+/** An open or pending safety ticket stands above every other one in order=newest (owner 2026-12-25). */
+const ON_TOP = sql<boolean>`(category = ANY(${SAFETY_TOPICS}::text[]) AND status IN ('open', 'pending'))`;
 
-/** order=newest: the newest message first (last_message_at, then the id). A cursor of the other order is refused. */
+/**
+ * order=newest: the open safety tickets, then the rest; in each the newest message first (last_message_at, then the id).
+ * The cursor is n1|at|id in the safety part, n0|at|id in the rest; one of the other order is refused.
+ */
 export async function newestPage<T extends { ticket_id: string; last_message_at: Date }>(query: TicketQuery, cursor: string | undefined, limit: number): Promise<{ page: T[]; nextCursor: string | null }> {
   let q = query;
   if (cursor !== undefined) {
     const raw = Buffer.from(cursor, "base64url").toString("utf8");
-    if (!raw.startsWith(NEWEST)) throw badRequest("The cursor is of another order.", "invalid_cursor");
-    const c = readCursor(Buffer.from(raw.slice(NEWEST.length)).toString("base64url"));
-    q = q.where(sql<boolean>`(last_message_at, ticket_id) < (${c.at}, ${c.id})`);
+    if (!isNewestCursor(cursor)) throw badRequest("The cursor is of another order.", "invalid_cursor");
+    const c = readCursor(Buffer.from(raw.slice(3)).toString("base64url"));
+    q = q.where(sql<boolean>`(${ON_TOP}, last_message_at, ticket_id) < (${raw.startsWith("n1|")}, ${c.at}, ${c.id})`);
   }
-  const rows = (await q.orderBy("last_message_at", "desc").orderBy("ticket_id", "desc").limit(limit + 1).execute()) as T[];
+  const rows = (await q.select(ON_TOP.as("on_top")).orderBy(ON_TOP, "desc").orderBy("last_message_at", "desc").orderBy("ticket_id", "desc").limit(limit + 1).execute()) as (T & { on_top: boolean })[];
   const page = rows.slice(0, limit);
   const last = page[page.length - 1];
-  const next = rows.length > limit && last ? Buffer.from(`${NEWEST}${Buffer.from(cursorOf(last.last_message_at, last.ticket_id), "base64url").toString("utf8")}`).toString("base64url") : null;
+  const next = rows.length > limit && last ? Buffer.from(`n${last.on_top ? 1 : 0}|${Buffer.from(cursorOf(last.last_message_at, last.ticket_id), "base64url").toString("utf8")}`).toString("base64url") : null;
   return { page, nextCursor: next };
 }
 /** Is this a cursor of order=newest? The order of before refuses it. */
-export const isNewestCursor = (cursor: string): boolean => Buffer.from(cursor, "base64url").toString("utf8").startsWith(NEWEST);
+export const isNewestCursor = (cursor: string): boolean => /^n[01]\|/.test(Buffer.from(cursor, "base64url").toString("utf8"));

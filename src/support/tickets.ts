@@ -16,7 +16,7 @@ import { pokeAlerts } from "../alerts/detector.js";
 import { pushSupportAnswer } from "./answerPush.js";
 import { greet, sendAuto, unreadForPerson } from "./autoMessages.js";
 import { moveraNotice } from "./moveraMessage.js";
-import { countsPerSide, isNewestCursor, lastWordsOf, messageRows, type MessageRow, newestPage, type PersonKind, ridesOf } from "./inbox.js";
+import { countsPerSide, isNewestCursor, lastWordsOf, messageRows, type MessageRow, newestPage, type PersonKind, ridesOf, SAFETY_TOPICS } from "./inbox.js";
 
 /**
  * Support tickets (contract v0.9.0 §16, contract.json#support; owner, 2026-10-27): the rider and driver apps open
@@ -109,14 +109,12 @@ async function messagesOf(ex: Executor, ticketId: string): Promise<MessageRow[]>
 
 /** Plan job 19: how long the same ticket sent again (with another key) gives the first one back. */
 const SAME_TICKET_MS = 60_000;
-/** L-TICKET-TWICE-TOPIC: the topics that are safety (high priority in openTicket below); never folded into another ticket. */
-const SAFETY_TOPICS: readonly string[] = ["safety"];
 
 /**
  * Plan job 19, the safety net against double tickets: the person's ticket about the same ride (or none) with the same
  * topic, subject and first message, made in the last 60 seconds and not solved or closed (those take no more messages).
  * The lock makes two sends at the same moment wait for each other.
- * L-TICKET-TWICE-TOPIC: a safety ticket is never given back: every safety send is its own ticket.
+ * L-TICKET-TWICE-TOPIC (SAFETY_TOPICS): a safety ticket is never given back: every safety send is its own ticket.
  */
 async function sameTicketJustOpened(trx: Trx, who: Who, body: { tripId?: string; category: string; subject: string; text: string }, now: Date): Promise<string | undefined> {
   if (SAFETY_TOPICS.includes(body.category)) return undefined;
