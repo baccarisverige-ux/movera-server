@@ -27,7 +27,7 @@ export async function gapRoadsOf(ex: Executor, tripId: string): Promise<GapRoads
 
 /** Route the not-yet-asked gaps of one trip's on-board trace (bounded by the table); errors leave the straight line. */
 export async function snapTripGaps(ex: Executor, router: Router, tripId: string, since: Date): Promise<void> {
-  const fixes = await ex.selectFrom("trip_locations").select(["lat", "lng", "accuracy", "measured_at", "speed_mps"]).where("trip_id", "=", tripId).where("measured_at", ">=", since).where("accuracy", "<=", PAID_KM_RULES.maxAccuracyM).orderBy("measured_at").execute();
+  const fixes = await ex.selectFrom("trip_locations").select(["lat", "lng", "accuracy", "measured_at", "speed_mps"]).where("trip_id", "=", tripId).where("measured_at", ">=", since).where("accuracy", "<=", PAID_KM_RULES.maxAccuracyM).where("accuracy", ">", 0).orderBy("measured_at").execute();
   const asked = await ex.selectFrom("trip_gap_roads").select(["from_ts", "to_ts"]).where("trip_id", "=", tripId).execute();
   const done = new Set(asked.map((r) => keyOf(new Date(r.from_ts), new Date(r.to_ts))));
   let count = done.size;

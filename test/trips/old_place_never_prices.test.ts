@@ -167,7 +167,8 @@ describe("(d) a wide place is heard, but it is not the car's place", () => {
     await send(now(FAR, { accuracy: 3000 }));
     const offer = await offered();
     expect(offer).toBeDefined();
-    expect(Number(offer!["pickupDistanceMeters"])).toBeLessThan(1000);
+    const kept = await sim.db.selectFrom("offers").select("pickup_meters").where("offer_id", "=", String(offer!["offerId"])).executeTakeFirstOrThrow();
+    expect(Number(kept.pickup_meters)).toBeLessThan(1000);
   });
 
   it("a wide place at the pickup of a driver whose good place is far: no offer from it", async () => {

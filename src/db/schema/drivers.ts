@@ -90,10 +90,14 @@ export interface DriverLocationsTable {
   silent_after: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** v0.18.220: when the one "still online" push of this silence is due. */
   silent_push_due: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
-  /** LOC-9 (contract.json#sendAge, migration 0232): when the place was heard on the server's clock (received - ageAtSendMs); NULL = no age sent (not trusted for a decision). */
+  /** LOC-9 (contract.json#sendAge, migration 0234): the newest position heard, wide or not, on the server's clock (received - ageAtSendMs); NULL = no age sent. Never the age of the place. */
   heard_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
-  /** LOC-9: accuracy over WIDE_METERS (100 m), the server's one number. */
+  /** LOC-9: the newest position heard is wide: accuracy over WIDE_METERS (100 m), or 0 (unknown). */
   wide: Generated<boolean>;
+  /** LOC-5: when the last good place (lat, lng, measured_at, ...) was the car's, on the server's clock; NULL = none yet or a row from before 0234. */
+  good_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** LOC-5: the last good place's own width (accuracy is the newest heard one's). */
+  good_accuracy: ColumnType<number | null, number | null | undefined, number | null>;
   /** v0.18.220: when that push was sent (before received_at = an earlier silence). */
   silent_push_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
