@@ -41,7 +41,10 @@ async function stored() {
   const draft = await database.db.selectFrom("config_drafts").select(["version", "document"]).where("doc", "=", "driver_app_config").where("zone_id", "=", ZONE).executeTakeFirst();
   return { live, draft };
 }
-const switchRows = async () => (await database.db.selectFrom("admin_audit").select("action").where("action", "=", "payout.bank_payouts_switch").execute()).length;
+/** The switch's audit rows of this test (the audit only grows). */
+let rowsBefore = 0;
+const allSwitchRows = async () => (await database.db.selectFrom("admin_audit").select("action").where("action", "=", "payout.bank_payouts_switch").execute()).length;
+const switchRows = async () => (await allSwitchRows()) - rowsBefore;
 /** The call is refused with this answer, and the live document, the draft and the audit are as before. */
 async function refused(run: () => Promise<{ statusCode: number; body: string; json: () => unknown }>, status: number, reason: string) {
   const before = await stored();
@@ -61,7 +64,7 @@ beforeAll(async () => {
   setTotpKeys([totpKeyFrom(randomBytes(32).toString("base64"))!]);
 });
 beforeEach(async () => {
-  await database.db.deleteFrom("admin_audit").where("action", "=", "payout.bank_payouts_switch").execute();
+  rowsBefore = await allSwitchRows();
   owner = (await adminSession(app, database.db, "super", { now: clock.now })).headers;
   config = (await adminSession(app, database.db, "config", { now: clock.now })).headers;
 });
@@ -75,7 +78,7 @@ describe("an admin who is not a Super admin", () => {
     await store({ live });
     await refused(() => put(config, withSwitch(next)), 403, "super_admin_only");
   });
-  it.each([[undefined, true], [true, false], [true, undefined]])("cannot publish a draft that changes the live value %s to %s", async (live, draft) => {
+  it.each([[undefined, true], [true, false]])("cannot publish a draft that changes the live value %s to %s", async (live, draft) => {
     await store({ live, draft });
     await refused(() => publish(config, { note: "another change" }), 403, "super_admin_only");
   });
@@ -105,16 +108,17 @@ async function enrolled() {
   expect(start.statusCode, start.body).toBe(200);
   const secret = (start.json() as { secret: string }).secret;
   const now = () => totpCode(base32Decode(secret), totpStep(clock.now));
-  expect((await call(app, "POST", "/admin/auth/totp/enrol/confirm", headers, { code: now() })).statusCode).toBe(200);
+  const done = await call(app, "POST", "/admin/auth/totp/enrol/confirm", headers, { code: now() });
+  expect(done.statusCode, done.body).toBe(200);
   const code = () => {
     clock.now = new Date(clock.now.getTime() + 31_000);
     return now();
   };
-  return { headers, code };
+  return { headers, code, recoveryCode: (done.json() as { recoveryCodes: string[] }).recoveryCodes[0]! };
 }
 const NOTE = "card payments start";
 const valueOf = (row: { document: unknown } | undefined) => (row?.document as Doc | undefined)?.["bankPayouts"];
-const auditRow = () => database.db.selectFrom("admin_audit").select(["admin_id", "zone_id", "detail"]).where("action", "=", "payout.bank_payouts_switch").executeTakeFirstOrThrow();
+const auditRow = () => database.db.selectFrom("admin_audit").select(["admin_id", "zone_id", "detail"]).where("action", "=", "payout.bank_payouts_switch").orderBy("audit_id", "desc").executeTakeFirstOrThrow();
 
 describe("a Super admin", () => {
   it.each([[undefined, true], [true, false]])("saves the change %s to %s as a draft without a code: nothing is live and no switch row is written", async (live, next) => {
@@ -148,9 +152,19 @@ describe("a Super admin", () => {
     expect(row.admin_id).not.toBeNull();
     expect(row.detail).toEqual({ before: live ?? false, after: draft, reason: NOTE });
     // The same code again changes nothing.
-    await database.db.deleteFrom("admin_audit").where("action", "=", "payout.bank_payouts_switch").execute();
+    rowsBefore = await allSwitchRows();
     await store({ live, draft });
     await refused(() => publish(me.headers, { note: NOTE, totpCode: code }), 403, "invalid_totp_code");
+  });
+  it("may use a recovery code, once; five wrong codes lock it, also for a right one", async () => {
+    const me = await enrolled();
+    await store({ live: undefined, draft: true });
+    expect((await publish(me.headers, { note: NOTE, recoveryCode: me.recoveryCode })).statusCode).toBe(200);
+    rowsBefore = await allSwitchRows();
+    await store({ live: undefined, draft: true });
+    await refused(() => publish(me.headers, { note: NOTE, recoveryCode: me.recoveryCode }), 403, "invalid_totp_code");
+    for (let i = 0; i < 4; i++) await refused(() => publish(me.headers, { note: NOTE }), 403, "invalid_totp_code");
+    await refused(() => publish(me.headers, { note: NOTE, totpCode: me.code() }), 429, "sign_in_locked");
   });
   it("cannot change it by a restore, on or off; a version without the value keeps the live one", async () => {
     await store({ live: undefined, older: true });
@@ -201,7 +215,7 @@ describe("left out is kept, never off", () => {
   });
   it("a value that is neither on nor off is refused", async () => {
     await store({ live: true });
-    for (const wrong of [null, "on", { on: "yes" }, { on: null }, {}]) await refused(() => put(owner, { ...base(), bankPayouts: wrong }), 400, "invalid_document");
+    for (const wrong of [null, "on", { on: "yes" }, { on: null }, { on: true, more: 1 }]) await refused(() => put(owner, { ...base(), bankPayouts: wrong }), 400, "invalid_document");
   });
 });
 
@@ -228,6 +242,16 @@ describe("the country's Standard turns no zone on", () => {
     await database.db.deleteFrom("config_drafts").where("doc", "=", "driver_app_config").where("zone_id", "=", ZONE).execute();
     await database.db.updateTable("config_live").set({ document: JSON.stringify({ ...withSwitch(true), version: 1 }) }).where("doc", "=", "driver_app_config").where("zone_id", "=", STANDARD).execute();
   };
+  it("open question Q2, as built today: the Standard itself is saved and published with the value on, by a Super admin with a code", async () => {
+    await store({ live: undefined });
+    await refused(() => call(app, "PUT", PATH, config, { expectedVersion: 1, country: "SE", document: { ...withSwitch(true), zoneId: STANDARD } }), 403, "super_admin_only");
+    const me = await enrolled();
+    const saved = await call(app, "PUT", PATH, me.headers, { expectedVersion: 1, country: "SE", document: { ...withSwitch(true), zoneId: STANDARD } });
+    expect(saved.statusCode, saved.body).toBe(200);
+    const done = await call(app, "POST", `${PATH}/publish`, me.headers, { expectedVersion: (saved.json() as { version: number }).version, country: "SE", note: NOTE, totpCode: me.code() });
+    expect(done.statusCode, done.body).toBe(200);
+    expect(valueOf((await stored()).live)).toBeUndefined();
+  });
   it("a zone's first own document starts without its value", async () => {
     await onStandard();
     const read = await call(app, "GET", `${PATH}?zoneId=${ZONE}`, config);
