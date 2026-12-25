@@ -97,7 +97,9 @@ describe("who opens what", () => {
     expect(his).toMatchObject({ canOpen: false, assignedTo: { name: "Anna" }, category: "help", stage: "ongoing", status: "open", unreadCountForAdmin: 1, person: mine["person"] });
     const { lastMessage, ...rest } = mine;
     expect(lastMessage).toMatchObject({ text: SECRET });
-    expect(his).toEqual({ ...rest, canOpen: false });
+    expect(mine["subject"]).toMatch(/^Help \d+$/);
+    // The subject is the person's own words: empty; the topic (category) says what it is about.
+    expect(his).toEqual({ ...rest, canOpen: false, subject: "" });
     await ok(anna, id, "finish");
     await rider.post(`/support/tickets/${id}/feedback`, { stars: 2, text: "Private opinion" });
     const after = await row(bo, id);
@@ -105,6 +107,21 @@ describe("who opens what", () => {
     expect(after["feedback"]).toEqual({ stars: 2, text: "", at: expect.any(String) });
     expect(JSON.stringify(after)).not.toMatch(/Private opinion|words of the person/);
     expect((await row(anna, id))["feedback"]).toMatchObject({ text: "Private opinion" });
+  });
+
+  it("a search in the person's words finds only what he may open; the ticket's and the ride's number find it as before", async () => {
+    const found = async (who: Admin, q: string) => ((await who.get(`/admin/tickets?limit=100&q=${encodeURIComponent(q)}`)).body["items"] as Json[]).map((t) => t["ticketId"]);
+    const id = await open();
+    const { subject } = await stored(id);
+    await sim.db.updateTable("support_tickets").set({ subject: `Umbrella ${subject}` }).where("ticket_id", "=", id).execute();
+    expect(await found(bo, "umbrella")).toEqual([id]);
+    await ok(anna, id, "claim");
+    expect([await found(anna, "umbrella"), await found(bo, "umbrella"), await found(owner, "umbrella"), await found(bo, id)]).toEqual([[id], [], [id], [id]]);
+    await ok(anna, id, "finish");
+    expect([await found(anna, "umbrella"), await found(bo, "umbrella"), await found(owner, "umbrella"), await found(bo, id)]).toEqual([[id], [], [id], [id]]);
+    // Who only wrote in it took part.
+    await sim.db.updateTable("support_tickets").set({ worked_by: [], solved_by: null }).where("ticket_id", "=", id).execute();
+    expect([await read(anna, id), await found(anna, "umbrella")]).toEqual([200, [id]]);
   });
 
   it("no command is a way round it: each is refused and writes nothing; the answer of a hand-over has no words either", async () => {
@@ -120,6 +137,7 @@ describe("who opens what", () => {
     expect(given).toMatchObject({ canOpen: false, assignedTo: { name: "Bo" } });
     expect(given).not.toHaveProperty("messages");
     expect(JSON.stringify(given)).not.toContain(SECRET);
+    expect(given["subject"]).toBe("");
     await ok(bo, id, "finish");
     for (const [verb, body] of [["solve", {}], ["reopen", { reason: "x" }], ["reply", { text: "x" }], ["topic", { category: "help" }]] as const) expect(await refused(cia, id, verb, body), verb).toEqual(ENDED);
   });

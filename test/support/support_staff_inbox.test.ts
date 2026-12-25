@@ -167,7 +167,9 @@ describe("riders and drivers apart", () => {
     const narrowed = await list("?counts=true&status=pending&personKind=driver");
     expect(ids(narrowed)).toEqual(["d1"]);
     expect(narrowed["counts"]).toEqual(all);
-    expect((await list("?counts=true&q=bag"))["counts"]).toEqual({ rider: { ...zero, resolved: 1, closed: 1 }, driver: zero });
+    expect((await list("?counts=true&q=bag", boss.headers))["counts"]).toEqual({ rider: { ...zero, resolved: 1, closed: 1 }, driver: zero });
+    // 0.18.308: an ended ticket he took no part in is not found by its words.
+    expect((await list("?counts=true&q=bag"))["counts"]).toEqual({ rider: zero, driver: zero });
     expect((await list("?counts=true&origin=movera"))["counts"]).toEqual({ rider: zero, driver: { ...zero, closed: 1 } });
     // Only when asked, and only on the first page.
     expect(await list("")).not.toHaveProperty("counts");
