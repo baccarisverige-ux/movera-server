@@ -98,10 +98,10 @@ export async function reencryptBankDetails(db: Db): Promise<number> {
   return done;
 }
 
-/** The driver's account erase (accounts/deletion.ts): numbers, holder names, history and old contacts, with the notices to them. */
+/** The driver's account erase (accounts/deletion.ts): numbers, holder names, history and old contacts, with the refused bank save notices written to them (no other notice: the address may be another person's now). */
 export const BANK_DETAILS_ERASE_SQL = (driverId: string) => [
   ["driver_bank_details", sql`DELETE FROM driver_bank_details WHERE driver_id = ${driverId}`],
   ["driver_bank_details_history", sql`DELETE FROM driver_bank_details_history WHERE driver_id = ${driverId}`],
-  ["outbound_notices_old_contacts", sql`DELETE FROM outbound_notices WHERE to_address IN (SELECT old_value FROM driver_contact_changes WHERE driver_id = ${driverId})`],
+  ["outbound_notices_old_contacts", sql`DELETE FROM outbound_notices WHERE kind = 'bank_save_refused' AND to_address IN (SELECT old_value FROM driver_contact_changes WHERE driver_id = ${driverId})`],
   ["driver_contact_changes", sql`DELETE FROM driver_contact_changes WHERE driver_id = ${driverId}`],
 ] as const;
