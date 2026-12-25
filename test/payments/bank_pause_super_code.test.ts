@@ -145,6 +145,32 @@ describe("POST /admin/drivers/{driverId}/bank-hold/release: ending one driver's 
     expect(await running()).toBe(true);
     expect(await audits("payout.bank_hold_release")).toEqual([]);
   });
+  it("a driver without a zone is a Super admin's of all zones; the admin's own zone and another zone as before", async () => {
+    const { zone_ids: home } = await db().selectFrom("drivers").select("zone_ids").where("driver_id", "=", driver.id).executeTakeFirstOrThrow();
+    const driverIn = (zone_ids: string[]) => db().updateTable("drivers").set({ zone_ids }).where("driver_id", "=", driver.id).execute();
+    const zoned = await sim.admin("super", home);
+    const key = (await zoned.post("/admin/auth/totp/enrol", { password: "a long e2e test password" })).body["secret"] as string;
+    const fresh = () => {
+      sim.clock.now = new Date(sim.clock.now.getTime() + 30_000);
+      return totpCode(base32Decode(key), totpStep(sim.clock.now));
+    };
+    expect((await zoned.post("/admin/auth/totp/enrol/confirm", { code: fresh() })).status).toBe(200);
+    try {
+      for (const zones of [[], ["Z_OTHER"]]) {
+        await driverIn(zones);
+        expect(answer(await release(zoned, { reason: "driver called", totpCode: fresh() })), JSON.stringify(zones)).toEqual([403, "zone_out_of_scope"]);
+        expect(await running()).toBe(true);
+      }
+      expect(await audits("payout.bank_hold_release")).toEqual([]);
+      await driverIn(home);
+      expect((await release(zoned, { reason: "driver called", totpCode: fresh() })).status).toBe(204);
+      await db().updateTable("driver_bank_holds").set({ released_at: null, released_by: null, release_reason: null }).where("driver_id", "=", driver.id).execute();
+      await driverIn([]);
+      expect((await release(owner, { reason: "driver called", totpCode: code() })).status).toBe(204);
+    } finally {
+      await driverIn(home);
+    }
+  });
   it("a Super admin with a reason and a fresh code (or a recovery code) ends it; one audit row; again: 409", async () => {
     expect(answer(await release(owner, { totpCode: code() }))).toEqual([400, "reason_required"]);
     const ok = await release(owner, { reason: "driver called, own bank", totpCode: code() });
