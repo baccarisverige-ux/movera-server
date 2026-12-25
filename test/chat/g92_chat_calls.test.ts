@@ -269,7 +269,20 @@ describe("v0.18.56 §78 admin", () => {
 });
 
 describe("v0.18.56 §78 incoming-call push", () => {
-  it("G12 call_ringing: a push-only row for a callee with no open stream (not in GET /notifications); none when the callee's stream is open", async () => {
+  /** v0.18.284 (A 1): with a stream row of the callee seen now, a new call still writes exactly one push-only row. */
+  async function callWithStreamOpen(tripId: string, callee: { actor: "rider" | "driver"; subjectId: string; headers: Record<string, string> }, caller: Record<string, string>) {
+    await database.db.deleteFrom("notifications").where("kind", "=", "call_ringing").execute();
+    await database.db.insertInto("trip_stream_presence").values({ stream_id: `sse_test_${callee.actor}`, trip_id: tripId, actor: callee.actor, subject_id: callee.subjectId, seen_at: clock.now }).execute();
+    const started = await call(app, "POST", `/trips/${tripId}/call`, caller, {});
+    expect(started.statusCode).toBe(200);
+    const rows = await database.db.selectFrom("notifications").selectAll().where("kind", "=", "call_ringing").execute();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ audience: callee.actor, subject_id: callee.subjectId, bell: false, data: { tripId, callId: started.json().callId } });
+    expect(rows[0]!.push_until).toEqual(new Date(clock.now.getTime() + started.json().ringSeconds * 1000));
+    expect(await noticesOf(callee.headers, "call_ringing")).toEqual([]);
+  }
+
+  it("G12 call_ringing: a push-only row for the callee (not in GET /notifications), with no open stream and also when the rider's stream is open", async () => {
     const { tripId } = await accepted();
     await database.db.deleteFrom("notifications").where("kind", "=", "call_ringing").execute();
     expect((await call(app, "POST", `/trips/${tripId}/call`, drivers.A.headers, {})).statusCode).toBe(200);
@@ -278,12 +291,15 @@ describe("v0.18.56 §78 incoming-call push", () => {
     expect(rows[0]).toMatchObject({ audience: "rider", bell: false, body: "Inkommande samtal från din förare – öppna Movera" });
     expect(rows[0]!.data).toMatchObject({ tripId });
     expect(await noticesOf(rider, "call_ringing")).toEqual([]);
-    // End it; the rider "has the stream open"; a new call writes no push.
+    // End it; the rider "has the stream open"; a new call writes its push too (an open stream does not say the app is on the screen).
     const callId = (rows[0]!.data as { callId: string }).callId;
     expect((await call(app, "POST", `/calls/${callId}/end`, drivers.A.headers, { reason: "hangup" })).statusCode).toBe(200);
-    await database.db.insertInto("trip_stream_presence").values({ stream_id: "sse_test", trip_id: tripId, actor: "rider", subject_id: await riderId(), seen_at: clock.now }).execute();
-    expect((await call(app, "POST", `/trips/${tripId}/call`, drivers.A.headers, {})).statusCode).toBe(200);
-    expect(await database.db.selectFrom("notifications").select("notification_id").where("kind", "=", "call_ringing").execute()).toHaveLength(1);
+    await callWithStreamOpen(tripId, { actor: "rider", subjectId: await riderId(), headers: rider }, drivers.A.headers);
+  });
+
+  it("G12b call_ringing: the rider calls and the driver's stream is open: the driver gets the push-only row too", async () => {
+    const { tripId } = await accepted();
+    await callWithStreamOpen(tripId, { actor: "driver", subjectId: drivers.A.id, headers: drivers.A.headers }, rider);
   });
 
   it("G13 the call push goes even with rideUpdates false", async () => {
