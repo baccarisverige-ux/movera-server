@@ -424,7 +424,11 @@
   "drivingLimits": {
     "maxHoursPerDay": 12,
     "restMinutes": 30,
-    "resetAfterOfflineHours": 6
+    "resetAfterOfflineHours": 6,
+    "on": true,
+    "warnFirstMin": 30,
+    "warnLastMin": 10,
+    "blockOnline": true
   },
   "rideCheck": {
     "on": true,
