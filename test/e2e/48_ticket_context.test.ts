@@ -316,6 +316,18 @@ describe("0.18.306: what others reported about a person", () => {
     expect(kinds((await ok(reports(agent, driverTicket)))["driver"])).not.toContain("help");
   });
 
+  it("a low rating that staff hid stays in the list with the mark hidden; one that is shown has no mark", async () => {
+    const line = async () => ((await ok(reports(agent, noRide)))["rider"]["reports"]["items"] as Json[]).find((x) => x["kind"] === "low_rating")!;
+    expect("hidden" in (await line())).toBe(false);
+    const hide = (hidden: boolean) => sim.db.updateTable("ratings").set({ hidden }).where("trip_id", "=", otherTrip).where("rater", "=", "driver").execute();
+    await hide(true);
+    try {
+      expect(await line()).toMatchObject({ stars: 1, words: "Olle was late.", hidden: true });
+    } finally {
+      await hide(false);
+    }
+  });
+
   it("only the reporter's own first message, never the conversation", async () => {
     expect((await owner.post(`/admin/tickets/${ticketId}/reply`, { text: "Staff answer in the talk." })).status).toBe(200);
     expect((await rider.post(`/support/tickets/${ticketId}/messages`, { text: "A second message." })).status).toBeLessThan(300);
