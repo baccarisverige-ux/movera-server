@@ -223,7 +223,7 @@ registerApprovalHandler(DRIVER_BONUS_ACTION, async (trx, payload, approvedBy, re
 });
 
 /**
- * v0.18.298 (contract.json#adminApproval.partB.actions.bonusInside; M24, R14): a driver bonus INSIDE assign, radar group, cancel or
+ * v0.18.298 (contract.json#adminApproval.partB.bonusInside; M24, R14): a driver bonus INSIDE assign, radar group, cancel or
  * reassign: the same action name, so the same per-trip count, maximum and approver as the Driver bonus button. The trip
  * action never waits: when a second admin must decide, it runs without the bonus and the bonus waits alone (bonusApproval
  * in the answer). An older panel (no approvalAware) gets 409 admin_update_required and nothing moves.

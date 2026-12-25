@@ -273,7 +273,7 @@ describe("TND and the debt-cut refund", () => {
 });
 
 /**
- * M24 / R14 (contract v0.18.298 adminApproval.partB.actions.bonusInside): a driver bonus given INSIDE assign, radar group, cancel or
+ * M24 / R14 (contract v0.18.298 adminApproval.partB.bonusInside): a driver bonus given INSIDE assign, radar group, cancel or
  * reassign goes through the same gate and the same per-trip count as the Driver bonus button. The action never waits: it
  * runs at once without the bonus, and the bonus waits alone.
  */
