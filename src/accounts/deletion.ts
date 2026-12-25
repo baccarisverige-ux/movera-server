@@ -48,11 +48,14 @@ export async function deletionSetting(ex: Executor, country: string | null): Pro
   return { eraseEnabled: set?.eraseEnabled === true, eraseAfterDays: days };
 }
 
-const OPEN = (status: string) => !TERMINAL.has(status as TripStatus);
-
+/**
+ * R2 (owner 2026-12-24, PROOF-ORDER.md R2, routes 77 and 50 and the erase job): ANY open trip of the person, at any age.
+ * It read only the 50 newest before, so an old booked ride behind 50 newer finished ones was missed: the account closed
+ * and the ride stayed open with nobody signed in to cancel it.
+ */
 async function hasOpenTrip(ex: Executor, kind: Kind, id: string): Promise<boolean> {
-  const rows = await ex.selectFrom("trips").select("status").where(kind === "rider" ? "rider_id" : "driver_id", "=", id).orderBy("created_at", "desc").limit(50).execute();
-  return rows.some((r) => OPEN(r.status));
+  const open = await ex.selectFrom("trips").select("trip_id").where(kind === "rider" ? "rider_id" : "driver_id", "=", id).where("status", "not in", [...TERMINAL] as TripStatus[]).limit(1).executeTakeFirst();
+  return open !== undefined;
 }
 
 async function debtsOf(trx: Trx, kind: Kind, id: string, row: { country?: string | null; outstanding_minor?: string; outstanding_currency?: string | null }): Promise<Array<{ amountMinor: number; currency: string }>> {
