@@ -15,7 +15,7 @@ import { CLAIM_OVER, givenTo } from "./claims.js";
 import { pokeAlerts } from "../alerts/detector.js";
 import { pushSupportAnswer } from "./answerPush.js";
 import { greet, sendAuto, unreadForPerson } from "./autoMessages.js";
-import { assertMayOpen, holderDetails, mayOpen, type Staff, staffOf } from "./access.js";
+import { assertMayOpen, holderDetails, mayOpen, mayOpenSql, type Staff, staffOf } from "./access.js";
 import { historyOf } from "./history.js";
 import { join } from "./joined.js";
 import { moveraNotice } from "./moveraMessage.js";
@@ -307,7 +307,7 @@ export async function adminTickets(ex: Executor, who: Principal, input: { cursor
   if (input.driverId) q = q.where("driver_id", "=", input.driverId);
   if (input.q) {
     const like = `%${input.q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
-    q = q.where((eb) => eb.or([eb("subject", "ilike", like), eb("ticket_id", "=", input.q!), eb("trip_id", "=", input.q!)]));
+    q = q.where((eb) => eb.or([eb.and([eb("subject", "ilike", like), mayOpenSql(who)]), eb("ticket_id", "=", input.q!), eb("trip_id", "=", input.q!)]));
   }
   // v0.18.299: the chips count under every filter but the three they stand for.
   const forChips = q;
@@ -373,7 +373,7 @@ export async function adminTickets(ex: Executor, who: Principal, input: { cursor
 function staffView(who: Principal, row: TicketRow, staff: ReadonlyMap<string, Staff>, parts: { messages?: MessageRow[]; last?: MessageRow | undefined; extra: Record<string, unknown> }) {
   const canOpen = mayOpen(who, row, staff.get(row.ticket_id));
   const extra = { ...parts.extra, canOpen };
-  return canOpen ? ticketView(row, parts.messages, { extra, last: parts.last }) : ticketView({ ...row, feedback_text: null }, undefined, { extra });
+  return canOpen ? ticketView(row, parts.messages, { extra, last: parts.last }) : ticketView({ ...row, subject: "", feedback_text: null }, undefined, { extra });
 }
 
 /** v0.18.112: the inbox cursor; a part-2 cursor is the old admin-list form, so a cursor made before 0.18.112 still reads. */

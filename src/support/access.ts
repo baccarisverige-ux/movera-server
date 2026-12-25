@@ -38,6 +38,16 @@ export function mayOpen(who: Principal, row: AccessRow, staff: Staff | undefined
   return !row.assigned_admin_id || row.assigned_admin_id === who.subjectId;
 }
 
+/** The rule of mayOpen for a query on support_tickets: a search in the person's words finds only these. */
+export function mayOpenSql(who: Principal) {
+  if (who.role === "super") return sql<boolean>`true`;
+  const me = who.subjectId;
+  return sql<boolean>`(CASE WHEN support_tickets.status IN ('resolved', 'closed')
+    THEN ${me} = ANY(support_tickets.worked_by) OR support_tickets.solved_by IS NOT DISTINCT FROM ${me} OR support_tickets.left_by IS NOT DISTINCT FROM ${me}
+      OR EXISTS (SELECT 1 FROM ticket_messages w WHERE w.ticket_id = support_tickets.ticket_id AND w.admin_id = ${me})
+    ELSE support_tickets.assigned_admin_id IS NULL OR support_tickets.assigned_admin_id = ${me} END)`;
+}
+
 /** The `details` of a refusal: who has the ticket, by first name ("holder" alone without one). */
 export async function holderDetails(ex: Executor, adminId: string): Promise<string[]> {
   const name = (await ex.selectFrom("admins").select("first_name").where("admin_id", "=", adminId).executeTakeFirst())?.first_name?.trim();
