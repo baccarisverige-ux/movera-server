@@ -208,6 +208,37 @@ describe("(d) a wide place is heard, but it is not the car's place", () => {
   });
 });
 
+describe("(d) going online with a wide place", () => {
+  it("is allowed; no offer until a good place comes", async () => {
+    await sim.db.updateTable("drivers").set({ online_status: "offline" }).execute();
+    await sim.db.deleteFrom("driver_locations").execute();
+    pass(60);
+    const profile = (await driver.get("/driver/profile")).body;
+    const res = await driver.post("/driver/availability", { expectedVersion: profile["version"], onlineStatus: "online", location: now(PLACES.nearSergels, { accuracy: 400 }) });
+    expect([res.status, res.body["onlineStatus"]]).toEqual([200, "online"]);
+    const { tripId } = await rider.book();
+    await sim.tick();
+    expect(await driver.offerFor(tripId)).toBeUndefined();
+    await endRides();
+    pass(20);
+    await send(now(PLACES.nearSergels));
+    const again = await rider.book();
+    await sim.tick();
+    expect(await driver.offerFor(again.tripId)).toBeDefined();
+  });
+
+  it("is also allowed when the last good place is 30 min old (he comes back in a garage); that old place gives no offer", async () => {
+    await sim.db.updateTable("drivers").set({ online_status: "offline" }).execute();
+    pass(1800);
+    const profile = (await driver.get("/driver/profile")).body;
+    const res = await driver.post("/driver/availability", { expectedVersion: profile["version"], onlineStatus: "online", location: now(PLACES.nearSergels, { accuracy: 400 }) });
+    expect([res.status, res.body["reason"]]).toEqual([200, undefined]);
+    const { tripId } = await rider.book();
+    await sim.tick();
+    expect(await driver.offerFor(tripId)).toBeUndefined();
+  });
+});
+
 describe("(e) an old place from a phone whose clock is ahead", () => {
   it("8 min old, dated now: not fresh for offers", async () => {
     pass(600);
