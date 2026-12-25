@@ -107,6 +107,13 @@ export function hideDriverMoney(projection: Record<string, unknown>): Record<str
   return out;
 }
 
+/** LOC-3 (contract.json#arriveWide.mark): that an arrival was taken on a wide place is the admin's only. */
+function hideWideMark(out: Record<string, unknown>): void {
+  const unmarked = (value: object): object => Object.fromEntries(Object.entries(value).filter(([key]) => key !== "arrivedOnWide"));
+  if (out["waiting"] && typeof out["waiting"] === "object") out["waiting"] = unmarked(out["waiting"]);
+  if (Array.isArray(out["stopVisits"])) out["stopVisits"] = (out["stopVisits"] as object[]).map(unmarked);
+}
+
 /** v0.18.8: the rider and the driver see that a no-show was reversed, not the admin's reason or name. */
 export function hideReversalDetails(out: Record<string, unknown>): void {
   // v0.18.251 (finish.earlyEnd.positionOld): the old position at an early end is the admin's only (the stored event is the admin's).
@@ -116,6 +123,7 @@ export function hideReversalDetails(out: Record<string, unknown>): void {
     void _o;
     out["finish"] = shown;
   }
+  hideWideMark(out);
   const c = out["cancellation"] as Record<string, unknown> | undefined;
   const r = c?.["reversal"] as Record<string, unknown> | undefined;
   if (c && r) out["cancellation"] = { ...c, reversal: { at: r["at"], driverShareTakenBack: r["driverShareTakenBack"] } };

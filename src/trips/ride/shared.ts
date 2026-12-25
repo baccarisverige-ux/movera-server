@@ -12,12 +12,14 @@ import type { WaitingRuleId } from "../waitingRules.js";
 export type Money = { amountMinor: number; currency: string };
 export type Place = { lat: number; lng: number };
 export type WaitingAlert = { kind: "paid_waiting_started" | "no_show_possible"; at: string };
+/** LOC-3 (contract.json#arriveWide.mark): the arrival was taken on a wide place, backed by the last good one. The admin's only. */
+export type ArrivedOnWide = { accuracy: number; goodPlaceMeters: number; goodPlaceAgeSeconds: number };
 /** v0.18.8 (contract.json#arrivedWaiting): the effective rule numbers set at arrive, and the island alerts sent. */
 export type Waiting = {
   arrivedAt: string; /** v0.18.51 §73: when the free waiting starts (live: arrivedAt; booked: the later of arrivedAt and scheduledAt). */ waitFrom?: string; freeUntil: string; noShowAt: string; chargedSeconds: number; noShowFee?: Money; noShowDriverShare?: Money;
   rules?: WaitingRuleId[]; freeWaitMin?: number; perMin?: Money; noShowAfterMin?: number; alerts?: WaitingAlert[];
   /** v0.18.93 (contract.json#autoArrive): how the driver arrived; the stopped clock while he is away; the finished stops. */
-  arrivedBy?: "auto" | "tap"; away?: { since: string }; pausedSeconds?: number; pauseCount?: number;
+  arrivedBy?: "auto" | "tap"; away?: { since: string }; pausedSeconds?: number; pauseCount?: number; arrivedOnWide?: ArrivedOnWide;
 };
 export type Who = { actor: "rider" | "driver" | "admin"; subjectId: string };
 

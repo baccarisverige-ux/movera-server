@@ -16,7 +16,7 @@ import { RIDER_ONBOARD, type TripStatus } from "../../rules/transitions.js";
 import { tripProjection } from "../projection.js";
 import { effectiveWaiting } from "../waitingRules.js";
 import { type Money, type Place, type Waiting, NEAR_DROPOFF_METERS, NEAR_DROPOFF, ARRIVE_MAX_METERS } from "./shared.js";
-import { tapPosition } from "./tapPosition.js";
+import { tapPosition, type TapPlace } from "./tapPosition.js";
 import { rulesOf, waitingOf, fareWithWaiting, fareColumns, walletFirstOf, bookedNoShowFee } from "./settings.js";
 import { releaseDriver, feeSplit, walletCovers } from "./money.js";
 import { backToDispatch } from "./cancel.js";
@@ -51,13 +51,13 @@ export async function driverStep(trx: Trx, driverId: string, tripId: string, com
     // Round 2 (supervisor M2, owner "drive away … timing stops", Rules decisions/driver-g7.md:83-84): that tap counts only
     // within the trip's leaveMeters of the pickup (not the first tap's 300 m), else 409 not_at_pickup and the clock stays stopped.
     if (trip.status === "arrived" && waiting?.away) {
-      await pickupTapPosition(trx, trip, driverId, now, location, options, (await tripGeofence(trx, trip)).leaveMeters);
-      const back = backAt(waiting, now, now);
+      const { wide } = await pickupTapPosition(trx, trip, driverId, now, location, options, (await tripGeofence(trx, trip)).leaveMeters);
+      const back = { ...backAt(waiting, now, now), ...(wide ? { arrivedOnWide: wide } : {}) };
       await rebookWaitingAlerts(trx, tripId, back);
       return touchTrip(trx, trip, { waiting: JSON.stringify(back) }, now);
     }
-    const here = trip.status === "driver_to_pickup" ? await pickupTapPosition(trx, trip, driverId, now, location, options) : null;
-    return arriveNow(trx, trip, now, "tap", here);
+    const tap = trip.status === "driver_to_pickup" ? await pickupTapPosition(trx, trip, driverId, now, location, options) : null;
+    return arriveNow(trx, trip, now, "tap", tap?.here ?? null, tap?.wide);
   }
   if ((command === "board" || command === "start_trip") && trip.pin_required && trip.pin_verified_at === null && ["arrived", "driver_to_pickup", "accepted"].includes(trip.status)) {
     // v0.18.8 (contract.json#arrivedWaiting.pin): the rider's PIN first (checked by checkPin before this transaction).
@@ -134,16 +134,16 @@ export async function driverStep(trx: Trx, driverId: string, tripId: string, com
  * ARRIVE_MAX_METERS of the pickup (the back tap while away: `maxMeters` = the trip's leaveMeters); else 409
  * position_stale / not_at_pickup (tapPosition.ts, shared with the stop tap since v0.18.108).
  */
-function pickupTapPosition(trx: Trx, trip: TripRow, driverId: string, now: Date, location: Place | undefined, options: { legacyPosition?: boolean }, maxMeters = ARRIVE_MAX_METERS): Promise<Place> {
+function pickupTapPosition(trx: Trx, trip: TripRow, driverId: string, now: Date, location: Place | undefined, options: { legacyPosition?: boolean }, maxMeters = ARRIVE_MAX_METERS): Promise<TapPlace> {
   return tapPosition(trx, trip, driverId, now, location, options, { place: trip.pickup as Place, maxMeters, reason: "not_at_pickup", message: "You are not at the pickup yet." });
 }
 
 /**
  * The arrive step (the driver's tap, or v0.18.93 the server's automatic arrival, contract.json#autoArrive): the waiting
  * rules picked now, the island timers, status arrived. `here`: where he is (null when not checked); farther than the
- * trip's leaveMeters, the clock starts already stopped.
+ * trip's leaveMeters, the clock starts already stopped. `wide`: the admin's mark of a tap on a wide place (LOC-3).
  */
-async function arriveNow(trx: Trx, trip: TripRow, now: Date, by: "auto" | "tap", here: Place | null): Promise<TripRow> {
+async function arriveNow(trx: Trx, trip: TripRow, now: Date, by: "auto" | "tap", here: Place | null, wide?: Waiting["arrivedOnWide"]): Promise<TripRow> {
   const tripId = trip.trip_id;
   const command = "arrive";
   const base = await waitingOf(trx, trip);
@@ -190,6 +190,7 @@ async function arriveNow(trx: Trx, trip: TripRow, now: Date, by: "auto" | "tap",
     // v0.18.93 (contract.json#autoArrive): automatic or tapped; a tap farther than the trip's leaveMeters starts stopped.
     arrivedBy: by,
     ...(here && haversineKm(here, trip.pickup as Place) * 1000 > (await tripGeofence(trx, trip)).leaveMeters ? { away: { since: now.toISOString() } } : {}),
+    ...(wide ? { arrivedOnWide: wide } : {}),
   };
   // v0.18.8 (contract.json#arrivedWaiting.alerts): the island messages at the end of the free wait and at the no-show time.
   await scheduleTimer(trx, { kind: WAITING_PAID, refId: tripId, dueAt: new Date(waiting.freeUntil), payload: { arrivedAt: waiting.arrivedAt } });

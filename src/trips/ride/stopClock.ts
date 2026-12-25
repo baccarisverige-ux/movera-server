@@ -5,6 +5,8 @@
  * waitingClock.ts, so the fare, the projection and the job read the same numbers.
  */
 
+import type { ArrivedOnWide } from "./shared.js";
+
 /** One stop the driver arrived at (trips.stop_visits, jsonb; the new fields are absent on a visit before v0.18.108). */
 export type StopVisit = {
   stopIndex: number;
@@ -18,6 +20,8 @@ export type StopVisit = {
   pausedSeconds?: number;
   /** v0.18.108: finished away spells at this stop. */
   pauseCount?: number;
+  /** LOC-3 (contract.json#arriveWide.mark): the arrival was taken on a wide place (the admin's only). */
+  arrivedOnWide?: ArrivedOnWide;
 };
 
 const clamp = (t: number, lo: number, hi: number) => Math.min(Math.max(t, lo), hi);
@@ -59,9 +63,9 @@ export function nextStopIndex(stopCount: number, visits: StopVisit[]): number | 
 export const openVisitOf = (visits: StopVisit[]): StopVisit | undefined => visits.find((v) => !v.leftAt);
 
 /** Arriving at stop i (tap or auto): an earlier stop still open gets leftAt = now (its away stays, as a record). */
-export function arriveAtStop(visits: StopVisit[], stopIndex: number, now: Date, by: "auto" | "tap"): StopVisit[] {
+export function arriveAtStop(visits: StopVisit[], stopIndex: number, now: Date, by: "auto" | "tap", wide?: ArrivedOnWide): StopVisit[] {
   const at = now.toISOString();
-  return [...visits.map((v) => (v.leftAt ? v : { ...v, leftAt: at })), { stopIndex, arrivedAt: at, arrivedBy: by }];
+  return [...visits.map((v) => (v.leftAt ? v : { ...v, leftAt: at })), { stopIndex, arrivedAt: at, arrivedBy: by, ...(wide ? { arrivedOnWide: wide } : {}) }];
 }
 
 /**

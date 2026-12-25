@@ -75,13 +75,14 @@ export async function stopCommand(
     if (visit?.away && !visit.leftAt) {
       // The back tap (contract.json#autoArrive.stops.back): within the trip's leaveMeters, not the first tap's 300 m.
       const { leaveMeters } = await tripGeofence(trx, trip);
-      await tapPosition(trx, trip, driverId, now, options.location, {}, { place: stops[stopIndex]!, maxMeters: leaveMeters, ...NOT_AT_STOP });
-      next = visits.map((v) => (v.stopIndex === stopIndex ? stopBackAt(v, now, now) : v));
+      const { wide } = await tapPosition(trx, trip, driverId, now, options.location, {}, { place: stops[stopIndex]!, maxMeters: leaveMeters, ...NOT_AT_STOP });
+      next = visits.map((v) => (v.stopIndex === stopIndex ? { ...stopBackAt(v, now, now), ...(wide ? { arrivedOnWide: wide } : {}) } : v));
       return touchTrip(trx, trip, { stop_visits: JSON.stringify(next) }, now);
     }
     if (visit) refuse("stop_already_arrived", "You already arrived at this stop.");
     if (stopIndex > 0 && !visits.some((v) => v.stopIndex === stopIndex - 1)) refuse("stop_out_of_order", "Arrive at the stops in order.");
-    if (options.checkPosition) await tapPosition(trx, trip, driverId, now, options.location, {}, { place: stops[stopIndex]!, maxMeters: STOP_TAP_MAX_METERS, ...NOT_AT_STOP });
+    let wide: StopVisit["arrivedOnWide"];
+    if (options.checkPosition) ({ wide } = await tapPosition(trx, trip, driverId, now, options.location, {}, { place: stops[stopIndex]!, maxMeters: STOP_TAP_MAX_METERS, ...NOT_AT_STOP }));
     else {
       // Supervisor S1 (Rules audits/impact/c9b-middle-stops-supervisor.md): the header is the client's, so an older app
       // (no X-Contract-Version, or lower) is checked against the server's stored fix, any age, as the pickup's old path;
@@ -90,7 +91,7 @@ export async function stopCommand(
       if (stored && haversineKm(stored, stops[stopIndex]!) * 1000 > STOP_TAP_MAX_METERS) refuse(NOT_AT_STOP.reason, NOT_AT_STOP.message);
     }
     // Arriving at the next stop closes an earlier one the driver forgot to leave.
-    next = arriveAtStop(visits, stopIndex, now, "tap");
+    next = arriveAtStop(visits, stopIndex, now, "tap", wide);
   } else {
     if (!visit) refuse("stop_not_arrived", "Tap arrived at this stop first.");
     if (visit!.leftAt) refuse("stop_already_left", "You already left this stop.");
