@@ -1,0 +1,40 @@
+import { describe, expect, it } from "vitest";
+import { liveSends, verdict, type LoadReport } from "../../tools/loadtest/liveLocationVerdict.mjs";
+
+const report = (o: Partial<LoadReport> = {}, sends = 0): LoadReport => ({
+  pass: true,
+  states: { "rider.waiting": { endpoints: { "PUT /trips/{id}/live-location (rider)": { count: sends }, "GET /x": { count: 999 } } } },
+  status: { "200": 1000 },
+  errors: {},
+  toolLagMs: { p95: 5 },
+  latencyFromPlannedMs: { p95: 40 },
+  extra: {},
+  ...o,
+});
+const off = report();
+const on = (o: Partial<LoadReport> = {}, sends = 500) => report({ extra: { "live.frames": 480 }, latencyFromPlannedMs: { p95: 50 }, ...o }, sends);
+const failed = (a: LoadReport, b: LoadReport) => verdict(a, b).checks.filter((c) => !c.ok).map((c) => c.name);
+
+describe("live location load test: the verdict", () => {
+  it("passes a good pair and counts only live-location calls", () => {
+    expect(liveSends(on())).toBe(500);
+    expect(verdict(off, on()).pass).toBe(true);
+  });
+  it("a position refused because the rider just got in is not a fault", () => {
+    expect(verdict(off, on({ errors: { "rider PUT /trips/{id}/live-location (rider) → 409 live_location_not_active": 9 } })).pass).toBe(true);
+  });
+  it.each<[string, LoadReport, LoadReport]>([
+    ["enough positions sent", off, on({ extra: { "live.frames": 90 } }, 100)],
+    ["none sent in the run with sharing off", report({}, 3), on()],
+    ["call counts as the apps send them", off, on({ pass: false })],
+    ["no position refused", off, on({ errors: { "driver PUT /trips/{id}/live-location (driver) → 429 rate_limited": 1 } })],
+    ["no server error or lost answer", off, on({ status: { "200": 900, "503": 1 } })],
+    ["no server error or lost answer", off, on({ status: { "200": 900, "0": 1 } })],
+    ["positions reach the other phone", off, on({ extra: { "live.frames": 100 } })],
+    ["95 of 100 answers in time (ms)", off, on({ latencyFromPlannedMs: { p95: 80 } })],
+    ["95 of 100 answers in time (ms)", report({ latencyFromPlannedMs: { p95: 190 } }), on({ latencyFromPlannedMs: { p95: 210 } })],
+    ["the tool kept up (ms)", off, on({ toolLagMs: { p95: 400 } })],
+  ])("fails alone on: %s", (name, a, b) => {
+    expect(failed(a, b)).toEqual([name]);
+  });
+});

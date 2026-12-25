@@ -49,6 +49,8 @@ export function httpTransport(port, counter, { timeoutMs = 10_000 } = {}) {
                   buf = buf.slice(i + 2);
                   const data = block.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5)).join("\n");
                   if (!data) continue;
+                  // the other side's position reached this phone (contract liveLocation.relay)
+                  if (/^event:\s*live_location$/m.test(block)) counter.bump("live.frames");
                   try {
                     onEvent(JSON.parse(data));
                   } catch {
