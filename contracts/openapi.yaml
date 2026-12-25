@@ -1,11 +1,11 @@
-# Movera API v0.18.263 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.272 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.263
+  version: 0.18.272
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.263 in this folder; this file must agree with them.
+    v0.18.272 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.263
+  version: 0.18.272
   source: contract.json
 paths:
   /auth/otp/request:
@@ -3126,6 +3126,9 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
       x-limited-session: true
+      description: 'v0.18.268 (contract.json#supportDesk.lastWords): Reading the list marks nothing read: GET /support/tickets
+        changes no SupportTicket.unread (personUnread), no person_read mark and no notices (moveraSend.readOnOpen stays on
+        GET /support/tickets/{ticketId} only). Only opening the ticket, or writing on it, reads it, as before.'
     post:
       operationId: createTicket
       summary: Open a support ticket
@@ -3292,7 +3295,17 @@ paths:
         not more than resentAheadSeconds after the server''s time and not more than resentMaxAgeSeconds before it; otherwise
         the fix is handled as if it had no resentAt (never refused for that). A newer measured position replaces the stored
         one and clears the mark. A driver app that does not send resentAt behaves exactly as before: only (a) applies, and
-        a position measured more than 10 minutes ago is not stored.'
+        a position measured more than 10 minutes ago is not stored. v0.18.267 (contract.json#sendAge): Every GeoFix the driver
+        app sends to the server: the fixes of POST /driver/location, and the location in the bodies of POST /driver/availability,
+        POST /trips/{tripId}/arrive, POST /driver/trips/{tripId}/stops/{i}/arrive and the SOS. Each position carries its own
+        age (one batch can hold positions of different ages). The driver app sends each position as the phone gave it, with
+        its width and its age at sending. It keeps no clock difference to the server and corrects no time (no offset added
+        to measuredAt or to any other time it sends). A driver app without ageAtSendMs (builds before it, e.g. 93 to 96):
+        the server works out the phone''s lag per batch from that batch alone (the request''s received time against the batch''s
+        own times); nothing is remembered per driver; a batch that waited without network cannot be told from a wrong clock,
+        so in doubt the position is kept and its age is not trusted for a decision. Additive and optional: a body without
+        ageAtSendMs is accepted exactly as before; nothing is removed or renamed; X-Api-Version stays 0.5. A negative or non-whole
+        value is 400 invalid_request invalid_body (the schema).'
       tags:
       - Driver · Session
       x-actor:
@@ -4146,37 +4159,44 @@ paths:
         sent (same pattern as rider_trip_changed), so Last-Event-ID stays that version. Sent to every driver stream of the
         zone when a trip with scheduledAt in that zone changes (created, accepted, released, cancelled, rescheduled, started),
         and to the stream of the driver the trip names. A trip without scheduledAt (a now-ride) sends nothing. Sent only after
-        the change commits; a rolled-back change sends nothing. The driver app re-reads at sign-in, on every stream reconnect
-        and on this event, and debounces bursts (at most 1 re-read per 2 s). Demo rides are cleared at sign-in. v0.18.63:
-        the server closes the stream when it cannot guarantee delivery (its LISTEN connection reconnects); hints are not replayed,
-        so the re-read on reconnect is what catches up. v0.18.72 §89 (G17): v0.18.72 (G17, live bug 2026-11-12, owner Rule
-        0; X-Api-Version stays 0.5; no API shape change; no migration): the driver''s DriverAppConfig (GET /driver/config)
-        and its stream (GET /driver/config/stream) follow the zone he is WORKING in, not his account zone (Driver.zoneIds[0]).
-        Everything zone-bound in it follows: zoneId, country, currency and timeZone (money formatting, moneyDisplay), emergencyNumbers
-        (ride check, SOS, emergency contacts), waiting terms, pickup pay, dontMatchAgain. The driver app sends ?zoneId= on
-        GET /driver/config and GET /driver/config/stream: the zone of its active trip (TripProjection.zoneId of the trip in
-        tripStatus.driverAssigned: accepted, driver_to_pickup, arrived, rider_onboard, in_trip, approaching_dropoff; not a
-        held booked ride, not a queued next trip), else the zone of its current position (the open zone of GET /driver/zones
-        whose outline holds it). When that zone changes (a trip in another zone is accepted, the driver drives into another
-        zone) it fetches GET /driver/config?zoneId=<new> again and reopens the stream with the new zoneId. Versions are compared
-        per zone: on a zone change the app compares against, and sends as Last-Event-ID, the last version it holds for THAT
-        zone (none if none). With neither (no active trip, its position in no open zone) it sends no zoneId and the server
-        picks (serverDefault). Offline it keeps the last document it got. Without zoneId the server picks, in this order:
-        the zone of the driver''s active trip (tripStatus.driverAssigned, not a held booked ride, not a queued next trip (at
-        most one: trips_one_active_per_driver)), else the zone of his latest position fix (driver_locations.zone_id: the zone
-        the server found for the fix it stored from POST /driver/location; none when that fix lies in no zone), else his first
-        account zone (Driver.zoneIds[0]), else the server default zone. One read per request (two indexed lookups). A preview
-        token keeps its own zone (unchanged). A stream keeps the zone picked when it opened; the server does not move an open
-        stream to another zone, so the app reopens it (app rule above). ?zoneId= always wins (unchanged). A zone that does
-        not exist is 404 zone_not_found (config and stream); on GET /driver/config a zone with nothing published (own or country
-        standard) is 404 config_not_published and the app keeps its document. There is no rule limiting which zone a driver
-        may read (unchanged). v0.18.128 (contract.json#realtime.appStreamsPerSession): more than 3 open app streams of one
-        session on a server copy are logged and counted, never refused in this version. v0.18.145 (contract.json#loadCut):
-        also AirportQueueChangedEvent (kind airport_queue_changed). The server sends { eventId, kind: ''airport_queue_changed'',
-        areaId, occurredAt, serverTime } on GET /driver/config/stream (and GET /driver/stream) to every driver whose place
-        in that airport line changed (joined, left, moved up, picked). No SSE id (not replayed). The driver app reads GET
-        /driver/airport-queue again on it, at most once per 5 s; its timer becomes a fallback every fallbackSeconds (was 20
-        s), and on every stream reconnect it reads at once.'
+        the change commits; a rolled-back change sends nothing. v0.18.270: also when a booked ride is marked for the drivers''
+        Home pop-up (popupMarked). The driver app re-reads at sign-in, on every stream reconnect and on this event, and debounces
+        bursts (at most 1 re-read per 2 s). Demo rides are cleared at sign-in. v0.18.63: the server closes the stream when
+        it cannot guarantee delivery (its LISTEN connection reconnects); hints are not replayed, so the re-read on reconnect
+        is what catches up. v0.18.72 §89 (G17): v0.18.72 (G17, live bug 2026-11-12, owner Rule 0; X-Api-Version stays 0.5;
+        no API shape change; no migration): the driver''s DriverAppConfig (GET /driver/config) and its stream (GET /driver/config/stream)
+        follow the zone he is WORKING in, not his account zone (Driver.zoneIds[0]). Everything zone-bound in it follows: zoneId,
+        country, currency and timeZone (money formatting, moneyDisplay), emergencyNumbers (ride check, SOS, emergency contacts),
+        waiting terms, pickup pay, dontMatchAgain. The driver app sends ?zoneId= on GET /driver/config and GET /driver/config/stream:
+        the zone of its active trip (TripProjection.zoneId of the trip in tripStatus.driverAssigned: accepted, driver_to_pickup,
+        arrived, rider_onboard, in_trip, approaching_dropoff; not a held booked ride, not a queued next trip), else the zone
+        of its current position (the open zone of GET /driver/zones whose outline holds it). When that zone changes (a trip
+        in another zone is accepted, the driver drives into another zone) it fetches GET /driver/config?zoneId=<new> again
+        and reopens the stream with the new zoneId. Versions are compared per zone: on a zone change the app compares against,
+        and sends as Last-Event-ID, the last version it holds for THAT zone (none if none). With neither (no active trip,
+        its position in no open zone) it sends no zoneId and the server picks (serverDefault). Offline it keeps the last document
+        it got. Without zoneId the server picks, in this order: the zone of the driver''s active trip (tripStatus.driverAssigned,
+        not a held booked ride, not a queued next trip (at most one: trips_one_active_per_driver)), else the zone of his latest
+        position fix (driver_locations.zone_id: the zone the server found for the fix it stored from POST /driver/location;
+        none when that fix lies in no zone), else his first account zone (Driver.zoneIds[0]), else the server default zone.
+        One read per request (two indexed lookups). A preview token keeps its own zone (unchanged). A stream keeps the zone
+        picked when it opened; the server does not move an open stream to another zone, so the app reopens it (app rule above).
+        ?zoneId= always wins (unchanged). A zone that does not exist is 404 zone_not_found (config and stream); on GET /driver/config
+        a zone with nothing published (own or country standard) is 404 config_not_published and the app keeps its document.
+        There is no rule limiting which zone a driver may read (unchanged). v0.18.128 (contract.json#realtime.appStreamsPerSession):
+        more than 3 open app streams of one session on a server copy are logged and counted, never refused in this version.
+        v0.18.145 (contract.json#loadCut): also AirportQueueChangedEvent (kind airport_queue_changed). The server sends {
+        eventId, kind: ''airport_queue_changed'', areaId, occurredAt, serverTime } on GET /driver/config/stream (and GET /driver/stream)
+        to every driver whose place in that airport line changed (joined, left, moved up, picked). No SSE id (not replayed).
+        The driver app reads GET /driver/airport-queue again on it, at most once per 5 s; its timer becomes a fallback every
+        fallbackSeconds (was 20 s), and on every stream reconnect it reads at once. v0.18.270 (BOOKED RIDE POP-UP HINT; N2''s
+        report, Rules claude/new-n2-report REPORT-N2 ''Small server job''; session A 2026-12-24 12:41): when the server''s
+        pop-up timer marks a booked ride for the drivers'' Home pop-up (the trip is still requested and the zone''s homePopup
+        is on; the reservation_popup push goes out and the ride''s row in GET /driver/reservations?scope=open answers popup:
+        true from then on), it also sends driver_reservations_changed for that trip, to the same streams as every other change
+        above, after the change commits. Until now only the push went out, so an open app that missed the push learned it
+        only at its next read. The event stays a hint only: the app re-reads the lists, and the row''s popup alone decides
+        whether the pop-up rises. No timer run (the ride was taken, cancelled or the setting is off) sends nothing.'
   /driver/earnings:
     get:
       operationId: getDriverEarnings
@@ -10551,7 +10571,23 @@ paths:
         appUpdate.storeUrls): v0.18.154 (P16c minimum app version; owner 2026-11-21 20:30 "Yes, build it now (Recommended)",
         Rules plan/NUMBERS.md P16c; Rule 0; X-Api-Version stays 0.5; additive; no migration; follows v0.18.153): both app
         documents keep appUpdate.minVersion and appUpdate.storeUrls (contract.json#appUpdate.keptKeys) when a save leaves
-        them out, so a save from another screen never turns the minimum off.'
+        them out, so a save from another screen never turns the minimum off. v0.18.272 (contract.json#bankPayouts): v0.18.272
+        (BANK PAYOUTS SWITCH: SUPER ADMIN ONLY; L on 0.18.271, CRITICAL; session A 2026-12-24 13:12): the SERVER decides who
+        may change a zone''s DriverAppConfig.bankPayouts.on, not the admin page (a hidden button does not stop another admin''s
+        call). ONLY a Super admin (role super) changes it, either way (off to on and on to off). Every path that writes the
+        zone''s driver_app_config is checked against the value that is live now (missing counts as false): PUT /admin/config/driver_app_config
+        (the draft), POST /admin/config/driver_app_config/publish, POST /admin/config/driver_app_config/restore and POST /admin/config/driver_app_config/use-standard
+        (going back to the country standard makes the value missing, so off). A call from any other admin that would change
+        the value is 403 forbidden, reason super_admin_only (the same refusal as SupportSettings.autoFreeMinutes), and nothing
+        is saved or published (not the other fields either). A restore or use-standard that would change the value is refused
+        for every admin, the Super admin too (they carry no second factor): 403 forbidden, reason super_admin_only from another
+        admin, 409 conflict, reason bank_payouts_publish_only from a Super admin; nothing is restored. The value is changed
+        only by a draft save and a publish. A call that leaves the value as it is saves as today, for every admin with the
+        right permission. The Super admin is the owner''s role today (the owner''s account); if more Super admins ever exist,
+        each of them may change it. v0.18.272: every change of the value writes one audit row payout.bank_payouts_switch {
+        adminId, zoneId, before, after, reason, at } in the same transaction as the save (reason = the publish note; required:
+        a change without a reason of 3..300 characters is 400 invalid_request, reason reason_required). It holds never an
+        amount and never a driver. The Dispatch publish''s own audit row stays as today; a refused call writes no row.'
       tags:
       - Admin · Config
       x-actor:
@@ -10630,7 +10666,24 @@ paths:
         result has cardPayments.on true while the switch is OFF = 400 invalid_request reason card_needs_two_factor; nothing
         is published. Any such publish or restore counts, not only OFF to ON. A draft save is never refused. The automatic
         rewrites of the app documents after a pricing, dispatch or country-rules publish keep the zone''s own cardPayments
-        and are never refused. A cash-only country still answers card_payments_cash_only first.'
+        and are never refused. A cash-only country still answers card_payments_cash_only first. v0.18.272 (contract.json#bankPayouts):
+        v0.18.272 (BANK PAYOUTS SWITCH: SUPER ADMIN ONLY; L on 0.18.271, CRITICAL; session A 2026-12-24 13:12): the SERVER
+        decides who may change a zone''s DriverAppConfig.bankPayouts.on, not the admin page (a hidden button does not stop
+        another admin''s call). ONLY a Super admin (role super) changes it, either way (off to on and on to off). Every path
+        that writes the zone''s driver_app_config is checked against the value that is live now (missing counts as false):
+        PUT /admin/config/driver_app_config (the draft), POST /admin/config/driver_app_config/publish, POST /admin/config/driver_app_config/restore
+        and POST /admin/config/driver_app_config/use-standard (going back to the country standard makes the value missing,
+        so off). A call from any other admin that would change the value is 403 forbidden, reason super_admin_only (the same
+        refusal as SupportSettings.autoFreeMinutes), and nothing is saved or published (not the other fields either). A restore
+        or use-standard that would change the value is refused for every admin, the Super admin too (they carry no second
+        factor): 403 forbidden, reason super_admin_only from another admin, 409 conflict, reason bank_payouts_publish_only
+        from a Super admin; nothing is restored. The value is changed only by a draft save and a publish. A call that leaves
+        the value as it is saves as today, for every admin with the right permission. The Super admin is the owner''s role
+        today (the owner''s account); if more Super admins ever exist, each of them may change it. v0.18.272: every change
+        of the value writes one audit row payout.bank_payouts_switch { adminId, zoneId, before, after, reason, at } in the
+        same transaction as the save (reason = the publish note; required: a change without a reason of 3..300 characters
+        is 400 invalid_request, reason reason_required). It holds never an amount and never a driver. The Dispatch publish''s
+        own audit row stays as today; a refused call writes no row.'
       tags:
       - Admin · Config
       x-actor:
@@ -10704,7 +10757,24 @@ paths:
         the zone''s apps never see a lower version, and sends config_published to every zone using the standard. No standard
         published for the country → 409 conflict (reason standard_not_published); a zone already using the standard → 409
         (reason already_standard).  v0.8.1: also for country_rules: the zone''s own rules are removed and the standard rules
-        are written into the zone''s app documents (next version). The answer names the zone and the standard''s new version.'
+        are written into the zone''s app documents (next version). The answer names the zone and the standard''s new version.
+        v0.18.272 (contract.json#bankPayouts): v0.18.272 (BANK PAYOUTS SWITCH: SUPER ADMIN ONLY; L on 0.18.271, CRITICAL;
+        session A 2026-12-24 13:12): the SERVER decides who may change a zone''s DriverAppConfig.bankPayouts.on, not the admin
+        page (a hidden button does not stop another admin''s call). ONLY a Super admin (role super) changes it, either way
+        (off to on and on to off). Every path that writes the zone''s driver_app_config is checked against the value that
+        is live now (missing counts as false): PUT /admin/config/driver_app_config (the draft), POST /admin/config/driver_app_config/publish,
+        POST /admin/config/driver_app_config/restore and POST /admin/config/driver_app_config/use-standard (going back to
+        the country standard makes the value missing, so off). A call from any other admin that would change the value is
+        403 forbidden, reason super_admin_only (the same refusal as SupportSettings.autoFreeMinutes), and nothing is saved
+        or published (not the other fields either). A restore or use-standard that would change the value is refused for every
+        admin, the Super admin too (they carry no second factor): 403 forbidden, reason super_admin_only from another admin,
+        409 conflict, reason bank_payouts_publish_only from a Super admin; nothing is restored. The value is changed only
+        by a draft save and a publish. A call that leaves the value as it is saves as today, for every admin with the right
+        permission. The Super admin is the owner''s role today (the owner''s account); if more Super admins ever exist, each
+        of them may change it. v0.18.272: every change of the value writes one audit row payout.bank_payouts_switch { adminId,
+        zoneId, before, after, reason, at } in the same transaction as the save (reason = the publish note; required: a change
+        without a reason of 3..300 characters is 400 invalid_request, reason reason_required). It holds never an amount and
+        never a driver. The Dispatch publish''s own audit row stays as today; a refused call writes no row.'
       tags:
       - Admin · Config
       x-actor:
@@ -13441,7 +13511,23 @@ paths:
         invalid_request reason card_needs_two_factor; nothing is published. Any such publish or restore counts, not only OFF
         to ON. A draft save is never refused. The automatic rewrites of the app documents after a pricing, dispatch or country-rules
         publish keep the zone''s own cardPayments and are never refused. A cash-only country still answers card_payments_cash_only
-        first.'
+        first. v0.18.272 (contract.json#bankPayouts): v0.18.272 (BANK PAYOUTS SWITCH: SUPER ADMIN ONLY; L on 0.18.271, CRITICAL;
+        session A 2026-12-24 13:12): the SERVER decides who may change a zone''s DriverAppConfig.bankPayouts.on, not the admin
+        page (a hidden button does not stop another admin''s call). ONLY a Super admin (role super) changes it, either way
+        (off to on and on to off). Every path that writes the zone''s driver_app_config is checked against the value that
+        is live now (missing counts as false): PUT /admin/config/driver_app_config (the draft), POST /admin/config/driver_app_config/publish,
+        POST /admin/config/driver_app_config/restore and POST /admin/config/driver_app_config/use-standard (going back to
+        the country standard makes the value missing, so off). A call from any other admin that would change the value is
+        403 forbidden, reason super_admin_only (the same refusal as SupportSettings.autoFreeMinutes), and nothing is saved
+        or published (not the other fields either). A restore or use-standard that would change the value is refused for every
+        admin, the Super admin too (they carry no second factor): 403 forbidden, reason super_admin_only from another admin,
+        409 conflict, reason bank_payouts_publish_only from a Super admin; nothing is restored. The value is changed only
+        by a draft save and a publish. A call that leaves the value as it is saves as today, for every admin with the right
+        permission. The Super admin is the owner''s role today (the owner''s account); if more Super admins ever exist, each
+        of them may change it. v0.18.272: every change of the value writes one audit row payout.bank_payouts_switch { adminId,
+        zoneId, before, after, reason, at } in the same transaction as the save (reason = the publish note; required: a change
+        without a reason of 3..300 characters is 400 invalid_request, reason reason_required). It holds never an amount and
+        never a driver. The Dispatch publish''s own audit row stays as today; a refused call writes no row.'
       tags:
       - Admin · Config
       x-actor:
@@ -20760,20 +20846,22 @@ paths:
     post:
       operationId: riderShareTrip
       summary: Make a live trip link
-      description: 'v0.18.116 (contract.json#shareTrip): POST /rider/trips/{tripId}/share {} + Idempotency-Key → 201 TripShareLink
-        { shareId, tripId, url, createdAt, expiresAt, endsAtDropoff: true }. The signed-in rider''s own trip only; another
-        rider''s trip is 404 trip_not_found. 409 invalid_transition, reason trip_not_live (notLive) or too_many_shares (limits.maxActivePerTrip
-        live links already); 403 forbidden, reason share_trip_off (the zone''s switch is off). Counted by the general write
-        limit. A link can be made only while the trip has a driver: the statuses above (the same list as safety.sos.riderStatuses).
-        Before a driver, after the end, and for a booked (scheduled) ride still in accepted whose driver the rider is not
-        shown yet: 409 invalid_transition, reason trip_not_live. A link stops, whichever comes first: (a) when the trip reaches
-        any tripStatus.terminal status (drop-off = completed; also every cancelled status, no_show, expired, failed), checked
-        every time the link is read, so no timer is needed; (b) when the rider stops sharing; (c) when the zone''s switch
-        is off, read on every view; (d) maxHours hours after the link was made. An ended link never shows trip data again:
-        410 with { state: ''ended'', reason: ''share_ended'' }. (c) is kept: a link seen while the switch is off stays ended
-        when the switch is turned on again. Not an end: a trip that has no driver again (public.searching). (c) is seen when
-        the link is read: a switch turned off and on again with no read in between leaves the link working, and a server copy
-        may serve its cached switch for some seconds after a publish. v0.18.245: stays open for a blocked rider''s own going
+      description: 'v0.18.116 (contract.json#shareTrip): POST /rider/trips/{tripId}/share { showsRoute?: true } (TripShareCreate;
+        ridePage.showsRoute) + Idempotency-Key → 201 TripShareLink { shareId, tripId, url, createdAt, expiresAt, endsAtDropoff:
+        true }. The signed-in rider''s own trip only; another rider''s trip is 404 trip_not_found. 409 invalid_transition,
+        reason trip_not_live (notLive) or too_many_shares (limits.maxActivePerTrip live links already); 403 forbidden, reason
+        share_trip_off (the zone''s switch is off). Counted by the general write limit. A link can be made only while the
+        trip has a driver: the statuses above (the same list as safety.sos.riderStatuses). Before a driver, after the end,
+        and for a booked (scheduled) ride still in accepted whose driver the rider is not shown yet: 409 invalid_transition,
+        reason trip_not_live. A link stops, whichever comes first: (a) when the trip reaches any tripStatus.terminal status
+        (drop-off = completed; also every cancelled status, no_show, expired, failed), checked every time the link is read,
+        so no timer is needed; (b) when the rider stops sharing; (c) when the zone''s switch is off, read on every view; (d)
+        maxHours hours after the link was made. An ended link never shows trip data again: 410 with { state: ''ended'', reason:
+        ''share_ended'' }. (c) is kept: a link seen while the switch is off stays ended when the switch is turned on again.
+        Not an end: a trip that has no driver again (public.searching). (c) is seen when the link is read: a switch turned
+        off and on again with no read in between leaves the link working, and a server copy may serve its cached switch for
+        some seconds after a publish. One exception (owner 2026-12-26 "No only stopped and finished"): ridePage.stopped, the
+        last view of a ride that ended early with the rider in the car. v0.18.245: stays open for a blocked rider''s own going
         ride (contract.json#riderModeration.limitedSession.runningRide).'
       tags:
       - Rider · Safety
@@ -20811,12 +20899,19 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
       x-limited-session: running-ride
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TripShareCreate'
     get:
       operationId: riderTripShares
       summary: The trip's live links
       description: 'v0.18.116 (contract.json#shareTrip): GET /rider/trips/{tripId}/share → TripShareList { items: [TripShareItem
         { shareId, tripId, createdAt, expiresAt, endsAtDropoff }] }: the trip''s live links, oldest first, without url (the
-        app keeps the URL it got). An ended trip answers an empty list. v0.18.245: stays open for a blocked rider''s own going
+        app keeps the URL it got). An ended trip answers an empty list, except while ridePage.stopped is shown: then the links
+        that show it are listed, so the rider can still stop them. v0.18.245: stays open for a blocked rider''s own going
         ride (contract.json#riderModeration.limitedSession.runningRide).'
       tags:
       - Rider · Safety
@@ -20855,8 +20950,8 @@ paths:
       operationId: riderStopShareTrip
       summary: Stop sharing the trip
       description: 'v0.18.116 (contract.json#shareTrip): DELETE /rider/trips/{tripId}/share + Idempotency-Key → 204. ''Stop
-        sharing'': every live link of the trip ends at once; no live link is still 204. v0.18.245: stays open for a blocked
-        rider''s own going ride (contract.json#riderModeration.limitedSession.runningRide).'
+        sharing'': every live link of the trip ends at once, also while it shows ridePage.stopped; no live link is still 204.
+        v0.18.245: stays open for a blocked rider''s own going ride (contract.json#riderModeration.limitedSession.runningRide).'
       tags:
       - Rider · Safety
       x-actor:
@@ -20894,18 +20989,21 @@ paths:
       operationId: publicTripShare
       summary: A shared trip (no sign-in)
       description: 'v0.18.116 (contract.json#shareTrip): GET /api/v1/share/{token} (no sign-in, no standard headers needed)
-        → 200 PublicTripShare, or 200 PublicTripShareSearching while the trip has no driver (public.searching); an ended link
-        → 410 PublicTripShareEnded { state: ''ended'', reason: ''share_ended'' }; a bad or unknown token → 404 not_found,
-        reason share_not_found, the same body for every miss so tokens cannot be probed. Both public routes answer with Cache-Control:
-        no-store, Referrer-Policy: no-referrer, X-Robots-Tag: noindex, nofollow and X-Content-Type-Options: nosniff. The HTML
-        page also carries Content-Security-Policy: default-src ''none''; style-src ''unsafe-inline''; img-src ''self''; base-uri
-        ''none''; form-action ''none''; frame-ancestors ''none'', and <meta name="robots" content="noindex, nofollow">. The
-        same four headers are on every answer of the two share paths, also the load-shed 503 and the 404 of a path that matches
-        no route (an over-long token). The public reads (both routes together) have their own budget, outside the general
-        write limit (rateLimit): perAddressPerMinute per client address and perTokenPerMinute per link, a fixed 60 s window
-        in each server copy''s memory, like telemetry.limits. Over it: 429 rate_limited, reason share_too_many, Retry-After.
-        Under load the public reads are shed first (503 unavailable, Retry-After), before any signed-in route; they are never
-        in the safety set: a contact''s page may fail under load, SOS must not.'
+        → 200 PublicTripShare, or 200 PublicTripShareSearching while the trip has no driver (public.searching); a link made
+        with showsRoute answers PublicTripShareRoute in place of PublicTripShare, and PublicTripShareStopped while ridePage.stopped
+        is shown; an ended link → 410 PublicTripShareEnded { state: ''ended'', reason: ''share_ended'' }; a bad or unknown
+        token → 404 not_found, reason share_not_found, the same body for every miss so tokens cannot be probed. Both public
+        routes answer with Cache-Control: no-store, Referrer-Policy: no-referrer, X-Robots-Tag: noindex, nofollow and X-Content-Type-Options:
+        nosniff. The HTML page also carries Content-Security-Policy: default-src ''none''; style-src ''unsafe-inline''; img-src
+        ''self''; base-uri ''none''; form-action ''none''; frame-ancestors ''none''; while live, searching or stopped also
+        script-src with a one-time nonce and connect-src ''self'', and frame-src ''self'' when the server has a map key (ridePage.map
+        has the frame''s own rules); and <meta name="robots" content="noindex, nofollow">. The same four headers are on every
+        answer of the two share paths, also the load-shed 503 and the 404 of a path that matches no route (an over-long token).
+        The public reads (both routes together) have their own budget, outside the general write limit (rateLimit): perAddressPerMinute
+        per client address and perTokenPerMinute per link, a fixed 60 s window in each server copy''s memory, like telemetry.limits.
+        Over it: 429 rate_limited, reason share_too_many, Retry-After. Under load the public reads are shed first (503 unavailable,
+        Retry-After), before any signed-in route; they are never in the safety set: a contact''s page may fail under load,
+        SOS must not.'
       tags:
       - Public · Share trip
       x-actor: []
@@ -20946,6 +21044,8 @@ paths:
                 oneOf:
                 - $ref: '#/components/schemas/PublicTripShare'
                 - $ref: '#/components/schemas/PublicTripShareSearching'
+                - $ref: '#/components/schemas/PublicTripShareRoute'
+                - $ref: '#/components/schemas/PublicTripShareStopped'
         '404':
           description: 'not_found, reason share_not_found: the same answer for every miss.'
           headers:
@@ -20980,16 +21080,18 @@ paths:
       summary: The shared trip page (HTML, no sign-in)
       description: 'v0.18.116 (contract.json#shareTrip): GET /s/{token} (outside /api/v1; no sign-in): the same answer as
         an HTML page, 200 / 410 / 404, rendered by the server from the same allow-list. 429 is a short HTML page too; 503
-        is the standard error body. No script; the page reloads itself every public.refreshSeconds seconds while live. Both
-        public routes answer with Cache-Control: no-store, Referrer-Policy: no-referrer, X-Robots-Tag: noindex, nofollow and
-        X-Content-Type-Options: nosniff. The HTML page also carries Content-Security-Policy: default-src ''none''; style-src
-        ''unsafe-inline''; img-src ''self''; base-uri ''none''; form-action ''none''; frame-ancestors ''none'', and <meta
-        name="robots" content="noindex, nofollow">. The same four headers are on every answer of the two share paths, also
-        the load-shed 503 and the 404 of a path that matches no route (an over-long token). Messaging apps fetch a link to
-        build a preview. The page has no Open Graph / preview tags and its <title> is only ''Movera'' + texts.title, so a
-        preview never carries trip data. The page''s language: the viewer''s Accept-Language (sv / fr / en, first match),
-        else the trip zone''s country language (configDefaults.countries.<country>.defaultLanguage: SE sv, FR fr, TN fr),
-        else en.'
+        is the standard error body. The whole sheet is in the HTML. With script the page asks for itself every public.refreshSeconds
+        seconds while live and changes only what is new; without script it reloads itself at the same pace. Both public routes
+        answer with Cache-Control: no-store, Referrer-Policy: no-referrer, X-Robots-Tag: noindex, nofollow and X-Content-Type-Options:
+        nosniff. The HTML page also carries Content-Security-Policy: default-src ''none''; style-src ''unsafe-inline''; img-src
+        ''self''; base-uri ''none''; form-action ''none''; frame-ancestors ''none''; while live, searching or stopped also
+        script-src with a one-time nonce and connect-src ''self'', and frame-src ''self'' when the server has a map key (ridePage.map
+        has the frame''s own rules); and <meta name="robots" content="noindex, nofollow">. The same four headers are on every
+        answer of the two share paths, also the load-shed 503 and the 404 of a path that matches no route (an over-long token).
+        Messaging apps fetch a link to build a preview. The page has no Open Graph / preview tags and its <title> is only
+        ''Movera'' + texts.title, so a preview never carries trip data. The page''s language: the viewer''s Accept-Language
+        (sv / fr / en, first match), else the trip zone''s country language (configDefaults.countries.<country>.defaultLanguage:
+        SE sv, FR fr, TN fr), else en.'
       tags:
       - Public · Share trip
       x-actor: []
@@ -21028,21 +21130,21 @@ paths:
             text/html:
               schema:
                 type: string
-                description: The share page. No script, no preview tags with trip data.
+                description: The share page. Complete without script; no preview tags with trip data.
         '404':
           description: 'Link not found: the same page for every miss.'
           content:
             text/html:
               schema:
                 type: string
-                description: The share page. No script, no preview tags with trip data.
+                description: The share page. Complete without script; no preview tags with trip data.
         '410':
           description: 'The link has ended: the page says so and shows no trip data.'
           content:
             text/html:
               schema:
                 type: string
-                description: The share page. No script, no preview tags with trip data.
+                description: The share page. Complete without script; no preview tags with trip data.
         '429':
           description: 'rate_limited: a short HTML page; obey Retry-After.'
           headers:
@@ -21054,7 +21156,7 @@ paths:
             text/html:
               schema:
                 type: string
-                description: The share page. No script, no preview tags with trip data.
+                description: The share page. Complete without script; no preview tags with trip data.
         '503':
           $ref: '#/components/responses/Unavailable'
       security: []
@@ -27476,7 +27578,9 @@ paths:
         POST /driver/payout-account/onboarding-link opens Stripe Connect Express onboarding in the browser). v0.18.226 (contract.json#payoutHold.bankChange):
         GET /driver/payout-account → DriverPayoutAccount.bankHold { until, newLast4 } while a bank hold runs (absent otherwise;
         an older app ignores it). The driver app shows on My bank and in the wallet: driverAppTexts.paused with the date and
-        time in his time zone.'
+        time in his time zone. v0.18.271 (contract.json#bankPayouts): GET /driver/payout-account: DriverPayoutAccount.nextPayoutAt
+        is null while the zone of his next payout is off (never a made-up date; heldBalance unchanged). No payoutPause reason
+        and no new text for this switch.'
       tags:
       - Driver · Money
       x-actor:
@@ -32415,6 +32519,46 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /share-map:
+    get:
+      operationId: publicTripShareMap
+      summary: The map frame of the shared trip page (HTML, no sign-in)
+      description: 'Shared trip page (contract.json#shareTrip.ridePage): GET /share-map (outside /api/v1; no sign-in): the
+        map''s own frame inside the page. It holds no trip data and its address holds no link: the page hands it what to draw.
+        404 while the server has no map key (ridePage.map). The Google web map, in a frame of its own (GET /share-map) that
+        is walled off (sandbox without allow-same-origin): its address holds no link, it cannot read the page around it, and
+        it sends at most the server''s origin as referrer, so the secret link never reaches the map company. Its key (server
+        env SHARE_MAP_KEY, a browser key locked to the page''s address) is never the server''s own key. The map is loaded
+        only when the page hands it something to draw, once per visit. No key, no script, or a blocked map: a plain light
+        area; the sheet is complete without it.'
+      tags:
+      - Public · Share trip
+      x-actor: []
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            text/html:
+              schema:
+                type: string
+                description: The map's own frame. No trip data, no link.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      security: []
+      x-public: true
+      servers:
+      - url: https://api.dev.movera.invalid
+        description: The server's origin, outside /api/v1.
 components:
   securitySchemes:
     bearerAuth:
@@ -33138,7 +33282,14 @@ components:
         accuracy:
           type: number
           minimum: 0
-          description: Horizontal accuracy, metres.
+          description: 'Horizontal accuracy, metres. v0.18.267 (contract.json#sendAge): GeoFix.accuracy (the width, metres)
+            is always sent with every position, also when it is wide: the app never leaves a position out, never swaps it
+            for an older ''better'' one and never sends a width it did not get. What counts as wide is the server''s ONE number,
+            not the app''s. v0.18.269 (contract.json#sendAge): v0.18.269 (L''s point 2 on 0.18.267): accuracy stays required.
+            When the phone gives a position with no width, the app sends it with accuracy 0 (it never makes a width up). The
+            server counts accuracy 0 as unknown, which is wide: never as a precise fix, so it passes no limit that asks for
+            a small width (for example accuracy ≤ 50 m for the driven path and the long stop, or the arrive and auto-arrive
+            limits).'
         heading:
           type: number
           minimum: 0
@@ -33166,6 +33317,26 @@ components:
             measured. A newly measured position is sent without resentAt. When the phone gives no newer position at the regular
             send, send the last one unchanged with resentAt = now (the phone''s clock, UTC). Never change measuredAt. Stop
             adding resentAt as soon as a newly measured position is sent. Nothing is shown to the driver; no new text.'
+        ageAtSendMs:
+          type: integer
+          minimum: 0
+          examples:
+          - 1800
+          description: 'v0.18.267 (contract.json#sendAge): GeoFix.ageAtSendMs (optional, whole milliseconds, 0 or more; driver
+            app only): how long before the request left the phone this position was obtained from the phone''s location service,
+            counted with the phone''s running clock (a stopwatch that does not jump when the phone''s date is changed), not
+            a date. measuredAt stays the position''s own time as the phone gave it and never changes; lat, lng, accuracy,
+            heading, speedMps, moving and resentAt keep their meaning. A position sent again (resentAt, contract.json#staleFix)
+            counts its age from when the phone first gave it, so its ageAtSendMs is large. The server works out the position''s
+            time on its own clock as the time it received the request minus ageAtSendMs, and uses that wherever the age of
+            a PLACE counts. It is the only judge of what a wide, old or late position may decide (each rule says so where
+            it reads a position); a value it cannot believe is treated as no value (in doubt, the position is kept and no
+            decision is made on it). ageAtSendMs is never sent out by the server: not in TripProjection.driverLocation, realtime
+            events, LiveDriver, the share page or any other view. v0.18.269 (contract.json#sendAge): v0.18.269 (L''s point
+            1 on 0.18.267): the phone''s running clock behind ageAtSendMs keeps counting while the phone sleeps (a clock since
+            the phone started that includes its sleep time), not a stopwatch that stands still when the screen is off or the
+            app is paused. A position kept 10 minutes in a sleeping phone is sent with about 600000, never with a few seconds;
+            otherwise the server would trust an old place as new.'
     TripStatus:
       type: string
       enum:
@@ -35028,6 +35199,18 @@ components:
             Rider.outstanding / outstandingByCurrency, not in the driver''s earnings, and nothing new goes to the driver app.
             The debt stays for the daily try, the next ride paid in the app or Pay now. The older pay-in-car fee debts (real
             negative balance) are collected in the car exactly as before.'
+        noDiscountReason:
+          type: string
+          enum:
+          - discount_not_with_method
+          description: 'v0.18.264: v0.18.264 (Q91 (a), leading 2026-12-23 19:56; L-SEARCH-AGAIN-DISCOUNT): optional Quote.noDiscountReason,
+            one value discount_not_with_method. The server sends it on a quote asked with a payment method that takes no discount
+            (wallet, klarna, revolut_pay, link: every method outside the four of everyMethod) when the same quote with pay
+            in the car would get a discount (appliedDiscount). It is never with appliedDiscount, and absent in every other
+            case (no running promotion, the rider not in it, the budget used, the switch off, a method that takes a discount,
+            or an older server). It says why there is no discount line; it is not an error, and the quote can be booked as
+            it is. Booking a quote that had a discount with such a method stays 409 conflict discount_not_available (wiring).
+            What the rider app shows for it: the words are the app''s (to be named; not texts here).'
     RouteQuote:
       type: object
       description: 'Price for a route change after request; apply with PATCH /trips/{tripId}. Priced from the booking (owner
@@ -37031,6 +37214,20 @@ components:
             the ticket. GET /support/tickets/{ticketId} by the person marks it read (as moveraSend.readOnOpen) and answers
             unread false; writing on it does too. The automatic person_wrote message never makes a ticket unread. Tickets
             from before v0.18.231 start as read.'
+        lastMessage:
+          allOf:
+          - $ref: '#/components/schemas/TicketMessage'
+          description: 'v0.18.268 (contract.json#supportDesk.lastWords): v0.18.268 (support chat report SC-3, Rules plan/reports/support-chat/REPORT.md;
+            session A 2026-12-24 12:07; Rule 0; X-Api-Version stays `0.5`; additive, optional): each item of the person''s
+            own ticket list, GET /support/tickets, carries SupportTicket.lastMessage: the ticket''s newest message the person
+            can see, in the same shape as one TicketMessage of GET /support/tickets/{ticketId} (messageId, from, text, at,
+            and auto and supportName when that message has them). An automatic message (auto) counts as the newest like any
+            other; the apps show it as they show it in the chat (''Movera Support'', or ''<supportName> · Movera Support'').
+            A ticket without a message has no lastMessage. The apps can show the last words and who wrote them in the list
+            without opening each chat. Reading the list marks nothing read: GET /support/tickets changes no SupportTicket.unread
+            (personUnread), no person_read mark and no notices (moveraSend.readOnOpen stays on GET /support/tickets/{ticketId}
+            only). Only opening the ticket, or writing on it, reads it, as before. Person views only: GET /admin/tickets is
+            not changed by this line.'
     TicketMessage:
       type: object
       description: 'v0.9.0: one message on a support ticket.'
@@ -41837,6 +42034,23 @@ components:
               type: boolean
               description: The zone's switch.
               default: true
+            stopAddress:
+              type: boolean
+              description: 'Shared trip page (contract.json#shareTrip.ridePage): The street address of the stop, only while
+                the zone''s stopAddress is on (default off; not to be switched on before the owner says so). Looked up once,
+                after the end, outside the ending transaction, with the server''s own reverse lookup, in the language of the
+                zone''s country. Unknown = null: the page then says ''Trip ended early'' and the time.'
+              default: false
+            lastViewMinutes:
+              type: integer
+              minimum: 0
+              maximum: 360
+              default: 0
+              description: 'Shared trip page (contract.json#shareTrip.ridePage): how long an early end is shown; 0 = never.
+                Beside shareTrip.on in the zone''s rider document: stopAddress (boolean, default ridePage.open.stopAddress)
+                and lastViewMinutes (whole minutes 0 to 360, default ridePage.open.lastViewMinutes). A wrong type or range
+                is 400 invalid_request, reason invalid_document. Not served to the apps: GET /rider/config still answers shareTrip
+                { on }.'
         liveLocation:
           type: object
           description: 'v0.18.144 (contract.json#liveLocation): Per zone in the zone''s rider document (rider_app_config;
@@ -42453,6 +42667,40 @@ components:
             POST /driver/payout-account/onboarding-link opens Stripe Connect Express onboarding in the browser).'
         longRide:
           $ref: '#/components/schemas/LongRideSettings'
+        bankPayouts:
+          type: object
+          description: 'v0.18.271 (contract.json#bankPayouts): DriverAppConfig.bankPayouts { on } of the payout''s zone (payouts.zoneId),
+            written by the admin''s Dispatch publish of that zone (the same reason and audit as every Dispatch publish). missing
+            (no value in the zone''s document, an older document) = configDefaults.bankPayouts.on = false. The country standard''s
+            value is not used: every zone starts off. While a payout''s zone has bankPayouts.on false (or missing), the card
+            job plans and sends no Connect transfer for that payout. It stays pending: never marked paid, never failed, its
+            amount and lines unchanged, no alert. The driver''s other payouts in zones that are on are sent as before. A transfer
+            that may already be at Stripe (its outbox claim exists from before the switch went off) is still looked up and
+            recorded, as for the company stop (cardPayments.companyPaidByHand): the switch stops new transfers, it never hides
+            one that was sent. Turning a zone on: at the next run, every pending payout of that zone with an active payout
+            account is transferred, the ones that waited while it was off included (the same rules as before: payout holds,
+            bank hold, company stop and the balance check still apply). Who may turn it on is the admin part''s decision (the
+            owner''s RULE MONEY: only the owner presses); this contract line fixes only the switch, its default and what it
+            stops. v0.18.272 (contract.json#bankPayouts): v0.18.272 (BANK PAYOUTS SWITCH: SUPER ADMIN ONLY; L on 0.18.271,
+            CRITICAL; session A 2026-12-24 13:12): the SERVER decides who may change a zone''s DriverAppConfig.bankPayouts.on,
+            not the admin page (a hidden button does not stop another admin''s call). ONLY a Super admin (role super) changes
+            it, either way (off to on and on to off). Every path that writes the zone''s driver_app_config is checked against
+            the value that is live now (missing counts as false): PUT /admin/config/driver_app_config (the draft), POST /admin/config/driver_app_config/publish,
+            POST /admin/config/driver_app_config/restore and POST /admin/config/driver_app_config/use-standard (going back
+            to the country standard makes the value missing, so off). A call from any other admin that would change the value
+            is 403 forbidden, reason super_admin_only (the same refusal as SupportSettings.autoFreeMinutes), and nothing is
+            saved or published (not the other fields either). A restore or use-standard that would change the value is refused
+            for every admin, the Super admin too (they carry no second factor): 403 forbidden, reason super_admin_only from
+            another admin, 409 conflict, reason bank_payouts_publish_only from a Super admin; nothing is restored. The value
+            is changed only by a draft save and a publish. A call that leaves the value as it is saves as today, for every
+            admin with the right permission. The Super admin is the owner''s role today (the owner''s account); if more Super
+            admins ever exist, each of them may change it.'
+          properties:
+            'on':
+              type: boolean
+              description: Driver payouts by Connect transfer are sent for this zone. Default OFF.
+              default: false
+          additionalProperties: false
     CategoryPricingWaiting:
       type: object
       description: Waiting at pickup for one category; RiderAppConfig / DriverAppConfig waiting.byCategory carry the same
@@ -46160,7 +46408,8 @@ components:
             never an amount. Only meaningful with agreedQuoteId. With agreedQuoteId the server compares total_minor of the
             fresh quote (quoteId) with the agreed quote on minor units: fresh < agreed or equal → booked at the fresh total;
             fresh > agreed and priceAccepted is not true → 409 conflict reason price_changed_ask, nothing booked, the fresh
-            quote stays unused; fresh > agreed with priceAccepted true → booked at the fresh total.'
+            quote stays unused; fresh > agreed with priceAccepted true → booked at the fresh total. v0.18.266: the two amounts
+            compared are what the rider pays on each quote (comparesWhatShePays).'
         guestName:
           description: 'v0.18.205 (contract.json#guestBooking): Optional guestName on CreateTripRequest, the one body of POST
             /trips for a ride now (kind now) and a booked ride (kind scheduled + scheduledAt). Absent or null = a ride for
@@ -47693,6 +47942,22 @@ components:
           description: 'v0.18.123 (configDocs.keptKeys.removeKeys): ConfigDraftUpdate.removeKeys (optional, array of dotted
             paths): each must be a kept key of that document, else 400 invalid_request, reason unknown_kept_key, details ["key:<path>"],
             nothing saved. A named key that the sent document carries is saved as sent (removeKeys only stops the keep).'
+        totpCode:
+          type: string
+          pattern: ^[0-9]{6}$
+          writeOnly: true
+          description: 'v0.18.272 (contract.json#bankPayouts): Only when the call changes a zone''s DriverAppConfig.bankPayouts.on:
+            the Super admin''s fresh authenticator code. v0.18.272: a call that changes the value also carries the Super admin''s
+            fresh second factor, totpCode or recoveryCode (optional fields of the publish body and of the draft save), checked
+            by adminTwoFactor.freshCode: missing or wrong = 403 forbidden, reason invalid_totp_code (counted as a failure);
+            not enrolled = 403 forbidden, reason totp_not_enrolled; locked = 429 rate_limited, reason sign_in_locked. Nothing
+            is saved on any refusal. So a stolen Super admin session alone cannot turn payouts on.'
+        recoveryCode:
+          type: string
+          minLength: 10
+          maxLength: 20
+          writeOnly: true
+          description: 'v0.18.272 (contract.json#bankPayouts): Instead of totpCode: one of the Super admin''s recovery codes.'
     ConfigPublishCommand:
       type: object
       description: Exactly one of zoneId or country (v0.8.0).
@@ -47710,6 +47975,22 @@ components:
         note:
           type: string
           maxLength: 1000
+        totpCode:
+          type: string
+          pattern: ^[0-9]{6}$
+          writeOnly: true
+          description: 'v0.18.272 (contract.json#bankPayouts): Only when the call changes a zone''s DriverAppConfig.bankPayouts.on:
+            the Super admin''s fresh authenticator code. v0.18.272: a call that changes the value also carries the Super admin''s
+            fresh second factor, totpCode or recoveryCode (optional fields of the publish body and of the draft save), checked
+            by adminTwoFactor.freshCode: missing or wrong = 403 forbidden, reason invalid_totp_code (counted as a failure);
+            not enrolled = 403 forbidden, reason totp_not_enrolled; locked = 429 rate_limited, reason sign_in_locked. Nothing
+            is saved on any refusal. So a stolen Super admin session alone cannot turn payouts on.'
+        recoveryCode:
+          type: string
+          minLength: 10
+          maxLength: 20
+          writeOnly: true
+          description: 'v0.18.272 (contract.json#bankPayouts): Instead of totpCode: one of the Super admin''s recovery codes.'
     ApprovalDecision:
       type: object
       properties:
@@ -53576,7 +53857,8 @@ components:
             never an amount. Only meaningful with agreedQuoteId. With agreedQuoteId the server compares total_minor of the
             fresh quote (quoteId) with the agreed quote on minor units: fresh < agreed or equal → booked at the fresh total;
             fresh > agreed and priceAccepted is not true → 409 conflict reason price_changed_ask, nothing booked, the fresh
-            quote stays unused; fresh > agreed with priceAccepted true → booked at the fresh total.'
+            quote stays unused; fresh > agreed with priceAccepted true → booked at the fresh total. v0.18.266: the two amounts
+            compared are what the rider pays on each quote (comparesWhatShePays).'
       not:
         anyOf:
         - required:
@@ -55857,7 +56139,8 @@ components:
       type: object
       description: 'v0.18.116 (contract.json#shareTrip): GET /rider/trips/{tripId}/share → TripShareList { items: [TripShareItem
         { shareId, tripId, createdAt, expiresAt, endsAtDropoff }] }: the trip''s live links, oldest first, without url (the
-        app keeps the URL it got). An ended trip answers an empty list.'
+        app keeps the URL it got). An ended trip answers an empty list, except while ridePage.stopped is shown: then the links
+        that show it are listed, so the rider can still stop them.'
       required:
       - shareId
       - tripId
@@ -55882,11 +56165,11 @@ components:
       additionalProperties: false
     TripShareLink:
       type: object
-      description: 'v0.18.116 (contract.json#shareTrip): POST /rider/trips/{tripId}/share {} + Idempotency-Key → 201 TripShareLink
-        { shareId, tripId, url, createdAt, expiresAt, endsAtDropoff: true }. The signed-in rider''s own trip only; another
-        rider''s trip is 404 trip_not_found. 409 invalid_transition, reason trip_not_live (notLive) or too_many_shares (limits.maxActivePerTrip
-        live links already); 403 forbidden, reason share_trip_off (the zone''s switch is off). Counted by the general write
-        limit.'
+      description: 'v0.18.116 (contract.json#shareTrip): POST /rider/trips/{tripId}/share { showsRoute?: true } (TripShareCreate;
+        ridePage.showsRoute) + Idempotency-Key → 201 TripShareLink { shareId, tripId, url, createdAt, expiresAt, endsAtDropoff:
+        true }. The signed-in rider''s own trip only; another rider''s trip is 404 trip_not_found. 409 invalid_transition,
+        reason trip_not_live (notLive) or too_many_shares (limits.maxActivePerTrip live links already); 403 forbidden, reason
+        share_trip_off (the zone''s switch is off). Counted by the general write limit.'
       required:
       - shareId
       - tripId
@@ -55923,7 +56206,8 @@ components:
       type: object
       description: 'v0.18.116 (contract.json#shareTrip): GET /rider/trips/{tripId}/share → TripShareList { items: [TripShareItem
         { shareId, tripId, createdAt, expiresAt, endsAtDropoff }] }: the trip''s live links, oldest first, without url (the
-        app keeps the URL it got). An ended trip answers an empty list.'
+        app keeps the URL it got). An ended trip answers an empty list, except while ridePage.stopped is shown: then the links
+        that show it are listed, so the rider can still stop them.'
       required:
       - items
       properties:
@@ -56023,23 +56307,24 @@ components:
         position:
           oneOf:
           - type: object
-            description: 'position is the car''s latest GPS fix the server has (from POST /driver/location), lat / lng with
-              5 decimals, at = when it was measured. It is sent ONLY when all of these hold, else null: (1) owner Q-A 2026-11-15
-              ''Hide until rider is in'': the rider is in the car (status in tripStatus.riderOnboard: phase on_trip). On the
-              way to the pickup and waiting at it (to_pickup, at_pickup, queued) there is never a position and no Maps link,
-              only the phase text. (2) owner Q-B 2026-11-15 ''Hide last 500 m'': the car is farther than hideWithinMetersOfDropoff
-              metres (straight line) from the trip''s drop-off AND from every middle stop of the trip (the same 500 m around
-              each stop: owner 2026-11-16 05:24 UTC ''Keep 500 m at stops'', confirming the session decision of 2026-11-15).
-              The same distance applies around the trip''s PICKUP (Q-D: owner 2026-11-16 05:24 UTC ''Keep 500 m at pickup'',
-              confirming the session decision of 2026-11-15; the status says the rider is in the car while the car still stands
-              at the pickup, often the rider''s home, which owner Q-A means to hide). Inside it the position and the Maps
-              link are hidden and the page shows only ''Arriving in about N min''. A pickup, drop-off or stop the server has
-              no finite coordinates for hides the position. The server works the distances out itself; the pickup, the drop-off,
-              the stops and the distances are never sent. (3) the fix is not older than positionMaxAgeSeconds. The page shows
-              a position only as the link positionLink (''Open in Maps''): no map tiles, no map key; with no position it shows
-              no position line at all. Queued trip (supervisor MF-1): while the trip waits behind the driver''s current trip
-              (accepted with the server''s next_after_trip_id set) the car still carries ANOTHER rider: position is null by
-              rule (1), eta is null and phase is queuedPhase, never to_pickup.'
+            description: 'position is never where the car is: it is a spot the car passed, ridePage.car.minMeters to maxMeters
+              behind its latest GPS fix (ridePage.car), lat / lng with 5 decimals, at = when the latest fix was measured.
+              It is sent ONLY when all of these hold, else null: (1) owner Q-A 2026-11-15 ''Hide until rider is in'': the
+              rider is in the car (status in tripStatus.riderOnboard: phase on_trip). On the way to the pickup and waiting
+              at it (to_pickup, at_pickup, queued) there is never a position and no Maps link, only the phase text. (2) owner
+              Q-B 2026-11-15 ''Hide last 500 m'': the car is farther than hideWithinMetersOfDropoff metres (straight line)
+              from the trip''s drop-off AND from every middle stop of the trip (the same 500 m around each stop: owner 2026-11-16
+              05:24 UTC ''Keep 500 m at stops'', confirming the session decision of 2026-11-15). The same distance applies
+              around the trip''s PICKUP (Q-D: owner 2026-11-16 05:24 UTC ''Keep 500 m at pickup'', confirming the session
+              decision of 2026-11-15; the status says the rider is in the car while the car still stands at the pickup, often
+              the rider''s home, which owner Q-A means to hide). Inside it the position and the Maps link are hidden and the
+              page shows only ''Arriving in about N min''. A pickup, drop-off or stop the server has no finite coordinates
+              for hides the position. The server works the distances out itself; the pickup, the drop-off, the stops and the
+              distances are never sent. (3) the fix is not older than positionMaxAgeSeconds. The page shows a position only
+              as the link positionLink (''Open in Maps''): never in the page''s own text; the map is ridePage.map; with no
+              position it shows no position line at all. Queued trip (supervisor MF-1): while the trip waits behind the driver''s
+              current trip (accepted with the server''s next_after_trip_id set) the car still carries ANOTHER rider: position
+              is null by rule (1), eta is null and phase is queuedPhase, never to_pickup.'
             required:
             - lat
             - lng
@@ -56083,7 +56368,8 @@ components:
         410 with { state: ''ended'', reason: ''share_ended'' }. (c) is kept: a link seen while the switch is off stays ended
         when the switch is turned on again. Not an end: a trip that has no driver again (public.searching). (c) is seen when
         the link is read: a switch turned off and on again with no read in between leaves the link working, and a server copy
-        may serve its cached switch for some seconds after a publish.'
+        may serve its cached switch for some seconds after a publish. One exception (owner 2026-12-26 "No only stopped and
+        finished"): ridePage.stopped, the last view of a ride that ended early with the rider in the car.'
       required:
       - state
       - reason
@@ -60523,8 +60809,9 @@ components:
           description: Σ movera_credit entries of those trips (signed; reversals included).
         weeksOver:
           type: integer
-          minimum: 1
-          description: Payout weeks of the period with at least threshold trips together.
+          minimum: 0
+          description: 'Payout weeks of the period with at least threshold trips together. v0.18.265 (Q108): may be 0 on a
+            ?samePerson=true row (a pair that never reached the threshold in one payout week); never assume 1 or more.'
         firstAt:
           $ref: '#/components/schemas/Timestamp'
         lastAt:
@@ -67668,3 +67955,385 @@ components:
           maxLength: 300
           description: Why the code ends.
       additionalProperties: false
+    TripShareCreate:
+      type: object
+      description: 'Shared trip page (contract.json#shareTrip.ridePage): the optional body of POST /rider/trips/{tripId}/share.'
+      properties:
+        showsRoute:
+          type: boolean
+          description: 'Shared trip page (contract.json#shareTrip.ridePage): POST /rider/trips/{tripId}/share { showsRoute:
+            true } is sent only by an app that told the rider, before the link was made, that the route, the drop-off and
+            the place of an early end are shown. Kept on the link (trip_shares.shows_route). Missing or anything else = false:
+            links made before, and links from older apps, keep what they promised: the new look, today''s PublicTripShare,
+            no route, no pins, no 500 m exception, and nothing after the end.'
+    PublicTripShareRoute:
+      type: object
+      description: 'Shared trip page (contract.json#shareTrip.ridePage): a live link made with showsRoute. POST /rider/trips/{tripId}/share
+        { showsRoute: true } is sent only by an app that told the rider, before the link was made, that the route, the drop-off
+        and the place of an early end are shown. Kept on the link (trip_shares.shows_route). Missing or anything else = false:
+        links made before, and links from older apps, keep what they promised: the new look, today''s PublicTripShare, no
+        route, no pins, no 500 m exception, and nothing after the end. Never: any phone number (rider, driver, contacts);
+        any name (rider, driver first name or surname, contacts); saved places; fare, price, payment, tip; rating; driver
+        photo; any id other than the token in the address (no tripId, riderId, driverId, shareId, zoneId); an address.'
+      required:
+      - state
+      - phase
+      - step
+      - car
+      - eta
+      - position
+      - route
+      - pickup
+      - dropoff
+      - updatedAt
+      - refreshSeconds
+      properties:
+        state:
+          type: string
+          enum:
+          - live
+        phase:
+          type: string
+          enum:
+          - to_pickup
+          - at_pickup
+          - on_trip
+          - queued
+          x-statuses:
+            to_pickup:
+            - accepted
+            - driver_to_pickup
+            at_pickup:
+            - arrived
+            on_trip:
+            - rider_onboard
+            - in_trip
+            - approaching_dropoff
+        step:
+          type: string
+          enum:
+          - on_the_way
+          - at_pickup
+          - on_trip
+          - arriving
+          x-steps:
+            on_the_way: phase to_pickup or queued
+            at_pickup: phase at_pickup
+            on_trip: rider_onboard, in_trip
+            arriving: approaching_dropoff (the app's own 'Almost there')
+        car:
+          type: object
+          description: The car as on the trip. No driver name, photo or rating.
+          required:
+          - make
+          - model
+          - color
+          - plate
+          properties:
+            make:
+              type: string
+              maxLength: 80
+            model:
+              type: string
+              maxLength: 80
+            color:
+              type: string
+              maxLength: 80
+            plate:
+              type: string
+              maxLength: 80
+          additionalProperties: false
+        eta:
+          oneOf:
+          - type: object
+            description: 'eta comes from the trip''s stored ETA (TripEta): minutes = the seconds still left at the time of
+              the read, rounded up to whole minutes, at least 1; target = pickup before the rider is in the car, dropoff after;
+              arriveAround = that arrival instant as HH:MM in the trip zone''s time zone. null when the server has no ETA,
+              and in phase at_pickup.'
+            required:
+            - minutes
+            - target
+            - arriveAround
+            properties:
+              minutes:
+                type: integer
+                minimum: 1
+              target:
+                type: string
+                enum:
+                - pickup
+                - dropoff
+              arriveAround:
+                type: string
+                pattern: ^[0-2][0-9]:[0-5][0-9]$
+                description: HH:MM in the trip zone's time zone.
+            additionalProperties: false
+          - type: 'null'
+        position:
+          oneOf:
+          - type: object
+            description: 'position is never where the car is: it is a spot the car passed, ridePage.car.minMeters to maxMeters
+              behind its latest GPS fix (ridePage.car), lat / lng with 5 decimals, at = when the latest fix was measured.
+              It is sent ONLY when all of these hold, else null: (1) owner Q-A 2026-11-15 ''Hide until rider is in'': the
+              rider is in the car (status in tripStatus.riderOnboard: phase on_trip). On the way to the pickup and waiting
+              at it (to_pickup, at_pickup, queued) there is never a position and no Maps link, only the phase text. (2) owner
+              Q-B 2026-11-15 ''Hide last 500 m'': the car is farther than hideWithinMetersOfDropoff metres (straight line)
+              from the trip''s drop-off AND from every middle stop of the trip (the same 500 m around each stop: owner 2026-11-16
+              05:24 UTC ''Keep 500 m at stops'', confirming the session decision of 2026-11-15). The same distance applies
+              around the trip''s PICKUP (Q-D: owner 2026-11-16 05:24 UTC ''Keep 500 m at pickup'', confirming the session
+              decision of 2026-11-15; the status says the rider is in the car while the car still stands at the pickup, often
+              the rider''s home, which owner Q-A means to hide). Inside it the position and the Maps link are hidden and the
+              page shows only ''Arriving in about N min''. A pickup, drop-off or stop the server has no finite coordinates
+              for hides the position. The server works the distances out itself; the pickup, the drop-off, the stops and the
+              distances are never sent. (3) the fix is not older than positionMaxAgeSeconds. The page shows a position only
+              as the link positionLink (''Open in Maps''): never in the page''s own text; the map is ridePage.map; with no
+              position it shows no position line at all. Queued trip (supervisor MF-1): while the trip waits behind the driver''s
+              current trip (accepted with the server''s next_after_trip_id set) the car still carries ANOTHER rider: position
+              is null by rule (1), eta is null and phase is queuedPhase, never to_pickup.'
+            required:
+            - lat
+            - lng
+            - at
+            properties:
+              lat:
+                type: number
+                minimum: -90
+                maximum: 90
+              lng:
+                type: number
+                minimum: -180
+                maximum: 180
+              at:
+                $ref: '#/components/schemas/Timestamp'
+            additionalProperties: false
+          - type: 'null'
+        route:
+          type:
+          - string
+          - 'null'
+          description: 'The booked route as an encoded polyline (precision 5), cut at both ends. The pickup and drop-off pins
+            are rounded to 3 decimals (about 100 m) and the route line loses its first and last cutMeters: the same rule as
+            the driver''s trip history (driverTripDetails.places). A line shorter than two cuts is not sent. Exact or not:
+            the owner''s question. Middle stops: only as part of the line, no pin.'
+        pickup:
+          oneOf:
+          - type: object
+            description: 'The pickup pin. The pickup and drop-off pins are rounded to 3 decimals (about 100 m) and the route
+              line loses its first and last cutMeters: the same rule as the driver''s trip history (driverTripDetails.places).
+              A line shorter than two cuts is not sent. Exact or not: the owner''s question. Middle stops: only as part of
+              the line, no pin.'
+            required:
+            - lat
+            - lng
+            properties:
+              lat:
+                type: number
+                minimum: -90
+                maximum: 90
+              lng:
+                type: number
+                minimum: -180
+                maximum: 180
+            additionalProperties: false
+          - type: 'null'
+        dropoff:
+          oneOf:
+          - type: object
+            description: 'The drop-off pin. The pickup and drop-off pins are rounded to 3 decimals (about 100 m) and the route
+              line loses its first and last cutMeters: the same rule as the driver''s trip history (driverTripDetails.places).
+              A line shorter than two cuts is not sent. Exact or not: the owner''s question. Middle stops: only as part of
+              the line, no pin.'
+            required:
+            - lat
+            - lng
+            properties:
+              lat:
+                type: number
+                minimum: -90
+                maximum: 90
+              lng:
+                type: number
+                minimum: -180
+                maximum: 180
+            additionalProperties: false
+          - type: 'null'
+        updatedAt:
+          $ref: '#/components/schemas/Timestamp'
+        refreshSeconds:
+          type: integer
+          enum:
+          - 20
+      additionalProperties: false
+      x-never:
+      - any phone number (rider, driver, contacts)
+      - any name (rider, driver first name or surname, contacts)
+      - saved places
+      - fare, price, payment, tip
+      - rating
+      - driver photo
+      - any id other than the token in the address (no tripId, riderId, driverId, shareId, zoneId)
+    PublicTripShareStopped:
+      type: object
+      description: 'Shared trip page (contract.json#shareTrip.ridePage): Only a ride that ended with the rider in the car
+        and before the drop-off: the rider ended early (end_early), the driver completed farther from the drop-off than the
+        counts-as-arrived limit, or the driver cancelled on the way (finish.endedEarly). Never: a normal end, a cancel before
+        the rider is in, a no-show, an end by Movera''s staff or the system, a car that stands still during a ride. In the
+        ending transaction the server keeps on the trip''s links that show it (made with showsRoute, not stopped, not expired)
+        the time of the end and the time of the car''s latest position, if the server got it at most 120 s before (else the
+        place is unknown); never a second copy of the place: it is read from the trip''s own GPS trace and moved as in car.
+        Shown for the zone''s lastViewMinutes (0 = never), never after the link''s own expiresAt; the rider''s ''Stop sharing''
+        and the zone''s switch end it at once, as every link. Then 410 like every ended link. Never: any phone number (rider,
+        driver, contacts); any name (rider, driver first name or surname, contacts); saved places; fare, price, payment, tip;
+        rating; driver photo; any id other than the token in the address (no tripId, riderId, driverId, shareId, zoneId).'
+      required:
+      - state
+      - stoppedAt
+      - address
+      - car
+      - position
+      - route
+      - pickup
+      - dropoff
+      - updatedAt
+      - refreshSeconds
+      properties:
+        state:
+          type: string
+          enum:
+          - stopped
+        stoppedAt:
+          $ref: '#/components/schemas/Timestamp'
+        address:
+          type:
+          - string
+          - 'null'
+          maxLength: 300
+          description: 'The street address of the stop, only while the zone''s stopAddress is on (default off; not to be switched
+            on before the owner says so). Looked up once, after the end, outside the ending transaction, with the server''s
+            own reverse lookup, in the language of the zone''s country. Unknown = null: the page then says ''Trip ended early''
+            and the time.'
+        car:
+          type: object
+          description: The car as on the trip. No driver name, photo or rating.
+          required:
+          - make
+          - model
+          - color
+          - plate
+          properties:
+            make:
+              type: string
+              maxLength: 80
+            model:
+              type: string
+              maxLength: 80
+            color:
+              type: string
+              maxLength: 80
+            plate:
+              type: string
+              maxLength: 80
+          additionalProperties: false
+        position:
+          oneOf:
+          - type: object
+            description: 'position is never where the car is: it is a spot the car passed, ridePage.car.minMeters to maxMeters
+              behind its latest GPS fix (ridePage.car), lat / lng with 5 decimals, at = when the latest fix was measured.
+              It is sent ONLY when all of these hold, else null: (1) owner Q-A 2026-11-15 ''Hide until rider is in'': the
+              rider is in the car (status in tripStatus.riderOnboard: phase on_trip). On the way to the pickup and waiting
+              at it (to_pickup, at_pickup, queued) there is never a position and no Maps link, only the phase text. (2) owner
+              Q-B 2026-11-15 ''Hide last 500 m'': the car is farther than hideWithinMetersOfDropoff metres (straight line)
+              from the trip''s drop-off AND from every middle stop of the trip (the same 500 m around each stop: owner 2026-11-16
+              05:24 UTC ''Keep 500 m at stops'', confirming the session decision of 2026-11-15). The same distance applies
+              around the trip''s PICKUP (Q-D: owner 2026-11-16 05:24 UTC ''Keep 500 m at pickup'', confirming the session
+              decision of 2026-11-15; the status says the rider is in the car while the car still stands at the pickup, often
+              the rider''s home, which owner Q-A means to hide). Inside it the position and the Maps link are hidden and the
+              page shows only ''Arriving in about N min''. A pickup, drop-off or stop the server has no finite coordinates
+              for hides the position. The server works the distances out itself; the pickup, the drop-off, the stops and the
+              distances are never sent. (3) the fix is not older than positionMaxAgeSeconds. The page shows a position only
+              as the link positionLink (''Open in Maps''): never in the page''s own text; the map is ridePage.map; with no
+              position it shows no position line at all. Queued trip (supervisor MF-1): while the trip waits behind the driver''s
+              current trip (accepted with the server''s next_after_trip_id set) the car still carries ANOTHER rider: position
+              is null by rule (1), eta is null and phase is queuedPhase, never to_pickup.'
+            required:
+            - lat
+            - lng
+            - at
+            properties:
+              lat:
+                type: number
+                minimum: -90
+                maximum: 90
+              lng:
+                type: number
+                minimum: -180
+                maximum: 180
+              at:
+                $ref: '#/components/schemas/Timestamp'
+            additionalProperties: false
+          - type: 'null'
+        route:
+          type:
+          - string
+          - 'null'
+          description: 'The booked route as an encoded polyline (precision 5), cut at both ends. The pickup and drop-off pins
+            are rounded to 3 decimals (about 100 m) and the route line loses its first and last cutMeters: the same rule as
+            the driver''s trip history (driverTripDetails.places). A line shorter than two cuts is not sent. Exact or not:
+            the owner''s question. Middle stops: only as part of the line, no pin.'
+        pickup:
+          oneOf:
+          - type: object
+            description: 'The pickup pin. The pickup and drop-off pins are rounded to 3 decimals (about 100 m) and the route
+              line loses its first and last cutMeters: the same rule as the driver''s trip history (driverTripDetails.places).
+              A line shorter than two cuts is not sent. Exact or not: the owner''s question. Middle stops: only as part of
+              the line, no pin.'
+            required:
+            - lat
+            - lng
+            properties:
+              lat:
+                type: number
+                minimum: -90
+                maximum: 90
+              lng:
+                type: number
+                minimum: -180
+                maximum: 180
+            additionalProperties: false
+          - type: 'null'
+        dropoff:
+          oneOf:
+          - type: object
+            description: 'The drop-off pin. The pickup and drop-off pins are rounded to 3 decimals (about 100 m) and the route
+              line loses its first and last cutMeters: the same rule as the driver''s trip history (driverTripDetails.places).
+              A line shorter than two cuts is not sent. Exact or not: the owner''s question. Middle stops: only as part of
+              the line, no pin.'
+            required:
+            - lat
+            - lng
+            properties:
+              lat:
+                type: number
+                minimum: -90
+                maximum: 90
+              lng:
+                type: number
+                minimum: -180
+                maximum: 180
+            additionalProperties: false
+          - type: 'null'
+        updatedAt:
+          $ref: '#/components/schemas/Timestamp'
+        refreshSeconds:
+          type: integer
+          enum:
+          - 20
+      additionalProperties: false
+      x-never:
+      - any phone number (rider, driver, contacts)
+      - any name (rider, driver first name or surname, contacts)
+      - saved places
+      - fare, price, payment, tip
+      - rating
+      - driver photo
+      - any id other than the token in the address (no tripId, riderId, driverId, shareId, zoneId)
