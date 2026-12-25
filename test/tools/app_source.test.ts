@@ -27,6 +27,7 @@ describe("every period = the constant in the app's source", () => {
   const rider = process.env["LOADTEST_RIDER_APP"];
   const driver = process.env["LOADTEST_DRIVER_APP"];
   it.skipIf(!rider || !driver)("the table is what the apps do", () => {
-    expect(compareWithApps({ rider: rider!, driver: driver! }).problems).toEqual([]);
+    // 11 timers, and the two of location sharing, also when sharing is off.
+    expect(compareWithApps({ rider: rider!, driver: driver! })).toMatchObject({ timers: 13, problems: [] });
   });
 });

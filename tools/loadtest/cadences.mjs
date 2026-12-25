@@ -64,6 +64,8 @@ const DRIVER_ROUTE_DROPOFF = routeTo("to drop-off");
 export const LIVE_SHARE = globalThis.process?.env?.LOADTEST_LIVE_SHARE === "1";
 const RIDER_LIVE_SHARE = { id: "PUT /trips/{id}/live-location (rider)", method: "PUT", path: (c) => `/trips/${c.tripId}/live-location`, every: 8, immediate: true, body: "liveShare", constant: { file: "lib/features/active_ride/application/live_location_share.dart", line: 34, name: "this.every" }, source: "rider lib/features/active_ride/application/live_location_share.dart:34 (sendEverySeconds 8; one at once at start)" };
 const DRIVER_LIVE_SHARE = { id: "PUT /trips/{id}/live-location (driver)", method: "PUT", path: (c) => `/trips/${c.tripId}/live-location`, every: 8, immediate: true, body: "liveShare", constant: { file: "lib/core/live/live_location_share.dart", line: 104, name: "this.every" }, source: "driver lib/core/live/live_location_share.dart:104 (sendEverySeconds 8; one at once at start)" };
+/** The two sharing timers, also when sharing is off (appSource.mjs compares them always). */
+export const LIVE_SHARE_TIMERS = Object.freeze({ rider: RIDER_LIVE_SHARE, driver: DRIVER_LIVE_SHARE });
 const share = (list, extra) => (LIVE_SHARE ? [...list, extra] : list);
 
 export const CADENCES = Object.freeze({

@@ -1,7 +1,7 @@
 // Is the cadence table still what the apps do? Reads the constants in the apps' own source (local checkouts, `git show`,
 // nothing is changed there) and compares every period with the table, at the file and line the table names.
 import { execFileSync } from "node:child_process";
-import { CADENCES } from "./cadences.mjs";
+import { CADENCES, LIVE_SHARE_TIMERS } from "./cadences.mjs";
 import { timerKey } from "./timerCheck.mjs";
 
 const git = (dir, ...a) => execFileSync("git", ["-C", dir, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
@@ -23,7 +23,7 @@ export function compareWithApps(dirs, ref = "origin/main") {
   let timers = 0;
   for (const app of Object.keys(CADENCES)) {
     commits[app] = git(dirs[app], "rev-parse", ref).trim();
-    for (const e of new Map(Object.values(CADENCES[app]).flat().map((x) => [timerKey(x), x])).values()) {
+    for (const e of new Map([...Object.values(CADENCES[app]).flat(), LIVE_SHARE_TIMERS[app]].map((x) => [timerKey(x), x])).values()) {
       timers++;
       let text = "";
       try {
