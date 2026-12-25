@@ -480,15 +480,21 @@ export async function adminReverseNoShow(trx: Trx, who: Principal, tripId: strin
     feeStatus = "waived";
     refunded = true;
   }
-  const share = Number(trip.driver_earnings_minor ?? 0);
-  if (takeBack && share > 0 && trip.driver_id) {
-    await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "adjustment", currency: trip.currency, amount: -share }, now);
+  // His share is what he was really paid for this no-show: the trip's fee_share entry, never the ride's quoted pay (a
+  // no-show without a fee pays him nothing, so nothing is taken back).
+  const paid = trip.driver_id
+    ? await trx.selectFrom("earnings_entries").select(sql<string>`coalesce(sum(amount_minor), 0)`.as("n")).where("trip_id", "=", trip.trip_id).where("driver_id", "=", trip.driver_id).where("kind", "=", "fee_share").executeTakeFirst()
+    : undefined;
+  const share = Number(paid?.n ?? 0);
+  const taken = takeBack ? share : 0;
+  if (taken > 0 && trip.driver_id) {
+    await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "adjustment", currency: trip.currency, amount: -taken }, now);
   }
-  const earnings = takeBack ? 0 : share;
-  const reversal = { at: now.toISOString(), by: who.subjectId, reason: body.reason, driverShareTakenBack: takeBack };
+  const earnings = share - taken;
+  const reversal = { at: now.toISOString(), by: who.subjectId, reason: body.reason, driverShareTakenBack: taken > 0 };
   const next = { ...cancellation, ...(feeStatus ? { feeStatus } : {}), ...(refunded ? { refundedAt: now.toISOString(), refundedToWallet: !trip.card_state } : {}), reversal };
-  const done = await touchTrip(trx, trip, { cancellation: JSON.stringify(next), fare_minor: 0, fare_lines: JSON.stringify([]), driver_earnings_minor: earnings, commission_minor: -earnings }, now);
-  await audit(trx, { adminId: who.subjectId, action: "trip.reverse_no_show", targetType: "trip", targetId: tripId, zoneId: trip.zone_id, detail: { reason: body.reason, takeBackDriverShare: takeBack, feeStatus: feeStatus ?? null, driverShare: share }, at: now });
+  const done = await touchTrip(trx, trip, { cancellation: JSON.stringify(next), fare_minor: 0, fare_lines: JSON.stringify([]), driver_earnings_minor: earnings, pickup_pay_minor: 0, driver_bonus_minor: 0, commission_minor: -earnings }, now);
+  await audit(trx, { adminId: who.subjectId, action: "trip.reverse_no_show", targetType: "trip", targetId: tripId, zoneId: trip.zone_id, detail: { reason: body.reason, takeBackDriverShare: takeBack, feeStatus: feeStatus ?? null, driverShare: share, driverShareTaken: taken }, at: now });
   await resumTripDay(trx, trip.trip_id, now);
   return done;
 }
