@@ -292,18 +292,19 @@ export async function payoutPauseView(ex: Executor, driverId: string): Promise<{
 }
 
 /**
- * Before "Mark as paid" (admin/payouts.ts), with no transaction open: a claim of this payout whose answer never came is
- * looked up at Stripe once, for a payout the card job sends nothing for: a company was left, or bank payouts are off for it.
- * Under the card job's own lock, so nothing is sent while Stripe is asked. No answer: the claim stays as it is and the
- * payout is refused.
+ * Before "Mark as paid" (admin/payouts.ts), with no transaction open: Stripe is asked, at every such click, whether it has a
+ * transfer for this payout, when its claim was refused, or waits and the card job sends
+ * nothing for it (a company was left, or bank payouts are off for it). Under the card job's own
+ * lock, so nothing is sent meanwhile. Found: it is recorded and the payout is refused as sent. Not there: the claim may be
+ * closed. No answer: the claim keeps no answer and the payout is refused.
  */
 export async function askBeforePaidByHand(db: Db, card: StripeCardApi | null, payoutId: string, now: Date): Promise<void> {
   const key = `card_payout:${payoutId}`;
-  const row = await db.selectFrom("payouts").select(["driver_id", "status", maybeSentSql(sql`${key}`).as("maybe_sent")]).where("payout_id", "=", payoutId).executeTakeFirst();
-  if (!card || row?.status !== "pending" || !row.maybe_sent) return;
-  if ((await leftCompaniesOf(db, row.driver_id)).length === 0 && (await isPayoutZoneOn(db, payoutId))) return;
+  const row = await db.selectFrom("payouts as p").innerJoin("card_ops as o", (j) => j.on("o.op_key", "=", key)).select(["p.driver_id", "o.refusals"]).where("p.payout_id", "=", payoutId).where("p.status", "=", "pending").where("o.status", "=", "pending").executeTakeFirst();
+  if (!row || (!row.refusals && (await leftCompaniesOf(db, row.driver_id)).length === 0 && (await isPayoutZoneOn(db, payoutId)))) return;
   const asked = await withRunLock(db, CARD_JOB_LOCK, async () => {
-    await sentBefore(db, card, key, now).catch(() => null);
+    await forgetNotSent(db, key);
+    if (card) await sentBefore(db, card, key, now).catch(() => null);
   });
   if (!asked) throw new ApiError("conflict", "Card payouts are being sent right now. Try again in a minute.", { reason: "card_job_running" });
 }

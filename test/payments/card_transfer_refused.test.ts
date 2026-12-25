@@ -1,5 +1,6 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { newId } from "../../src/ids.js";
+import { cardJobRun } from "../../src/jobs/cardSweep.js";
 import { CARD_JOB_LOCK, withRunLock } from "../../src/payments/cardOps.js";
 import { releaseHeldShares, transferRun } from "../../src/payments/connect.js";
 import { setCardStripe } from "../../src/payments/rideCard.js";
@@ -186,5 +187,92 @@ describe("H1 Fable re-check", () => {
     const ok = await owner.post(`/admin/payouts/${payoutId}/paid`, { reason: "Paid by bank transfer by hand" });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(await opOf(key)).toMatchObject({ status: "declined" });
+  });
+});
+
+describe("a refused transfer is closed by hand only after Stripe was asked", () => {
+  const BY_HAND = { reason: "Paid by bank transfer by hand" };
+  const byHand = (payoutId: string, body: object = BY_HAND) => owner.post(`/admin/payouts/${payoutId}/paid`, body);
+  const resultOf = async (payoutId: string) => (await db().selectFrom("card_ops").select("result").where("op_key", "=", `card_payout:${payoutId}`).executeTakeFirstOrThrow()).result;
+  const asked: string[] = [];
+  const { transfer, findTransferByGroup } = fake.card;
+  /** The transfers "Stripe" holds, by their group (the claim's key). */
+  const atStripe = new Map<string, string>();
+  beforeEach(() => {
+    asked.length = 0;
+    atStripe.clear();
+    fake.card.findTransferByGroup = async (group) => {
+      asked.push(group);
+      const id = atStripe.get(group);
+      return id ? { id } : null;
+    };
+  });
+  afterEach(() => {
+    fake.card.transfer = transfer;
+    fake.card.findTransferByGroup = findTransferByGroup;
+  });
+  async function refusedPayout(amountMinor: number): Promise<string> {
+    const payoutId = await pendingPayout(amountMinor);
+    fake.state.transferRefusals = 1;
+    await transferRun(db(), sim.clock.now);
+    expect(await opOf(`card_payout:${payoutId}`)).toEqual({ status: "pending", refusals: 1 });
+    return payoutId;
+  }
+
+  it("Stripe has a transfer for it: 409 with and without a reason, and the card job records that one", async () => {
+    const payoutId = await refusedPayout(4600);
+    const key = `card_payout:${payoutId}`;
+    fake.card.transfer = async (i) => {
+      atStripe.set(i.transferGroup!, (await transfer(i)).id);
+      throw new Error("the answer was lost");
+    };
+    await transferRun(db(), later(AFTER_BACKOFF));
+    fake.card.transfer = transfer;
+    expect(atStripe.size).toBe(1);
+    const res = await byHand(payoutId);
+    expect([res.status, res.body["reason"]]).toEqual([409, "paid_by_card_transfer"]);
+    expect((await byHand(payoutId, {})).status).toBe(409);
+    expect(await payoutRow(payoutId)).toEqual({ status: "pending", paid_by: null });
+    expect(await alertSolved(key)).toBe(true);
+    const sends = transfersOf(payoutId).length;
+    await transferRun(db(), later(10 * AFTER_BACKOFF));
+    expect(await payoutRow(payoutId)).toEqual({ status: "paid", paid_by: "stripe_connect" });
+    expect(transfersOf(payoutId)).toHaveLength(sends);
+  });
+
+  it("Stripe does not answer: 409 and nothing changes, also when it answered an earlier click; when it answers again the payout is closed", async () => {
+    const payoutId = await refusedPayout(4700);
+    const key = `card_payout:${payoutId}`;
+    expect((await byHand(payoutId, {})).body["reason"]).toBe("reason_required");
+    const answers = fake.card.findTransferByGroup;
+    fake.card.findTransferByGroup = async () => { throw new Error("no answer"); };
+    const res = await byHand(payoutId);
+    expect([res.status, res.body["reason"]]).toEqual([409, "paid_by_card_transfer"]);
+    expect([await opOf(key), await resultOf(payoutId), await alertSolved(key)]).toEqual([{ status: "pending", refusals: 1 }, null, false]);
+    expect(await payoutRow(payoutId)).toEqual({ status: "pending", paid_by: null });
+    fake.card.findTransferByGroup = answers;
+    expect((await byHand(payoutId)).status).toBe(200);
+    expect((await byHand(payoutId)).status).toBe(409);
+    expect(asked).toEqual([key, key]);
+  });
+
+  it("no card provider to ask: refused, never closed blind", async () => {
+    const payoutId = await refusedPayout(4800);
+    setCardStripe(null);
+    expect((await byHand(payoutId)).status).toBe(409);
+    expect(await opOf(`card_payout:${payoutId}`)).toEqual({ status: "pending", refusals: 1 });
+  });
+
+  it("while Stripe is asked the card job sends nothing", async () => {
+    const payoutId = await refusedPayout(4900);
+    const answers = fake.card.findTransferByGroup;
+    const sends = transfersOf(payoutId).length;
+    fake.card.findTransferByGroup = async (group) => {
+      await cardJobRun(db(), later(AFTER_BACKOFF));
+      return answers(group);
+    };
+    expect((await byHand(payoutId)).status).toBe(200);
+    await transferRun(db(), later(10 * AFTER_BACKOFF));
+    expect(transfersOf(payoutId)).toHaveLength(sends);
   });
 });
