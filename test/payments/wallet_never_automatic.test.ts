@@ -67,6 +67,9 @@ beforeAll(async () => {
   await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, paymentMethods: ["cash", "card", "apple_pay", "google_pay"], cardPayments: { on: true, holdPercent: 20 }, cardDebtRetry: { enabled: true, triesPerDay: 1, maxTries: 8 } }));
   await db().updateTable("riders").set({ last_seen_zone_id: "Z001", language: "en" }).where("rider_id", "=", rider.id).execute();
   expect((await rider.post("/rider/cards", { paymentMethodId: pmOf("card"), consent: true })).status).toBe(201);
+  // A card she had long before the debts below: one added after a debt gets its daily tries (card_debt_new_card.test.ts).
+  const before = new Date(sim.clock.now.getTime() - 1_000 * HOUR);
+  await db().updateTable("rider_cards").set({ created_at: before, consent_at: before }).where("rider_id", "=", rider.id).execute();
 });
 afterAll(async () => {
   setLaterRideCards(false);
