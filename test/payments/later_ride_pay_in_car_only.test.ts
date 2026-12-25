@@ -7,7 +7,7 @@ import { cardFake } from "./cardFake.js";
 /**
  * Fable 1, 2026-12-22: cards and wallets are not opened for a ride booked for later until the repairs of its hold are
  * live (src/payments/cardZone.ts laterRideRefuses). Refused with payment_method_not_available, nothing stored, nothing held.
- * Since contract 0.18.278 the server starts OPEN (later_ride_cards_open.test.ts); here it is closed, as if it is closed again.
+ * Closed is also how the server starts (contract 0.18.279, later_ride_cards_closed_at_start.test.ts).
  */
 const fake = cardFake();
 let sim: Sim;

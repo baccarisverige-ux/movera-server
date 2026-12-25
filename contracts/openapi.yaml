@@ -1,11 +1,11 @@
-# Movera API v0.18.278 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.279 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.278
+  version: 0.18.279
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.278 in this folder; this file must agree with them.
+    v0.18.279 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.278
+  version: 0.18.279
   source: contract.json
 paths:
   /auth/otp/request:
@@ -887,7 +887,8 @@ paths:
         only pay in the car until the repairs of its card hold are live (cardPayments.laterRides). v0.18.277 (owner 2026-12-24
         22:50 UTC): the one exception, a booked card ride until 2 hours before pickup: cardPayments.bookedToPayInCar. v0.18.278
         (owner 2026-12-24 22:50 UTC): a ride booked for later takes card, Apple Pay and Google Pay too (cardPayments.laterRides:
-        OPEN). v0.18.17: Q1: POST /quotes and POST /trips with kind=scheduled refuse a pickup less than minAheadMin minutes
+        OPEN). v0.18.279 (owner''s rule on money): CLOSED by default (cardPayments.laterRides: CLOSED UNTIL THE OWNER OPENS
+        IT). v0.18.17: Q1: POST /quotes and POST /trips with kind=scheduled refuse a pickup less than minAheadMin minutes
         ahead (400 invalid_request, reason booking_too_soon) or more than maxAheadDays days ahead (reason booking_too_far),
         from the zone''s live driver document. RiderAppConfig.booking.minAheadMin, maxAheadDays and freeChangeBeforeMin are
         written by the server from the same zone''s DriverAppConfig.reservations when it serves the rider document (one source).
@@ -904,7 +905,8 @@ paths:
         in the car until the repairs of its card hold are live (cardPayments.laterRides). The Q4 rule ''Charge at booking''
         (v0.18.17) is REPLACED by v0.18.223, see cardPayments.replaces: booked card ride is HELD at booking, not captured.
         v0.18.278 (owner 2026-12-24 22:50 UTC): a ride booked for later takes card, Apple Pay and Google Pay too (cardPayments.laterRides:
-        OPEN). v0.18.154 (contract.json#appUpdate): When both headers are present and valid and the version is below the minimum
+        OPEN). v0.18.279 (owner''s rule on money): CLOSED by default (cardPayments.laterRides: CLOSED UNTIL THE OWNER OPENS
+        IT). v0.18.154 (contract.json#appUpdate): When both headers are present and valid and the version is below the minimum
         of that platform in the zone''s live document, these calls answer 426 code upgrade_required, reason app_update_required,
         details ["platform:<android|ios>", "minVersion:<x.y.z>"], nothing changed: POST /trips (book; rider_app_config of
         the quote''s zone); POST /driver/availability with onlineStatus online while the driver is not on a trip and holds
@@ -1230,7 +1232,8 @@ paths:
         its check (cardPayments.switchCardHold, switchCardHoldShown). v0.18.277 (owner 2026-12-24 22:50 UTC): a booked card,
         Apple Pay or Google Pay ride to cash until 2 hours before pickup: allowed (cardPayments.bookedToPayInCar). v0.18.278
         (owner 2026-12-24 22:50 UTC): a ride booked for later takes card, Apple Pay and Google Pay too (cardPayments.laterRides:
-        OPEN). v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14): Owner rule: card, Apple
+        OPEN). v0.18.279 (owner''s rule on money): CLOSED by default (cardPayments.laterRides: CLOSED UNTIL THE OWNER OPENS
+        IT). v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14): Owner rule: card, Apple
         Pay and Google Pay can never switch to pay in car, so no card-ride text (a decline, a 3-D Secure check, a refused
         switch, an extra hold of a route change) offers paying in the car; the rider is asked to choose another card. v0.18.277
         (owner 2026-12-24 22:50 UTC): the exception is cardPayments.bookedToPayInCar: only the list of payment methods of
