@@ -1,3 +1,4 @@
+import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { newId } from "../../src/ids.js";
 import { transferRun } from "../../src/payments/connect.js";
@@ -206,6 +207,20 @@ describe("M23: a card debt that may not be tried keeps no place in the daily tri
     expect(tried()).toEqual([...good, early]);
     await cardSweep(db(), at(24.2), 50);
     expect(tried().slice(4)).toEqual(good);
+  });
+
+  it("more than a page of old debts of the very same moment that may not be tried: the run ends and the one behind them is tried", async () => {
+    const first = await debt(100, 8);
+    // Rows only for the list's length: their rides are not made (one connection, foreign keys not checked).
+    await db().transaction().execute(async (trx) => {
+      await sql`SET LOCAL session_replication_role = replica`.execute(trx);
+      await sql`INSERT INTO rider_card_debts (debt_id, rider_id, trip_id, currency, amount_minor, payment_method_id, retries, status, created_at)
+        SELECT debt_id || '_' || i, rider_id, trip_id || '_' || i, currency, amount_minor, payment_method_id, retries, status, created_at + interval '0.4 milliseconds'
+        FROM rider_card_debts, generate_series(1, 450) i WHERE debt_id = ${first}`.execute(trx);
+    });
+    const good = await debt(30);
+    await cardSweep(db(), at(0), 2);
+    expect(tried()).toEqual([good]);
   });
 
   it("Stripe does not answer: still at most `limit` charges a run", async () => {
