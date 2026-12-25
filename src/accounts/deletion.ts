@@ -276,6 +276,8 @@ async function eraseOne(trx: Trx, a: Due, now: Date): Promise<Record<string, num
     // v0.18.155 privacy: the first name the rider let a driver review show is wiped (the review text stays, anonymous).
     // v0.18.205 (contract.json#guestBooking.deletion): the guest names the rider typed go with his own name.
     await run("trips_guest_name", sql`UPDATE trips SET guest_name = NULL WHERE rider_id = ${a.id} AND guest_name IS NOT NULL`);
+    // M5 (contract.json#accountDeletion.erase): the first name each ride kept for its driver goes too; the rating stays.
+    await run("trips_rider_first_name", sql`UPDATE trips SET rider_summary = rider_summary - 'firstName' WHERE rider_id = ${a.id} AND jsonb_typeof(rider_summary) = 'object' AND jsonb_exists(rider_summary, 'firstName')`);
     await run("driver_reviews_name", sql`UPDATE driver_reviews SET name = NULL WHERE name IS NOT NULL AND trip_id IN (SELECT trip_id FROM trips WHERE rider_id = ${a.id})`);
     await trx
       .updateTable("riders")
