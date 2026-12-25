@@ -367,7 +367,11 @@ export async function nextDailyTries(ex: Executor, debts: readonly NextTryDebt[]
 }
 
 /** One daily try of one debt: resume a try already in the outbox, else check the rules and try. True when recorded. */
-export async function dailyTry(db: Db, card: StripeCardApi, debt: DebtRow, now: Date): Promise<boolean> {
+export async function dailyTry(db: Db, card: StripeCardApi, listed: Pick<DebtRow, "debt_id">, now: Date): Promise<boolean> {
+  // The job's list may be older than a try of the next ride or Pay now, a refund or a payment: the debt is read again here,
+  // and claimed only when no try came between this reading and the claim (one try a day, contract debtWallet.dailyRetry).
+  const debt = await db.selectFrom("rider_card_debts").select(["debt_id", "rider_id", "trip_id", "currency", "amount_minor", "payment_method_id", "retries", "status", "created_at", "last_try_at", "paid_by"]).where("debt_id", "=", listed.debt_id).executeTakeFirst();
+  if (!debt) return false;
   const k = await triesBefore(db, debt);
   const inFlight = await plannedOp(db, keyOf(debt.debt_id, k));
   if (inFlight && (inFlight.payload as { kind?: string } | null)?.kind && (inFlight.payload as { kind?: string }).kind !== "daily") return false; // finished by the unrecorded pass with its own kind
@@ -382,7 +386,7 @@ export async function dailyTry(db: Db, card: StripeCardApi, debt: DebtRow, now: 
     if (!dailyRule(debt, paymentMethodId, k, rows, settings, now).ok) return false;
   }
   const key = keyOf(debt.debt_id, k);
-  if (!(await claimDebt(db, debt.debt_id, "daily", key, DEBT_LEASE_MS, now))) return false;
+  if (!(await claimDebt(db, debt.debt_id, "daily", key, DEBT_LEASE_MS, now, inFlight ? undefined : { lastTryAt: debt.last_try_at }))) return false;
   const { op } = await chargeDebtTry(db, card, debt, now, { kind: "daily", key, ...(paymentMethodId ? { paymentMethodId } : {}) });
   return (await recordDebtTry(db, debt.debt_id, key, op, now)) !== "skipped";
 }
@@ -405,9 +409,9 @@ export async function waitingCharge(db: Executor, debtId: string, key: string): 
  * is free), or one this same key already holds (a rerun). False = another path is trying it now.
  * Never charged twice (Fable 2026-12-22): a NEW try (no outbox row yet) is refused while another charge of the debt is
  * out (chargeOut), also after its claim ended: Stripe may have taken that money. That charge is finished first, under its
- * own key (finishTry).
+ * own key (finishTry). `seen`: refused also when the debt was tried since the caller read it.
  */
-export async function claimDebt(db: Executor, debtId: string, kind: TryKind, key: string, leaseMs: number, now: Date): Promise<boolean> {
+export async function claimDebt(db: Executor, debtId: string, kind: TryKind, key: string, leaseMs: number, now: Date, seen?: { lastTryAt: Date | null }): Promise<boolean> {
   const res = await db
     .updateTable("rider_card_debts")
     .set({ paid_by: claimOf(kind, now.getTime() + leaseMs, key) })
@@ -415,6 +419,7 @@ export async function claimDebt(db: Executor, debtId: string, kind: TryKind, key
     .where("status", "in", ["open", "next_payment"])
     .where((eb) => eb.or([eb("paid_by", "is", null), sql<boolean>`(paid_by LIKE 'claim:%' AND (split_part(paid_by, ':', 3)::bigint <= ${now.getTime()} OR paid_by LIKE ${"%:" + key}))`]))
     .where((eb) => eb.or([sql<boolean>`EXISTS (SELECT 1 FROM card_ops own WHERE own.op_key = ${key})`, sql<boolean>`NOT EXISTS (SELECT 1 ${chargeOut(key)} AND o.ref_id = rider_card_debts.debt_id)`]))
+    .$if(seen !== undefined, (q) => q.where(sql<boolean>`date_trunc('milliseconds', last_try_at) IS NOT DISTINCT FROM ${seen?.lastTryAt ?? null}::timestamptz`))
     .executeTakeFirst();
   return Number(res.numUpdatedRows) === 1;
 }
@@ -435,7 +440,7 @@ export async function dailyCardDebtTries(db: Db, card: StripeCardApi, now: Date,
     .orderBy(sql`coalesce(last_try_at, created_at)`)
     .limit(limit)
     .execute();
-  const tried = await each(db, now, due, (d) => d.debt_id, (d) => dailyTry(db, card, d as DebtRow, now));
+  const tried = await each(db, now, due, (d) => d.debt_id, (d) => dailyTry(db, card, d, now));
   // A try already in the outbox but not recorded, whatever the debt's status now (Movera credit, a refund or an admin
   // paid / waived / disputed it meanwhile): it is finished and recorded, so a charge Stripe made is never lost and what
   // it took above the debt goes back to the card. Keys below the old retries count were recorded by the old model.

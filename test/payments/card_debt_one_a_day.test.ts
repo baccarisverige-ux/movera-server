@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { nextRideTakesDebts } from "../../src/payments/cardDebtPay.js";
-import { dailyTry } from "../../src/payments/cardDebtRetry.js";
+import { claimDebt, dailyTry } from "../../src/payments/cardDebtRetry.js";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { Sim, type Admin, type Rider } from "../e2e/harness.js";
 import { insertTrip } from "../support/seed.js";
@@ -109,6 +109,17 @@ describe("a try by another path after the daily job read its list", () => {
     await db().updateTable("rider_card_debts").set({ status: "disputed" }).where("debt_id", "=", e.id).execute();
     await daily(before);
     expect(charges()).toBe(1);
+  });
+});
+
+describe("the claim", () => {
+  it("a try that ended between the reading and the claim: the daily try is refused", async () => {
+    const d = await debt();
+    const seen = { lastTryAt: (await d.row()).last_try_at };
+    await nextRide();
+    const claim = (s: { lastTryAt: Date | null }) => claimDebt(db(), d.id, "daily", `card_debt:${d.id}:1`, 60_000, sim.clock.now, s);
+    expect(await claim(seen)).toBe(false);
+    expect(await claim({ lastTryAt: (await d.row()).last_try_at })).toBe(true);
   });
 });
 
