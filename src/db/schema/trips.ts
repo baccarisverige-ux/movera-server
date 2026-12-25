@@ -307,6 +307,8 @@ export interface RouteQuotesTable {
   pickup: ColumnType<unknown, string | null | undefined, string | null>;
   distance_meters: number;
   duration_seconds: number;
+  /** v0.18.307 (migration 0245): Google's line the price was worked out on (pickup through the stops to the drop-off); null = an estimate. */
+  route_polyline: ColumnType<string | null, string | null | undefined, string | null>;
   currency: string;
   total_minor: ColumnType<string, number | string, number | string>;
   difference_minor: ColumnType<string, number | string, number | string>;
