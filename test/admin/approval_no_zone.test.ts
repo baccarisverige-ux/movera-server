@@ -125,3 +125,34 @@ describe("a waiting request without a zone is decided by an admin of every zone"
     expect(await state()).toBe(before);
   });
 });
+
+describe("a payout by hand that waits", () => {
+  const payoutsOf = (driverId: string) => db().selectFrom("payouts").select(["amount_minor", "currency", "status"]).where("driver_id", "=", driverId).execute();
+  const earn = (driverId: string, currency: "SEK" | "EUR", amount_minor: number) =>
+    db().insertInto("earnings_entries").values({ entry_id: `ern_aprzone_${++n}`, driver_id: driverId, trip_id: null, kind: "bonus", currency, amount_minor, gross_minor: null, commission_minor: null, cash_minor: 0, at: new Date("2026-11-04T10:00:00Z") } as never).execute();
+
+  for (const zones of [["Z001"], []]) {
+    it(`unchanged since it was asked: approved by a second admin, the payout is made as asked (${zones[0] ?? "driver without a zone"})`, async () => {
+      const driver = await driverWithMoney(zones);
+      await earn(driver, "EUR", 900);
+      const id = await waiting(await createPayout(driver), zones[0] ?? null);
+      expect(await payoutsOf(driver)).toEqual([]);
+      const done = await decide(id, "approve", allZones);
+      expect([done.statusCode, done.json().status, done.json().decisionNote]).toEqual([200, "approved", undefined]);
+      expect((await payoutsOf(driver)).map((p) => [p.currency, Number(p.amount_minor), p.status]).sort()).toEqual([["EUR", 900, "pending"], ["SEK", 5000, "pending"]]);
+      expect(answer(await decide(id, "approve", allZones))).toEqual([409, "conflict", "approval_approved"]);
+      expect(await payoutsOf(driver)).toHaveLength(2);
+    });
+  }
+  it("another amount or one more currency since it was asked: rejected payout_changed, no payout", async () => {
+    for (const currency of ["SEK", "EUR"] as const) {
+      const driver = await driverWithMoney(["Z001"]);
+      const id = await waiting(await createPayout(driver), "Z001");
+      await earn(driver, currency, 300);
+      const done = await decide(id, "approve", allZones);
+      expect([done.statusCode, done.json().status]).toEqual([200, "rejected"]);
+      expect(done.json().decisionNote).toMatch(/^payout_changed/);
+      expect(await payoutsOf(driver)).toEqual([]);
+    }
+  });
+});
