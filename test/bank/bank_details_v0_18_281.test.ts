@@ -201,9 +201,9 @@ describe("refused saves store nothing", () => {
   ])("%s", async (_what, body, reason) => {
     await refused(() => boss.put(PATH, body), 400, reason);
   });
-  it("another name: the answer says whose name is needed, never what was typed", async () => {
+  it("another name, a company's owner: the answer names the owner's own name, never what was typed", async () => {
     const res = await boss.put(PATH, se({ holderName: "Peter Holm" }));
-    expect(res.body["details"]).toEqual(["whose:company", "first:Anna Maria", "last:Svensson"]);
+    expect(res.body["details"]).toEqual(["whose:own", "first:Anna Maria", "last:Svensson"]);
     expect(JSON.stringify(res.body)).not.toContain("Holm");
   });
   it("a driver without a last name in Movera: refused", async () => {
