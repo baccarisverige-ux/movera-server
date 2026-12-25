@@ -167,7 +167,7 @@ async function checkLostDriverPay(trx: Trx, trip: TripRow, bonus: Money) {
  * the money gate here, after the version and the bonus rules were checked. true = give it now; false = it waits for a
  * second admin (filed by the gate) and the action goes on without it. The routes pass the gate (moneyApprovals.ts).
  */
-export type HeldBonus = { amount: Money; applyTo?: BonusScope; lostDriverId?: string };
+export type HeldBonus = { amount: Money; applyTo?: BonusScope; priority?: boolean; lostDriverId?: string };
 export type BonusGate = (trip: TripRow, bonus: HeldBonus) => Promise<boolean>;
 
 async function bonusNow(trip: TripRow, body: { driverBonus?: Money; bonusGate?: BonusGate }, check: (amount: Money) => Promise<void>, about: Omit<HeldBonus, "amount">): Promise<Money | undefined> {
@@ -252,13 +252,15 @@ async function offerTo(trx: Trx, who: Principal, tripId: string, driverIds: stri
   // Locked once a driver accepted (contract.json#adminDispatch.lockedStatuses): the transition table says so.
   const scope = sendScope(body, kind);
   const before = trip;
-  const driverBonus = await bonusNow(before, body, (amount) => checkBonus(trx, before, amount, scope), { applyTo: scope });
-  trip = await withBonus(trx, before, driverBonus, body.priority, scope);
+  const driverBonus = await bonusNow(before, body, (amount) => checkBonus(trx, before, amount, scope), { applyTo: scope, ...(body.priority !== undefined ? { priority: body.priority } : {}) });
+  // Priority chosen with a bonus that waits, waits with it, as on the Driver bonus button.
+  const priority = body.driverBonus && !driverBonus ? undefined : body.priority;
+  trip = await withBonus(trx, before, driverBonus, priority, scope);
   trip = await applyCommand(trx, trip, { command: "assign", actor: "admin", now });
   // Same path as "Add money": every open offer of the trip shows the new money / Priority badge at once (offer_updated).
-  if (driverBonus || body.priority !== undefined) await refreshOpenOffers(trx, trip, now, scope);
+  if (driverBonus || priority !== undefined) await refreshOpenOffers(trx, trip, now, scope);
   const sent = await sendAdminOffers(trx, trip, driverIds, kind, now, extra.seconds);
-  await audit(trx, { adminId: who.subjectId, action: kind === "assigned" ? "trip.assign" : "trip.radar_group", targetType: "trip", targetId: tripId, zoneId: trip.zone_id, detail: { driverIds, note: body.note ?? null, driverBonus: driverBonus ?? null, ...heldDetail(body, driverBonus), ...(driverBonus || body.priority !== undefined ? { applyTo: scope } : {}), priority: body.priority ?? null, groupId: sent.groupId, sentTo: sent.offers.map((o) => o["driverId"]), refreshed: sent.kept.map((o) => o["driverId"]), skipped: sent.skipped, ...(extra.detail ?? {}) }, at: now });
+  await audit(trx, { adminId: who.subjectId, action: kind === "assigned" ? "trip.assign" : "trip.radar_group", targetType: "trip", targetId: tripId, zoneId: trip.zone_id, detail: { driverIds, note: body.note ?? null, driverBonus: driverBonus ?? null, ...heldDetail(body, driverBonus), ...(driverBonus || priority !== undefined ? { applyTo: scope } : {}), priority: priority ?? null, groupId: sent.groupId, sentTo: sent.offers.map((o) => o["driverId"]), refreshed: sent.kept.map((o) => o["driverId"]), skipped: sent.skipped, ...(extra.detail ?? {}) }, at: now });
   // A driver who already saw the trip keeps that offer: it is listed with the new ones (no shape change; the admin counts
   // the offers outside groupId as refreshed).
   return { trip, ...sent, offers: [...sent.offers, ...sent.kept] };
