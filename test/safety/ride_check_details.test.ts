@@ -7,8 +7,8 @@ import { bookAndAccept, Driver, fakeOsrm, newKey, PLACES, Sim, type Admin, type 
 
 /**
  * Ride check: the reason and the answers are sent and stored (contract v0.18.285, contract.json#safety.rideCheck.details,
- * silentCaseReasons; owner Q3 2026-12-11). Every answer is kept on the check and shown to the admin; "wrong place" and
- * "asked to leave" open the trip's one case without the alarm; I need help carries the reason on its case.
+ * silentCaseReasons; owner Q3 2026-12-11). Every answer is kept on the check and shown to the admin; "wrong place", "asked
+ * to leave", "the car broke down" and own words open the trip's one case without the alarm; I need help carries the reason on its case.
  */
 
 let sim: Sim;
@@ -63,7 +63,7 @@ describe("ride check details: stored and shown", () => {
     const res = await send(rider, tripId, "d-left", "ok", LEFT, key);
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ checkId: "d-left", tripId, answer: "ok", incidentId: expect.stringMatching(/^inc_/) });
-    expect(Object.keys(res.body).sort()).toEqual(["answer", "checkId", "incidentId", "receivedAt", "tripId"]);
+    expect(Object.keys(res.body).sort()).toEqual(["answer", "checkId", "detailsStored", "incidentId", "receivedAt", "tripId"]);
     const id = res.body["incidentId"] as string;
     const opened = await feeds.safety.waitFor((e) => e.data["kind"] === "incident_opened" && e.data["incident"]["incidentId"] === id);
     expect(opened.data["incident"]).toMatchObject({ kind: "ride_check", alarm: false, raisedBy: "rider", tripId, rideCheck: { checkId: "d-left", trigger: "long_stop", by: "rider", answer: "reported", answeredAt: expect.any(String), ...LEFT } });
@@ -95,13 +95,53 @@ describe("ride check details: stored and shown", () => {
     expect(only!["rideCheck"]).not.toHaveProperty("answers");
   });
 
-  it("the car broke down, and a reason this server does not know: stored and in the admin's list, no case", async () => {
+  it("the car broke down opens a silent case", async () => {
     const { tripId } = await bookAndAccept(sim, rider, a);
-    expect((await send(rider, tripId, "d-car", "ok", { reasonCode: "car_broke_down", note: "Smoke" })).body["incidentId"]).toBeUndefined();
+    const res = await send(rider, tripId, "d-broke", "ok", { reasonCode: "car_broke_down", answers: [{ questionId: "car_safe_place", optionId: "yes" }] });
+    const [only] = await cases(tripId);
+    expect(only).toMatchObject({ incidentId: res.body["incidentId"], alarm: false, raisedBy: "rider", rideCheck: { answer: "reported", reasonCode: "car_broke_down", answers: [{ questionId: "car_safe_place", optionId: "yes" }] } });
+    expect(await escalations(only!["incidentId"] as string)).toBe(0);
+  });
+
+  it("something else: a silent case only when the person wrote words, also when they come later on the same check", async () => {
+    const { tripId } = await bookAndAccept(sim, rider, a);
+    expect((await send(rider, tripId, "d-else", "ok", { reasonCode: "something_else" })).body["incidentId"]).toBeUndefined();
+    expect((await send(rider, tripId, "d-else", "ok", { reasonCode: "something_else", note: "   " })).body["incidentId"]).toBeUndefined();
+    expect(await cases(tripId)).toEqual([]);
+    const res = await send(rider, tripId, "d-else", "ok", { reasonCode: "something_else", note: "He drives strangely" });
+    const list = await cases(tripId);
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ incidentId: res.body["incidentId"], alarm: false, rideCheck: { answer: "reported", reasonCode: "something_else", note: "He drives strangely" } });
+    expect(await escalations(list[0]!["incidentId"] as string)).toBe(0);
+    await send(rider, tripId, "d-else", "ok", { reasonCode: "something_else", note: "He drives strangely" });
+    expect(await cases(tripId)).toHaveLength(1);
+  });
+
+  it("the receipt says detailsStored only when details of this check are stored", async () => {
+    const { tripId } = await bookAndAccept(sim, rider, a);
+    expect((await send(rider, tripId, "s-1")).body).not.toHaveProperty("detailsStored");
+    expect((await send(rider, tripId, "s-1", "ok")).body).not.toHaveProperty("detailsStored");
+    expect((await send(rider, tripId, "s-1", "ok", { reasonCode: "Not A Code!" })).body).not.toHaveProperty("detailsStored");
+    expect((await send(rider, tripId, "s-1", "ok", { reasonCode: "asked_for_route" })).body["detailsStored"]).toBe(true);
+    expect((await send(rider, tripId, "s-1", "ok")).body["detailsStored"]).toBe(true);
+    // Over the cap (5): the newest check answers for another one, so it never says these details are stored.
+    for (let n = 2; n <= 5; n++) await send(rider, tripId, `s-${n}`, "ok", { reasonCode: "asked_for_route" });
+    const over = await send(rider, tripId, "s-6", "ok", { reasonCode: "asked_to_stop" });
+    expect(over.body["checkId"]).toBe("s-5");
+    expect(over.body).not.toHaveProperty("detailsStored");
+    // Without a row the words are kept only on the case they opened; a case with other words keeps those.
+    expect((await send(rider, tripId, "s-7", "need_help", { reasonCode: "accident" })).body["detailsStored"]).toBe(true);
+    expect((await send(rider, tripId, "s-8", "ok", LEFT)).body).not.toHaveProperty("detailsStored");
+  });
+
+  it("the driver's car problem, and a reason this server does not know: stored and in the admin's list, no case", async () => {
+    const { tripId } = await bookAndAccept(sim, rider, a);
+    expect((await send(rider, tripId, "d-car", "ok", { reasonCode: "asked_to_stop", note: "Smoke" })).body["incidentId"]).toBeUndefined();
+    expect((await send(a, tripId, "d-problem", "ok", { reasonCode: "car_problem" })).body["incidentId"]).toBeUndefined();
     expect((await send(rider, tripId, "d-new", "ok", { reasonCode: "lost_in_tunnel_2" })).status).toBe(200);
     expect((await send(rider, tripId, "d-plain", "ok")).status).toBe(200);
     const list = await rows(tripId);
-    expect(list.find((r) => r["checkId"] === "d-car")).toMatchObject({ answer: "ok", reasonCode: "car_broke_down", note: "Smoke" });
+    expect(list.find((r) => r["checkId"] === "d-car")).toMatchObject({ answer: "ok", reasonCode: "asked_to_stop", note: "Smoke" });
     expect(list.find((r) => r["checkId"] === "d-new")).toMatchObject({ answer: "ok", reasonCode: "lost_in_tunnel_2" });
     const plain = list.find((r) => r["checkId"] === "d-plain")!;
     for (const k of ["reasonCode", "answers", "note"]) expect(plain).not.toHaveProperty(k);
@@ -200,7 +240,7 @@ describe("ride check details: stored and shown", () => {
   it("over the app-check cap no row is added, but a report and I need help still reach the case with their reason", async () => {
     const { tripId } = await bookAndAccept(sim, rider, a);
     for (let n = 0; n < 5; n++) await send(rider, tripId, `cap-${n}`, "ok");
-    const plain = await send(rider, tripId, "cap-x", "ok", { reasonCode: "car_broke_down" });
+    const plain = await send(rider, tripId, "cap-x", "ok", { reasonCode: "asked_for_route" });
     expect(plain.body).toMatchObject({ checkId: "cap-4" });
     const report = await send(rider, tripId, "cap-left", "ok", LEFT);
     expect(report.body).toMatchObject({ checkId: "cap-left", answer: "ok", incidentId: expect.stringMatching(/^inc_/) });

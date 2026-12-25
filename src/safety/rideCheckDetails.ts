@@ -10,11 +10,13 @@ import { SAFETY } from "./incidents.js";
  * is cut (note) or left out (reasonCode, one answer). The note is private: never log it.
  */
 
-type Rules = { silentCaseReasons?: string[]; details?: { limits?: Partial<Limits> } };
+type Rules = { silentCaseReasons?: string[]; silentCaseNeedsNote?: string[]; details?: { limits?: Partial<Limits> } };
 type Limits = { answers: number; note: number };
 const RULES = (SAFETY as unknown as { rideCheck: Rules }).rideCheck;
-/** The contract's list and limits; the defaults are the same values, for a contract copy older than 0.18.285. */
-export const SILENT_CASE_REASONS: readonly string[] = RULES.silentCaseReasons ?? ["wrong_place", "asked_to_leave"];
+/** The contract's lists and limits; the defaults are the same values, for a contract copy older than 0.18.285. */
+export const SILENT_CASE_REASONS: readonly string[] = RULES.silentCaseReasons ?? ["wrong_place", "asked_to_leave", "car_broke_down", "something_else"];
+/** Of these, the reasons that open a case only when the person wrote a note. */
+const NEEDS_NOTE: readonly string[] = RULES.silentCaseNeedsNote ?? ["something_else"];
 const LIMITS: Limits = { answers: 6, note: 280, ...RULES.details?.limits };
 /** Lower-case snake, at most 40 characters (details.limits.reasonCode and .id). */
 const CODE = /^[a-z0-9_]{1,40}$/;
@@ -84,5 +86,5 @@ export function mergeDetails(row: Stored, sent: RideCheckDetails | undefined): R
 }
 
 /** An answer that is not I need help, with a reason that opens a silent case (owner Q3, 2026-12-11). */
-export const isSilentReport = (answer: string | null | undefined, reasonCode: string | null | undefined): boolean =>
-  answer === "ok" && typeof reasonCode === "string" && SILENT_CASE_REASONS.includes(reasonCode);
+export const isSilentReport = (answer: string | null | undefined, { reasonCode, note }: RideCheckDetails): boolean =>
+  answer === "ok" && reasonCode !== undefined && SILENT_CASE_REASONS.includes(reasonCode) && (!!note || !NEEDS_NOTE.includes(reasonCode));

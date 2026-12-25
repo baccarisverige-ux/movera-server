@@ -156,16 +156,19 @@ export async function reportRideCheck(trx: Trx, who: { actor: Side; subjectId: s
   let check = await trx.selectFrom("ride_checks").selectAll().where("trip_id", "=", tripId).where("side", "=", who.actor).where("check_id", "=", body.checkId).executeTakeFirst();
   if (!check) {
     const newest = serverCheckOf(trip, body.checkId) ? null : await appCapReached(trx, tripId, who.actor, appMaxPerTrip);
-    const report = isSilentReport(body.answer, body.details?.reasonCode);
+    const report = isSilentReport(body.answer, body.details ?? {});
     if (newest && body.answer !== "need_help" && !report) {
       // Over the cap: no new row, no no-answer timer; the newest app check answers (200, the receipt the apps read).
-      return receiptOf(newest, now);
+      return receiptOf(newest, now, false);
     }
     if (newest) {
       // I need help and a report (silentCaseReasons) are never dropped: the trip's ride_check case opens, without a new row.
       const { reasonCode, answers, note } = body.details ?? {};
       const asked: CheckRow = { trip_id: tripId, side: who.actor, check_id: body.checkId, trigger: body.trigger, subject_id: who.subjectId, origin: "app", shown_at: null, answer: report ? "ok" : "need_help", answered_at: now, no_answer_at: null, position: position ? JSON.stringify(position) : null, incident_id: null, created_at: now, reason_code: reasonCode ?? null, details: answers ?? null, note: note ?? null };
-      return receiptOf({ ...asked, incident_id: await (report ? raiseReport : raiseHelp)(trx, trip, asked, position, now) }, now);
+      const incidentId = await (report ? raiseReport : raiseHelp)(trx, trip, asked, position, now);
+      // Without a row its details are kept only when the case took this check's words.
+      const kept = await trx.selectFrom("incidents").select("ride_check").where("incident_id", "=", incidentId).executeTakeFirst();
+      return receiptOf({ ...asked, incident_id: incidentId }, now, isCaseOf(kept?.ride_check as Record<string, unknown> | null | undefined, asked));
     }
     check = await trx
       .insertInto("ride_checks")
@@ -191,7 +194,7 @@ export async function reportRideCheck(trx: Trx, who: { actor: Side; subjectId: s
   const answered = next !== check.answer;
   const details = mergeDetails(check, body.details);
   if (answered || details) {
-    const reportedBefore = isSilentReport(check.answer, check.reason_code);
+    const reportedBefore = isSilentReport(check.answer, detailFields(check));
     if (answered) await cancelTimer(trx, RIDE_CHECK_NO_ANSWER, timerRef(tripId, who.actor, body.checkId));
     check = await trx
       .updateTable("ride_checks")
@@ -205,7 +208,7 @@ export async function reportRideCheck(trx: Trx, who: { actor: Side; subjectId: s
     const at = position ?? (check.position as Position | null) ?? undefined;
     if (answered && next === "need_help") {
       incidentId = await raiseHelp(trx, trip, check, at, now);
-    } else if (isSilentReport(check.answer, check.reason_code) && !reportedBefore) {
+    } else if (isSilentReport(check.answer, detailFields(check)) && !reportedBefore) {
       incidentId = await raiseReport(trx, trip, check, at, now);
     } else {
       await refreshCase(trx, check, answered, details !== null, now);
@@ -230,10 +233,12 @@ export async function reportRideCheck(trx: Trx, who: { actor: Side; subjectId: s
   return receiptOf(check, now);
 }
 
-function receiptOf(check: CheckRow, now: Date) {
+/** `kept` false = this check has no row and its details are nowhere (over the cap): never detailsStored. */
+function receiptOf(check: CheckRow, now: Date, kept = true) {
   const out: Record<string, unknown> = { checkId: check.check_id, tripId: check.trip_id, receivedAt: now.toISOString() };
   if (check.answer) out["answer"] = check.answer;
   if (check.incident_id) out["incidentId"] = check.incident_id;
+  if (kept && Object.keys(detailFields(check)).length > 0) out["detailsStored"] = true;
   return out;
 }
 
