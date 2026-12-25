@@ -21,6 +21,7 @@ let allZones: Headers;
 let z001: Headers;
 let dispatcher: Headers;
 let support: Headers;
+let superAdmin: Headers;
 const db = () => database.db;
 const REFUSED = [403, "forbidden", "zone_out_of_scope"];
 const PERIOD_END = new Date("2026-11-16T07:00:00.000Z");
@@ -65,7 +66,7 @@ async function waiting(res: Awaited<ReturnType<typeof post>>, zone: string | nul
 beforeAll(async () => {
   database = await freshDatabase();
   app = await testWorld(database.db, database.url, clock);
-  const named = async (role: "finance" | "dispatcher" | "support", first_name: string | null, zoneIds?: string[]) => {
+  const named = async (role: "finance" | "dispatcher" | "support" | "ops", first_name: string | null, zoneIds?: string[]) => {
     const session = await adminSession(app, db(), role, { ...(zoneIds ? { zoneIds } : {}), now: clock.now });
     await db().updateTable("admins").set({ first_name }).where("admin_id", "=", session.adminId).execute();
     return session.headers;
@@ -75,6 +76,8 @@ beforeAll(async () => {
   z001 = await named("finance", "Cia", ["Z001"]);
   dispatcher = await named("dispatcher", null);
   support = await named("support", "Eva");
+  superAdmin = (await adminSession(app, db(), "super", { now: clock.now })).headers;
+  await named("ops", "Fia"); // another admin who may approve a bonus
   await db().deleteFrom("admin_approval_settings").execute();
   await db().insertInto("admin_approval_settings").values({ id: 1, on_switch: true, max_minor: JSON.stringify({ SEK: 100 }), updated_at: clock.now }).execute();
 });
@@ -266,7 +269,7 @@ describe("approved with the admin's own code", () => {
     const seen: string[] = [];
     let cursor: string | null = null;
     do {
-      const { body }: { body: Json } = await read(`/admin/approvals?limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, allZones);
+      const { body }: { body: Json } = await read(`/admin/approvals?limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, superAdmin);
       const items = body["items"] as Json[];
       expect(items.length).toBeGreaterThan(0);
       seen.push(...items.map((a) => `${String(a["requestedAt"])}|${String(a["approvalId"])}`));
@@ -293,10 +296,14 @@ describe("an asker without approval.decide", () => {
     expect((await list("rejected", dispatcher)).find((a) => a["approvalId"] === id)).toMatchObject({ decisionNote: "too much" });
     expect((await read("/admin/approvals", support)).body).toEqual({ items: [], nextCursor: null });
   });
-  it("as today: approval.decide lists a request whose own permission the admin lacks; its details stay closed to him", async () => {
-    const config = (await adminSession(app, db(), "config", { now: clock.now })).headers;
-    const id = await waiting(await adjust(await driverWithMoney(["Z001"])), "Z001");
-    expect(await ids("pending_approval", config)).toContain(id);
-    expect(refused(await details(id, config))).toEqual([403, "forbidden", "missing_permission"]);
+  it("approval.decide lists only the requests whose own permission the admin has, waiting and history; the details follow", async () => {
+    const config = (await adminSession(app, db(), "config", { now: clock.now })).headers; // approval.decide without finance.edit
+    const [no, yes] = [await waiting(await adjust(await driverWithMoney(["Z001"])), "Z001"), await waiting(await refund((await paidRide()).tripId, asker), "Z001")];
+    const seen = async (status: string) => [no, yes].map(((all) => (id: string) => all.includes(id))(await ids(status, config)));
+    expect(await seen("pending_approval")).toEqual([false, true]);
+    expect(refused(await details(no, config))).toEqual([403, "forbidden", "missing_permission"]);
+    expect((await details(yes, config)).status).toBe(200);
+    for (const id of [no, yes]) expect((await decide(id, "reject", allZones)).statusCode).toBe(200);
+    expect(await seen("rejected")).toEqual([false, true]);
   });
 });

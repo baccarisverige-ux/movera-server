@@ -8,7 +8,7 @@ import { adminDriverPay } from "../trips/finish.js";
 import { registerApprovalHandler, runOrRequest, type PendingApproval } from "./approvals.js";
 import { refuseDriverOutsideZone, refuseRiderWithoutPlace } from "./moneyZone.js";
 import { createPayoutAdjustment, type PayoutAdjustmentBody } from "./payoutDetails.js";
-import { approvePayoutRun, createPayout, makePayouts } from "./payouts.js";
+import { approvePayoutRun, createPayout, makePayouts, waitingRun } from "./payouts.js";
 import type { SecondFactorProof } from "./secondFactor.js";
 import { adminDriverBonus, adminReverseNoShow } from "./trips.js";
 import { insideCompany } from "../payments/companyStop.js";
@@ -172,11 +172,13 @@ export async function payoutRunGated(trx: Trx, who: Principal, body: RunBody & G
   const { aware, secondFactor, ...rest } = body;
   const preview = await dryRun(trx, () => approvePayoutRun(trx, who, rest, now)); // every check of the real approve (count, total, zones)
   const over = await mostOver(trx, preview.total);
-  return gated(trx, who, { action: PAYOUT_RUN_ACTION, targetType: "payout", targetId: `${rest.country}:${new Date(rest.periodEnd).toISOString()}`, zoneId: null, permission: "finance.edit", amountMinor: over.amountMinor, currency: over.currency, window: { kind: "none" }, payload: { ...rest, count: preview.approved, total: preview.total } }, { aware, secondFactor }, now);
+  // v0.18.320 (contract.json#adminApproval.page): which payouts they are, for who decides and for the history.
+  const payoutIds = (await waitingRun(trx, who, rest.country, new Date(rest.periodEnd))).mine.map((p) => p.payout_id);
+  return gated(trx, who, { action: PAYOUT_RUN_ACTION, targetType: "payout", targetId: `${rest.country}:${new Date(rest.periodEnd).toISOString()}`, zoneId: null, permission: "finance.edit", amountMinor: over.amountMinor, currency: over.currency, window: { kind: "none" }, payload: { ...rest, count: preview.approved, total: preview.total, payoutIds } }, { aware, secondFactor }, now);
 }
 registerApprovalHandler(PAYOUT_RUN_ACTION, async (trx, payload, _by, requestedBy, now) => {
-  const { _requester, gateMinor, gateCurrency, count, total, ...body } = payload as Record<string, unknown>;
-  void _requester; void gateMinor; void gateCurrency; void count; void total;
+  const { _requester, gateMinor, gateCurrency, count, total, payoutIds, ...body } = payload as Record<string, unknown>;
+  void _requester; void gateMinor; void gateCurrency; void count; void total; void payoutIds;
   try {
     return await approvePayoutRun(trx, requester(payload, requestedBy), body as unknown as RunBody, now);
   } catch (error) {

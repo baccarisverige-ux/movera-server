@@ -669,12 +669,8 @@ function sameRun(card: PayoutRunCard, expectedCount: number, expectedTotal: read
   return card.total.every((m) => seen.get(m.currency) === m.amountMinor);
 }
 
-export async function approvePayoutRun(trx: Trx, who: Principal, body: { country: string; periodEnd: string; reason: string; expectedCount?: number; expectedTotal?: { amountMinor: number; currency: string }[] }, now: Date) {
-  // v0.18.39 fix job 0 (owner A2-3 "Yes, reason required"): never approved without a reason; it goes into the audit.
-  if (!body.reason || !body.reason.trim()) throw new ApiError("invalid_request", "Write why you approve this run.", { reason: "reason_required" });
-  // BQ-V38: never approved blind (an admin older than v0.18.102 sends no total).
-  if (typeof body.expectedCount !== "number" || !Array.isArray(body.expectedTotal)) throw new ApiError("invalid_request", "Approve the run with the count and total you saw.", { reason: "expected_total_required" });
-  const periodEnd = new Date(body.periodEnd);
+/** The payouts of a country's run that wait for approval (locked), and those of them in the admin's zones. */
+export async function waitingRun(trx: Trx, who: Principal, country: string, periodEnd: Date) {
   const rows = await trx
     .selectFrom("payouts as p")
     .innerJoin("drivers as d", "d.driver_id", "p.driver_id")
@@ -682,10 +678,20 @@ export async function approvePayoutRun(trx: Trx, who: Principal, body: { country
     .select(["p.payout_id", "p.zone_id", "p.currency", "p.amount_minor"])
     .where("p.status", "=", "pending_approval")
     .where("p.period_end", "=", periodEnd)
-    .where(sql<boolean>`coalesce(z.country, d.country) = ${body.country}`)
+    .where(sql<boolean>`coalesce(z.country, d.country) = ${country}`)
     .forUpdate("p")
     .execute();
   const mine = rows.filter((r) => r.zone_id === null ? who.zones.includes("*") : adminCoversZone(who, r.zone_id));
+  return { rows, mine };
+}
+
+export async function approvePayoutRun(trx: Trx, who: Principal, body: { country: string; periodEnd: string; reason: string; expectedCount?: number; expectedTotal?: { amountMinor: number; currency: string }[] }, now: Date) {
+  // v0.18.39 fix job 0 (owner A2-3 "Yes, reason required"): never approved without a reason; it goes into the audit.
+  if (!body.reason || !body.reason.trim()) throw new ApiError("invalid_request", "Write why you approve this run.", { reason: "reason_required" });
+  // BQ-V38: never approved blind (an admin older than v0.18.102 sends no total).
+  if (typeof body.expectedCount !== "number" || !Array.isArray(body.expectedTotal)) throw new ApiError("invalid_request", "Approve the run with the count and total you saw.", { reason: "expected_total_required" });
+  const periodEnd = new Date(body.periodEnd);
+  const { rows, mine } = await waitingRun(trx, who, body.country, periodEnd);
   if (rows.length === 0) throw new ApiError("invalid_transition", "No payout of this run waits for approval.", { reason: "nothing_to_approve" });
   if (mine.length === 0) throw new ApiError("forbidden", "This run is outside your zones.", { reason: "zone_out_of_scope" });
   const totals = new Map<string, number>();

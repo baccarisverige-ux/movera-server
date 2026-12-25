@@ -23,7 +23,8 @@ import { runIdempotent } from "../http/idempotency.js";
 import { parseBody } from "../http/validate.js";
 import { draftForPreview, previewRoutes } from "./preview.js";
 import { scopeKey } from "./scope.js";
-import { decideApproval, listApprovals } from "../admin/approvals.js";
+import { decideApproval } from "../admin/approvals.js";
+import { approvalDetails, listApprovals } from "../admin/approvalsPage.js";
 import { sendApprovedFeeRefunds } from "../admin/secondApproval.js";
 import { withShareTrip } from "./shareTrip.js";
 import { withPinFeature, zonePinOn } from "./pinFeature.js";
@@ -274,11 +275,17 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     return outcome.body;
   });
 
+  // v0.18.320 (contract.json#adminApproval.page): who asked reads his own, also without approval.decide (inside).
   app.get(`${API_PREFIX}/admin/approvals`, async (request) => {
-    const who = await authenticateAdmin(request, guard, "approval.decide");
+    const who = await authenticateAdmin(request, guard);
     const query = parseBody(ApprovalQuery, request.query);
     const statuses = query.status === undefined ? undefined : Array.isArray(query.status) ? query.status : [query.status];
     return listApprovals(deps.db, who, { ...(statuses ? { statuses } : {}), ...(query.targetType ? { targetType: query.targetType } : {}), ...(query.cursor ? { cursor: query.cursor } : {}), limit: query.limit }, now());
+  });
+
+  app.get(`${API_PREFIX}/admin/approvals/:approvalId`, async (request) => {
+    const who = await authenticateAdmin(request, guard);
+    return approvalDetails(deps.db, who, parseBody(ApprovalParam, request.params).approvalId, now());
   });
 
   for (const decision of ["approve", "reject"] as const) {

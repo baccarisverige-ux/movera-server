@@ -1,11 +1,10 @@
-import { sql } from "kysely";
-import type { Db, Trx } from "../db/db.js";
+import type { Trx } from "../db/db.js";
 import type { ApprovalsTable } from "../db/schema.js";
 import type { Principal } from "../auth/guard.js";
-import { ApiError, badRequest } from "../http/errors.js";
+import { ApiError } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { audit } from "./audit.js";
-import { refuseOutsideZone } from "./moneyZone.js";
+import { approvalViews, refuseWhoCannotDecide, type ApprovalView } from "./approvalsPage.js";
 import type { Selectable } from "kysely";
 import type { MoneyGate } from "./secondApproval.js";
 
@@ -115,81 +114,16 @@ export async function fileApproval(trx: Trx, who: Principal, request: ApprovalRe
   }
 }
 
-export type ApprovalView = {
-  approvalId: string;
-  action: string;
-  targetType: string;
-  targetId: string;
-  status: "pending_approval" | "approved" | "rejected" | "expired";
-  requestedBy: string;
-  requestedAt: string;
-  decidedBy?: string;
-  decidedAt?: string;
-  decisionNote?: string;
-  /** v0.18.226 adminApproval: the money asked for. */
-  amount?: { amountMinor: number; currency: string };
-  /** v0.18.319 (contract.json#adminApproval.moneyDirection): the driver gets the money or loses it; the amount has no sign. */
-  moneyDirection?: "added" | "taken";
-  reasonCode?: string;
-  /** v0.18.226 Part B (Fable ruling 7): a weekly payout run shows its count and its total per currency (never added). */
-  run?: { count: number; total: { amountMinor: number; currency: string }[] };
-};
-
-function view(row: Selectable<ApprovalsTable>, now: Date): ApprovalView {
-  // A pending approval past its 24 h shows as expired, whether or not anything rewrote the row yet.
-  const status = row.status === "pending_approval" && row.expires_at.getTime() <= now.getTime() ? "expired" : row.status;
-  return {
-    approvalId: row.approval_id,
-    action: row.action,
-    targetType: row.target_type,
-    targetId: row.target_id,
-    status,
-    requestedBy: row.requested_by,
-    requestedAt: row.requested_at.toISOString(),
-    ...(row.decided_by ? { decidedBy: row.decided_by } : {}),
-    ...(row.decided_at ? { decidedAt: row.decided_at.toISOString() } : {}),
-    ...(row.decision_note ? { decisionNote: row.decision_note } : {}),
-    ...(row.amount_minor !== null && row.amount_minor !== undefined && row.currency ? { amount: { amountMinor: Number(row.amount_minor), currency: row.currency } } : {}),
-    ...(directionOf(row.action, row.payload) ? { moneyDirection: directionOf(row.action, row.payload)! } : {}),
-    // v0.18.226 P1 step 5 (finish.refund.reasons.approval): the refund's reason pick, shown in the queue (never changed there).
-    ...(reasonCodeOf(row.payload) ? { reasonCode: reasonCodeOf(row.payload)! } : {}),
-    ...(runOf(row.payload) ? { run: runOf(row.payload)! } : {}),
-  };
-}
-/**
- * v0.18.319: read from the kept request, so one that was already waiting says it too. Not a number, or no change = not
- * known: the field is left out, never guessed.
- */
-const directionOf = (action: string, payload: unknown): ApprovalView["moneyDirection"] | null => {
-  const p = (payload ?? {}) as Record<string, { amountMinor?: unknown } | undefined>;
-  const minor = (key: string) => (typeof p[key]?.amountMinor === "number" ? (p[key].amountMinor as number) : Number.NaN);
-  const change = action === "money.payout_adjustment" ? minor("amount") : action === "money.driver_pay" ? minor("change") : action === "trip.adjust" ? minor("after") - minor("before") : Number.NaN;
-  return change > 0 ? "added" : change < 0 ? "taken" : null;
-};
-const runOf = (payload: unknown): ApprovalView["run"] | null => {
-  const p = payload as { count?: unknown; total?: unknown } | null;
-  if (typeof p?.count !== "number" || !Array.isArray(p.total)) return null;
-  const total = p.total.filter((m): m is { amountMinor: number; currency: string } => typeof m?.amountMinor === "number" && typeof m?.currency === "string").map((m) => ({ amountMinor: m.amountMinor, currency: m.currency }));
-  return { count: p.count, total };
-};
-const reasonCodeOf = (payload: unknown): string | null => {
-  const code = (payload as { reasonCode?: unknown } | null)?.reasonCode;
-  return code === "driver_fault" || code === "movera_fault" || code === "goodwill" ? code : null;
-};
-
 export async function decideApproval(trx: Trx, who: Principal, approvalId: string, decision: "approve" | "reject", note: string | undefined, now: Date): Promise<ApprovalView> {
   {
     const row = await trx.selectFrom("approvals").selectAll().where("approval_id", "=", approvalId).forUpdate().executeTakeFirst();
     if (row === undefined) throw new ApiError("not_found", "No such approval.", { reason: "approval_not_found" });
-    const current = view(row, now);
+    const shown = async (as: typeof row) => (await approvalViews(trx, [{ ...as, own_code: false }], now))[0]!;
+    const current = await shown(row);
     if (current.status !== "pending_approval") throw new ApiError("conflict", `This approval is already ${current.status}.`, { reason: `approval_${current.status}` });
     if (row.requested_by === who.subjectId) throw new ApiError("forbidden", "A second admin must decide your own request.", { reason: "own_request" });
     // An approval filed before v0.7.2 is still decided by an admin with its permission (a Super admin has every one).
-    if (who.role !== "super" && !(who.perms ?? []).includes(row.approve_permission)) {
-      throw new ApiError("forbidden", "You do not have permission to decide this.", { reason: "missing_permission" });
-    }
-    // contract.json#adminApproval.approve: his zones cover the request; one without a zone needs an admin of every zone.
-    refuseOutsideZone(who, row.zone_id);
+    refuseWhoCannotDecide(who, row);
     let approvedResult: unknown;
     if (decision === "approve") {
       const handler = handlers.get(row.action);
@@ -207,47 +141,6 @@ export async function decideApproval(trx: Trx, who: Principal, approvalId: strin
       .where("approval_id", "=", approvalId)
       .execute();
     await audit(trx, { adminId: who.subjectId, action: `${row.action}.${status}`, targetType: row.target_type, targetId: row.target_id, zoneId: row.zone_id, detail: { approvalId, note, ...resultDetail(approvedResult) }, at: now });
-    return view({ ...row, status, decided_by: who.subjectId, decided_at: now, decision_note: note ?? null }, now);
+    return shown({ ...row, status, decided_by: who.subjectId, decided_at: now, decision_note: note ?? null });
   }
-}
-
-const STATUSES = ["pending_approval", "approved", "rejected", "expired"] as const;
-
-/** GET /admin/approvals: newest first, cursor = the last row's (requestedAt, approvalId). */
-export async function listApprovals(
-  db: Db,
-  who: Principal,
-  input: { statuses?: string[]; targetType?: string; cursor?: string; limit: number },
-  now: Date,
-): Promise<{ items: ApprovalView[]; nextCursor: string | null }> {
-  const statuses = input.statuses ?? [];
-  for (const status of statuses) if (!(STATUSES as readonly string[]).includes(status)) throw badRequest(`Unknown status ${status}.`, "invalid_query");
-  let query = db.selectFrom("approvals").selectAll();
-  // Like every admin list: only the admin's zones (an approval with no zone is for everyone who may decide).
-  if (!who.zones.includes("*")) query = query.where((eb) => eb.or([eb("zone_id", "is", null), eb("zone_id", "in", who.zones.length ? who.zones : ["-"])]));
-  if (input.targetType) query = query.where("target_type", "=", input.targetType as Selectable<ApprovalsTable>["target_type"]);
-  if (statuses.length > 0) {
-    const wantExpired = statuses.includes("expired");
-    const wantPending = statuses.includes("pending_approval");
-    const stored = statuses.filter((s) => s !== "expired" && s !== "pending_approval") as Array<"approved" | "rejected">;
-    query = query.where((eb) =>
-      eb.or([
-        ...(stored.length ? [eb("status", "in", stored)] : []),
-        ...(wantPending ? [eb.and([eb("status", "=", "pending_approval"), eb("expires_at", ">", now)])] : []),
-        ...(wantExpired ? [eb("status", "=", "expired"), eb.and([eb("status", "=", "pending_approval"), eb("expires_at", "<=", now)])] : []),
-      ]),
-    );
-  }
-  if (input.cursor) {
-    const [at, id] = Buffer.from(input.cursor, "base64url").toString("utf8").split("|");
-    if (!at || !id || Number.isNaN(Date.parse(at))) throw badRequest("The cursor is not valid.", "invalid_cursor");
-    query = query.where(sql<boolean>`(requested_at, approval_id) < (${new Date(at)}, ${id})`);
-  }
-  const rows = await query.orderBy("requested_at", "desc").orderBy("approval_id", "desc").limit(input.limit + 1).execute();
-  const page = rows.slice(0, input.limit);
-  const last = page[page.length - 1];
-  return {
-    items: page.map((row) => view(row, now)),
-    nextCursor: rows.length > input.limit && last ? Buffer.from(`${last.requested_at.toISOString()}|${last.approval_id}`).toString("base64url") : null,
-  };
 }

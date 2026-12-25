@@ -29,12 +29,12 @@ async function completedTrip() {
 }
 const riderVersion = async () => (await db().selectFrom("riders").select("version").where("rider_id", "=", rider.id).executeTakeFirstOrThrow()).version;
 const tripVersion = async (tripId: string) => Number((await owner.trip(tripId))["version"]);
-const rows = async (status = "pending_approval") => (await finance.get(`/admin/approvals?status=${status}&limit=50`)).body["items"] as Json[];
+const rows = async (status = "pending_approval", reader = finance) => (await reader.get(`/admin/approvals?status=${status}&limit=50`)).body["items"] as Json[];
 /** Sends one request over the maximum and gives its row in the approver's list. */
-async function waiting(sent: Promise<Answer>): Promise<Json> {
+async function waiting(sent: Promise<Answer>, reader = finance): Promise<Json> {
   const answer = await sent;
   expect(answer.status, JSON.stringify(answer.body)).toBe(202);
-  const row = (await rows()).find((r) => r["approvalId"] === answer.body["approvalId"]);
+  const row = (await rows("pending_approval", reader)).find((r) => r["approvalId"] === answer.body["approvalId"]);
   expect(row).toBeDefined();
   return row!;
 }
@@ -100,7 +100,7 @@ describe("contract v0.18.319: the direction of a waiting money request", () => {
     const credit = await waiting((async () => owner.post(`/admin/riders/${rider.id}/wallet-credit`, { expectedVersion: await riderVersion(), amount: SEK(500), reason: "goodwill", approvalAware: true }))());
     expect(credit).toMatchObject({ action: "money.wallet_credit", amount: SEK(500) });
     expect(credit).not.toHaveProperty("moneyDirection");
-    const bonus = await waiting((async () => owner.tripCommand(trip, "driver-bonus", { expectedVersion: await tripVersion(trip), amount: SEK(500), approvalAware: true }))());
+    const bonus = await waiting((async () => owner.tripCommand(trip, "driver-bonus", { expectedVersion: await tripVersion(trip), amount: SEK(500), approvalAware: true }))(), owner); // v0.18.320: finance may not decide a bonus, so it is not in his list
     expect(bonus).not.toHaveProperty("moneyDirection");
   });
 

@@ -1,0 +1,316 @@
+import { sql, type RawBuilder } from "kysely";
+import type { Principal } from "../auth/guard.js";
+import type { Executor } from "../db/db.js";
+import { ApiError, badRequest } from "../http/errors.js";
+import { paidByRider } from "../payments/cardPays.js";
+import { refuseOutsideZone } from "./moneyZone.js";
+
+/**
+ * The approvals page (v0.18.320, contract.json#adminApproval.page): the requests that wait and the history, and one
+ * request's details. A request approved with the admin's own code has no row in approvals, only its audit line: it is
+ * read from there (RECORDS). Read only: nothing here writes.
+ */
+type Money = { amountMinor: number; currency: string };
+export type ApprovalStatus = "pending_approval" | "approved" | "rejected" | "expired";
+export type ApprovalRow = {
+  approval_id: string; action: string; target_type: string; target_id: string; payload: unknown; approve_permission: string; zone_id: string | null;
+  status: ApprovalStatus; requested_by: string; requested_at: Date; expires_at: Date | null; decided_by: string | null; decided_at: Date | null;
+  decision_note: string | null; amount_minor: string | number | null; currency: string | null;
+  /** Approved with the admin's own code (from the audit). */
+  own_code: boolean;
+};
+
+export type ApprovalView = {
+  approvalId: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  status: ApprovalStatus;
+  requestedBy: string;
+  requestedByName?: string;
+  requestedAt: string;
+  expiresAt?: string;
+  decidedBy?: string;
+  decidedByName?: string;
+  decidedAt?: string;
+  decisionNote?: string;
+  /** admin = an admin decided it; changed = approved, but the payout or run had changed, so the server rejected it. */
+  closedBy?: "admin" | "changed";
+  approvedWithOwnCode?: true;
+  /** What the asker wrote. */
+  reason?: string;
+  /** v0.18.226 adminApproval: the money asked for. */
+  amount?: Money;
+  /** v0.18.319 (contract.json#adminApproval.moneyDirection): the driver gets the money or loses it; the amount has no sign. */
+  moneyDirection?: "added" | "taken";
+  reasonCode?: string;
+  /** v0.18.226 Part B (Fable ruling 7): a weekly payout run shows its count and its total per currency (never added). */
+  run?: { count: number; total: Money[] };
+};
+
+/** Every action that can wait for a second admin, with the permission that decides it (the routes that file them). */
+const DECIDES: Record<string, string> = {
+  "trip.refund": "approval.decide",
+  "refund.paid": "approval.decide",
+  "rider.fee_stripe_refund": "approval.decide",
+  "trip.adjust": "approval.decide",
+  "money.wallet_credit": "finance.edit",
+  "money.payout_create": "finance.edit",
+  "money.payout_run": "finance.edit",
+  "money.payout_adjustment": "finance.edit",
+  "money.driver_pay": "finance.edit",
+  "money.driver_bonus": "trips.intervene",
+  "money.reverse_no_show": "trips.intervene",
+};
+const OWN_CODE = ".self_approved_2fa";
+const OWN_CODE_ID = "aud_";
+
+/** The requests with, as one more kind of row, those approved with the admin's own code. */
+const RECORDS = sql`(
+  SELECT approval_id, action, target_type, target_id, payload, approve_permission, zone_id, status, requested_by, requested_at, expires_at, decided_by, decided_at, decision_note, amount_minor, currency, false AS own_code
+    FROM approvals
+  UNION ALL
+  SELECT ${OWN_CODE_ID}::text || l.audit_id, d.action, l.target_type, l.target_id, l.detail, d.permission, l.zone_id, 'approved', l.admin_id, l.at, NULL, l.admin_id, l.at, NULL, (l.detail->>'amountMinor')::bigint, l.detail->>'currency', true
+    FROM admin_audit l JOIN jsonb_each_text(${JSON.stringify(DECIDES)}::jsonb) AS d(action, permission) ON l.action = d.action || ${OWN_CODE}::text
+   WHERE l.action = ANY(${Object.keys(DECIDES).map((a) => a + OWN_CODE)}::text[]) AND l.admin_id IS NOT NULL
+) AS q`;
+
+const all = (parts: RawBuilder<unknown>[]) => (parts.length ? sql.join(parts, sql` AND `) : sql`true`);
+const asked = (who: Principal) => sql`q.requested_by = ${who.subjectId}`;
+const inZones = (who: Principal) => (who.zones.includes("*") ? sql`true` : sql`q.zone_id = ANY(${who.zones}::text[])`);
+
+/* ---------------------------------------------------------------- one request as the page shows it */
+
+/** The asker's own words: his reason, or his note where the action has only a note. */
+const wordsOf = (payload: unknown): string | null => {
+  const p = (payload ?? {}) as { reason?: unknown; note?: unknown };
+  for (const text of [p.reason, p.note]) if (typeof text === "string" && text.trim()) return text;
+  return null;
+};
+const refundIdOf = (row: ApprovalRow): string | null => (row.action === "refund.paid" ? row.target_id : null);
+
+/** The rows with the admins' first names (never an e-mail) and, for a refund paid by hand without a note, the refund's reason. */
+export async function approvalViews(ex: Executor, rows: readonly ApprovalRow[], now: Date): Promise<ApprovalView[]> {
+  const adminIds = [...new Set(rows.flatMap((r) => [r.requested_by, ...(r.decided_by ? [r.decided_by] : [])]))];
+  const admins = adminIds.length ? await ex.selectFrom("admins").select(["admin_id", "first_name"]).where("admin_id", "in", adminIds).execute() : [];
+  const names = new Map(admins.flatMap((a) => (a.first_name?.trim() ? [[a.admin_id, a.first_name] as const] : [])));
+  const refundIds = rows.flatMap((r) => (refundIdOf(r) && !wordsOf(r.payload) ? [refundIdOf(r)!] : []));
+  const refunds = refundIds.length ? await ex.selectFrom("refunds").select(["refund_id", "reason"]).where("refund_id", "in", refundIds).execute() : [];
+  const refundReasons = new Map(refunds.map((r) => [r.refund_id, r.reason]));
+  return rows.map((row) => view(row, now, names, wordsOf(row.payload) ?? refundReasons.get(refundIdOf(row) ?? "") ?? null));
+}
+
+/** A handler that finds the payout or run changed rejects it with this at the start of the note (moneyApprovals.ts). */
+const changed = (row: ApprovalRow): boolean => row.status === "rejected" && ((row.action === "money.payout_create" && !!row.decision_note?.startsWith("payout_changed: ")) || (row.action === "money.payout_run" && !!row.decision_note?.startsWith("run_changed: ")));
+
+function view(row: ApprovalRow, now: Date, names: ReadonlyMap<string, string>, reason: string | null): ApprovalView {
+  // A pending approval past its 24 h shows as expired, whether or not anything rewrote the row yet.
+  const status = row.status === "pending_approval" && row.expires_at !== null && row.expires_at.getTime() <= now.getTime() ? "expired" : row.status;
+  const direction = directionOf(row.action, row.payload);
+  const reasonCode = reasonCodeOf(row.payload);
+  const run = runOf(row.payload);
+  const [askerName, deciderName] = [names.get(row.requested_by), names.get(row.decided_by ?? "")];
+  return {
+    approvalId: row.approval_id,
+    action: row.action,
+    targetType: row.target_type,
+    targetId: row.target_id,
+    status,
+    requestedBy: row.requested_by,
+    ...(askerName ? { requestedByName: askerName } : {}),
+    requestedAt: row.requested_at.toISOString(),
+    ...(row.expires_at ? { expiresAt: row.expires_at.toISOString() } : {}),
+    ...(row.decided_by ? { decidedBy: row.decided_by } : {}),
+    ...(deciderName ? { decidedByName: deciderName } : {}),
+    ...(row.decided_at ? { decidedAt: row.decided_at.toISOString() } : {}),
+    ...(row.decision_note ? { decisionNote: row.decision_note } : {}),
+    ...(status === "approved" || status === "rejected" ? { closedBy: changed(row) ? ("changed" as const) : ("admin" as const) } : {}),
+    ...(row.own_code ? { approvedWithOwnCode: true as const } : {}),
+    ...(reason ? { reason } : {}),
+    ...(row.amount_minor !== null && row.currency ? { amount: { amountMinor: Number(row.amount_minor), currency: row.currency } } : {}),
+    ...(direction ? { moneyDirection: direction } : {}),
+    // v0.18.226 P1 step 5 (finish.refund.reasons.approval): the refund's reason pick, shown in the queue (never changed there).
+    ...(reasonCode ? { reasonCode } : {}),
+    ...(run ? { run } : {}),
+  };
+}
+
+/**
+ * v0.18.319: read from the kept request, so one that was already waiting says it too. Not a number, or no change = not
+ * known: the field is left out, never guessed.
+ */
+const directionOf = (action: string, payload: unknown): ApprovalView["moneyDirection"] | null => {
+  const p = (payload ?? {}) as Record<string, { amountMinor?: unknown } | undefined>;
+  const minor = (key: string) => (typeof p[key]?.amountMinor === "number" ? (p[key].amountMinor as number) : Number.NaN);
+  const change = action === "money.payout_adjustment" ? minor("amount") : action === "money.driver_pay" ? minor("change") : action === "trip.adjust" ? minor("after") - minor("before") : Number.NaN;
+  return change > 0 ? "added" : change < 0 ? "taken" : null;
+};
+const runOf = (payload: unknown): ApprovalView["run"] | null => {
+  const p = payload as { count?: unknown; total?: unknown } | null;
+  if (typeof p?.count !== "number" || !Array.isArray(p.total)) return null;
+  const total = p.total.filter((m): m is { amountMinor: number; currency: string } => typeof m?.amountMinor === "number" && typeof m?.currency === "string").map((m) => ({ amountMinor: m.amountMinor, currency: m.currency }));
+  return { count: p.count, total };
+};
+const reasonCodeOf = (payload: unknown): string | null => {
+  const code = (payload as { reasonCode?: unknown } | null)?.reasonCode;
+  return code === "driver_fault" || code === "movera_fault" || code === "goodwill" ? code : null;
+};
+
+/* ---------------------------------------------------------------- the list and the history */
+
+const STATUSES: readonly string[] = ["pending_approval", "approved", "rejected", "expired"];
+
+/** The request's own permission (a Super admin has every one), as refuseWhoCannotDecide. */
+const mayDecide = (who: Principal) => (who.role === "super" ? sql`true` : sql`q.approve_permission = ANY(${who.perms ?? []}::text[])`);
+
+/** GET /admin/approvals: newest first, cursor = the last row's (requestedAt, approvalId). */
+export async function listApprovals(
+  db: Executor,
+  who: Principal,
+  input: { statuses?: string[]; targetType?: string; cursor?: string; limit: number },
+  now: Date,
+): Promise<{ items: ApprovalView[]; nextCursor: string | null }> {
+  const statuses = input.statuses ?? [];
+  for (const status of statuses) if (!STATUSES.includes(status)) throw badRequest(`Unknown status ${status}.`, "invalid_query");
+  // What he may decide (owner 2026-12-25: its own permission and its zones; without a zone an admin of every zone) and
+  // what he asked for; without approval.decide only the latter.
+  const where = [(who.perms ?? []).includes("approval.decide") ? sql`((${inZones(who)} AND ${mayDecide(who)}) OR ${asked(who)})` : asked(who)];
+  if (input.targetType) where.push(sql`q.target_type = ${input.targetType}`);
+  if (statuses.length > 0) {
+    where.push(sql`(CASE WHEN q.status = 'pending_approval' AND q.expires_at <= ${now} THEN 'expired' ELSE q.status END) = ANY(${statuses}::text[])`);
+    // Its audit lines are read only when approved ones are asked for.
+    if (!statuses.includes("approved")) where.push(sql`NOT q.own_code`);
+  }
+  if (input.cursor) {
+    const [at, id] = Buffer.from(input.cursor, "base64url").toString("utf8").split("|");
+    if (!at || !id || Number.isNaN(Date.parse(at))) throw badRequest("The cursor is not valid.", "invalid_cursor");
+    where.push(sql`(q.requested_at, q.approval_id) < (${new Date(at)}, ${id})`);
+  }
+  const { rows } = await sql<ApprovalRow>`SELECT q.* FROM ${RECORDS} WHERE ${all(where)} ORDER BY q.requested_at DESC, q.approval_id DESC LIMIT ${input.limit + 1}`.execute(db);
+  const page = rows.slice(0, input.limit);
+  const last = page[page.length - 1];
+  return {
+    items: await approvalViews(db, page, now),
+    nextCursor: rows.length > input.limit && last ? Buffer.from(`${last.requested_at.toISOString()}|${last.approval_id}`).toString("base64url") : null,
+  };
+}
+
+/* ---------------------------------------------------------------- one request's details */
+
+/** 403 unless the admin may decide this request: its own permission (a Super admin has every one) and its zone. */
+export function refuseWhoCannotDecide(who: Principal, row: Pick<ApprovalRow, "approve_permission" | "zone_id">): void {
+  if (who.role !== "super" && !(who.perms ?? []).includes(row.approve_permission)) {
+    throw new ApiError("forbidden", "You do not have permission to decide this.", { reason: "missing_permission" });
+  }
+  // contract.json#adminApproval.approve: his zones cover the request; one without a zone needs an admin of every zone.
+  refuseOutsideZone(who, row.zone_id);
+}
+
+const RIDER_RIDES = ["trip.refund", "money.reverse_no_show"];
+const DRIVER_RIDES = ["trip.adjust", "money.driver_pay", "money.driver_bonus"];
+const DRIVER_ONLY = ["money.payout_create", "money.payout_adjustment"];
+type Person = { type: "rider" | "driver"; id: string };
+const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
+
+/** The ride a request is about; null = none (or the ride is gone). */
+async function rideOf(ex: Executor, row: ApprovalRow) {
+  const p = (row.payload ?? {}) as { tripId?: unknown };
+  let tripId = [...RIDER_RIDES, ...DRIVER_RIDES, "rider.fee_stripe_refund"].includes(row.action) ? text(p.tripId) : null;
+  const refundId = refundIdOf(row);
+  if (refundId) tripId = (await ex.selectFrom("refunds").select("trip_id").where("refund_id", "=", refundId).executeTakeFirst())?.trip_id ?? null;
+  return tripId ? ((await ex.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirst()) ?? null) : null;
+}
+type Ride = NonNullable<Awaited<ReturnType<typeof rideOf>>>;
+
+function personOf(row: ApprovalRow, ride: Ride | null): Person | null {
+  if (row.action === "money.wallet_credit") return { type: "rider", id: row.target_id };
+  if (DRIVER_ONLY.includes(row.action)) return { type: "driver", id: row.target_id };
+  if (!ride) return null;
+  if (DRIVER_RIDES.includes(row.action)) return ride.driver_id ? { type: "driver", id: ride.driver_id } : null;
+  return { type: "rider", id: ride.rider_id };
+}
+
+const addressOf = (place: unknown): string | null => text((place as { address?: unknown } | null)?.address);
+function rideView(ride: Ride) {
+  const money = (minor: number | string): Money => ({ amountMinor: Number(minor), currency: ride.currency });
+  const [from, to] = [addressOf(ride.pickup), addressOf(ride.dropoff)];
+  return {
+    tripId: ride.trip_id,
+    at: (ride.scheduled_at ?? ride.created_at).toISOString(),
+    status: ride.status,
+    ...(from ? { pickupAddress: from } : {}),
+    ...(to ? { dropoffAddress: to } : {}),
+    price: money(ride.fare_minor),
+    paidByRider: money(paidByRider(ride)),
+    paymentMethod: ride.payment_method,
+    ...(ride.payment_status ? { paymentStatus: ride.payment_status } : {}),
+    refunded: money(ride.refunded_minor),
+  };
+}
+
+/** Refunds only: the driver when the reason pick is his fault, else Movera (finish.refund.reasons). */
+async function payerOf(ex: Executor, row: ApprovalRow): Promise<"driver" | "movera" | null> {
+  if (row.action === "trip.refund") {
+    const p = (row.payload ?? {}) as { reasonCode?: unknown; fromDriver?: unknown };
+    return (p.reasonCode ? p.reasonCode === "driver_fault" : p.fromDriver === true) ? "driver" : "movera";
+  }
+  const refundId = refundIdOf(row);
+  if (!refundId) return null;
+  const refund = await ex.selectFrom("refunds").select("from_driver").where("refund_id", "=", refundId).executeTakeFirst();
+  return refund ? (refund.from_driver ? "driver" : "movera") : null;
+}
+
+/**
+ * The payouts of a weekly run: those kept with the request (payoutIds), or, for a run approved before they were kept,
+ * the payouts that carry its approval (the same moment and admin). Not known = no items, complete false.
+ */
+async function payoutsOf(ex: Executor, row: ApprovalRow) {
+  const run = row.action === "money.payout_run" ? runOf(row.payload) : null;
+  if (!run) return null;
+  const kept = (row.payload as { payoutIds?: unknown }).payoutIds;
+  let query = ex.selectFrom("payouts as p").innerJoin("drivers as d", "d.driver_id", "p.driver_id").select(["p.payout_id", "p.driver_id", "d.first_name", "p.trip_count", "p.amount_minor", "p.currency", "p.status"]);
+  if (Array.isArray(kept)) query = query.where("p.payout_id", "in", kept.length ? (kept as string[]) : ["-"]);
+  else if (row.status === "approved" && row.decided_at) query = query.where("p.approved_at", "=", row.decided_at).where("p.approved_by", "=", row.requested_by).where("p.period_end", "=", new Date(String((row.payload as { periodEnd?: unknown }).periodEnd)));
+  else return { items: [], total: run.total, complete: false };
+  const payouts = await query.orderBy("d.first_name").orderBy("p.payout_id").execute();
+  return {
+    items: payouts.map((p) => ({ payoutId: p.payout_id, driverId: p.driver_id, ...(p.first_name.trim() ? { driverFirstName: p.first_name } : {}), rides: p.trip_count, amount: { amountMinor: Number(p.amount_minor), currency: p.currency }, status: p.status })),
+    total: run.total,
+    complete: payouts.length === run.count,
+  };
+}
+
+const EARLIER = 20;
+/** Requests about the same person asked before this one, newest first: only those this admin may read himself. */
+async function earlierOf(ex: Executor, who: Principal, row: ApprovalRow, person: Person | null, now: Date) {
+  if (!person) return { items: [], more: false };
+  const trips = (actions: string[], column: "rider_id" | "driver_id") => sql`(q.action = ANY(${actions}::text[]) AND q.payload->>'tripId' IN (SELECT trip_id FROM trips WHERE ${sql.ref(column)} = ${person.id}))`;
+  const about = person.type === "rider"
+    ? sql`((q.action = 'money.wallet_credit' AND q.target_id = ${person.id}) OR ${trips([...RIDER_RIDES, "rider.fee_stripe_refund"], "rider_id")} OR (q.action = 'refund.paid' AND q.target_id IN (SELECT refund_id FROM refunds WHERE rider_id = ${person.id})))`
+    : sql`((q.action = ANY(${DRIVER_ONLY}::text[]) AND q.target_id = ${person.id}) OR ${trips(DRIVER_RIDES, "driver_id")})`;
+  const { rows } = await sql<ApprovalRow>`
+    SELECT q.* FROM ${RECORDS}
+     WHERE ${about} AND (q.requested_at, q.approval_id) < (${row.requested_at}, ${row.approval_id}) AND ((${inZones(who)} AND ${mayDecide(who)}) OR ${asked(who)})
+     ORDER BY q.requested_at DESC, q.approval_id DESC LIMIT ${EARLIER + 1}`.execute(ex);
+  return { items: await approvalViews(ex, rows.slice(0, EARLIER), now), more: rows.length > EARLIER };
+}
+
+/** GET /admin/approvals/{approvalId}: for exactly who may decide the request, and for who asked for it. */
+export async function approvalDetails(ex: Executor, who: Principal, approvalId: string, now: Date) {
+  const row = (await sql<ApprovalRow>`SELECT q.* FROM ${RECORDS} WHERE q.approval_id = ${approvalId}`.execute(ex)).rows[0];
+  if (row === undefined) throw new ApiError("not_found", "No such approval.", { reason: "approval_not_found" });
+  if (row.requested_by !== who.subjectId) refuseWhoCannotDecide(who, row);
+  const ride = await rideOf(ex, row);
+  const person = personOf(row, ride);
+  const table = person?.type === "driver" ? ("drivers" as const) : ("riders" as const);
+  const firstName = person ? (await sql<{ first_name: string | null }>`SELECT first_name FROM ${sql.table(table)} WHERE ${sql.ref(person.type === "driver" ? "driver_id" : "rider_id")} = ${person.id}`.execute(ex)).rows[0]?.first_name : null;
+  const [payer, payouts] = [await payerOf(ex, row), await payoutsOf(ex, row)];
+  return {
+    approval: (await approvalViews(ex, [row], now))[0]!,
+    ...(person ? { person: { ...person, ...(firstName?.trim() ? { firstName } : {}) } } : {}),
+    ...(ride ? { ride: rideView(ride) } : {}),
+    ...(payer ? { payer } : {}),
+    ...(payouts ? { payouts } : {}),
+    earlier: await earlierOf(ex, who, row, person, now),
+  };
+}
