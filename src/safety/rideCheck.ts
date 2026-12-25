@@ -9,6 +9,7 @@ import { tripProjection } from "../trips/projection.js";
 import { appendIncidentEvent, ESCALATE_MS, INCIDENT_ESCALATE, openIncident, openOf, SAFETY, type IncidentRow } from "./incidents.js";
 import { rideCheckSettings } from "../trips/onTripSettings.js";
 import { sendRideCheckEvent, type ServerRideCheck } from "./rideCheckServer.js";
+import { detailColumns, detailFields, isSilentReport, mergeDetails, type RideCheckDetails } from "./rideCheckDetails.js";
 
 /**
  * Ride check answers (contract v0.12.0 §22, owner safety part 2 decisions 2026-10-28).
@@ -17,6 +18,10 @@ import { sendRideCheckEvent, type ServerRideCheck } from "./rideCheckServer.js";
  * with the answer. ok is only kept here (ride_checks, on the trip). need_help opens or joins the trip's one open
  * ride_check incident with the alarm (rings like an SOS, escalates after 2 minutes untaken). A shown check with no
  * answer within noAnswerSeconds opens that incident without the alarm (the cases list, no sound, never escalated).
+ *
+ * v0.18.285 (contract.json#safety.rideCheck.details): the reason, the follow-up answers and the person's words are kept on
+ * the check and on its case. An ok with a reason in silentCaseReasons is a report: it opens or joins the same one case
+ * without the alarm (rideCheck.answer reported), once per check.
  */
 
 type RideCheckRules = { noAnswerSeconds: number; riderStatuses: string[]; driverStatuses: string[]; completedWithinMinutes: number };
@@ -29,7 +34,7 @@ const KIND = "ride_check";
 type Side = "rider" | "driver";
 type Answer = "ok" | "need_help";
 type Position = { lat: number; lng: number; accuracyM?: number; at: string };
-export type RideCheckBody = { checkId: string; trigger: string; at: string; answer?: Answer | undefined; position?: Position | undefined };
+export type RideCheckBody = { checkId: string; trigger: string; at: string; answer?: Answer | undefined; position?: Position | undefined; details?: RideCheckDetails | undefined };
 type CheckRow = Selectable<RideChecksTable>;
 
 const timerRef = (tripId: string, side: Side, checkId: string) => `${tripId}|${side}|${checkId}`;
@@ -51,13 +56,13 @@ function mayReport(trip: TripRow, side: Side, now: Date, checkId?: string): bool
   return trip.ended_at !== null && now.getTime() - trip.ended_at.getTime() <= RULES.completedWithinMinutes * 60_000;
 }
 
-function rideCheckOf(check: CheckRow, answer: "need_help" | "no_answer", answerSeconds?: number) {
+function rideCheckOf(check: CheckRow, answer: "need_help" | "no_answer" | "reported", answerSeconds?: number) {
   const out: Record<string, unknown> = { checkId: check.check_id, trigger: check.trigger, by: check.side, answer };
   // G7 live fix: the time the person had to answer (the zone's noAnswerSeconds when asked), for the admin's case text.
   if (answer === "no_answer" && answerSeconds !== undefined) out["answerSeconds"] = answerSeconds;
   if (check.shown_at) out["shownAt"] = check.shown_at.toISOString();
-  if (answer === "need_help" && check.answered_at) out["answeredAt"] = check.answered_at.toISOString();
-  return out;
+  if (answer !== "no_answer" && check.answered_at) out["answeredAt"] = check.answered_at.toISOString();
+  return { ...out, ...detailFields(check) };
 }
 
 async function updateIncident(trx: Trx, incident: IncidentRow, set: { alarm?: boolean; raised_by?: "rider" | "driver"; rideCheck: Record<string, unknown>; position?: Position | undefined }, now: Date) {
@@ -88,8 +93,44 @@ async function raiseHelp(trx: Trx, trip: TripRow, check: CheckRow, position: Pos
   if (!open.alarm) {
     await updateIncident(trx, open, { alarm: true, raised_by: check.side, rideCheck: rideCheckOf(check, "need_help"), position }, now);
     if (open.status === "open") await scheduleTimer(trx, { kind: INCIDENT_ESCALATE, refId: open.incident_id, dueAt: new Date(now.getTime() + ESCALATE_MS) });
+  } else if (caseOf(open)?.["answer"] !== "need_help") {
+    // It already rings because nobody answered (the zone's noAnswerAlarm): now it says who asks for help, and why.
+    await updateIncident(trx, open, { raised_by: check.side, rideCheck: rideCheckOf(check, "need_help"), position }, now);
   }
   return open.incident_id;
+}
+
+const caseOf = (incident: IncidentRow | undefined) => incident?.ride_check as Record<string, unknown> | null | undefined;
+const isCaseOf = (rc: Record<string, unknown> | null | undefined, check: CheckRow) => rc?.["checkId"] === check.check_id && rc["by"] === check.side;
+
+/**
+ * v0.18.285 (contract.json#safety.rideCheck.silentCase): a reason the safety team must see, without the alarm. Opens the
+ * trip's ride_check case, or joins it: a no-answer case now reads the report and keeps its own alarm; a case someone
+ * reported or asked help on keeps its words (both checks are in the admin's list).
+ */
+async function raiseReport(trx: Trx, trip: TripRow, check: CheckRow, position: Position | undefined, now: Date): Promise<string> {
+  // Locked, so a case the admin closes at this moment is not taken for an open one (the report gets a case of its own).
+  const open = await trx.selectFrom("incidents").selectAll().where("trip_id", "=", trip.trip_id).where("kind", "=", KIND).where("status", "in", ["open", "investigating"]).forUpdate().executeTakeFirst();
+  if (!open) {
+    return (await openIncident(trx, trip, { kind: KIND, raisedBy: check.side, position, alarm: false, rideCheck: rideCheckOf(check, "reported") }, now)).incident_id;
+  }
+  const rc = caseOf(open);
+  if (rc?.["answer"] === "no_answer") {
+    await updateIncident(trx, open, { raised_by: check.side, rideCheck: { ...rideCheckOf(check, "reported"), ...(isCaseOf(rc, check) ? { lateAnswer: "ok" } : {}) }, position }, now);
+  }
+  return open.incident_id;
+}
+
+/** The check's own open case follows it: a late ok on a no-answer case (the admin closes it), and newer details. */
+async function refreshCase(trx: Trx, check: CheckRow, answered: boolean, detailsChanged: boolean, now: Date): Promise<void> {
+  if (!check.incident_id) return;
+  const incident = await trx.selectFrom("incidents").selectAll().where("incident_id", "=", check.incident_id).forUpdate().executeTakeFirst();
+  const rc = caseOf(incident);
+  if (!incident || !rc || (incident.status !== "open" && incident.status !== "investigating") || !isCaseOf(rc, check)) return;
+  const late = answered && check.no_answer_at !== null && rc["answer"] === "no_answer";
+  if (!late && !detailsChanged) return;
+  const { reasonCode: _reason, answers: _answers, note: _note, ...rest } = rc;
+  await updateIncident(trx, incident, { rideCheck: { ...rest, ...(late ? { lateAnswer: "ok", answeredAt: now.toISOString() } : {}), ...detailFields(check) } }, now);
 }
 
 /**
@@ -115,14 +156,16 @@ export async function reportRideCheck(trx: Trx, who: { actor: Side; subjectId: s
   let check = await trx.selectFrom("ride_checks").selectAll().where("trip_id", "=", tripId).where("side", "=", who.actor).where("check_id", "=", body.checkId).executeTakeFirst();
   if (!check) {
     const newest = serverCheckOf(trip, body.checkId) ? null : await appCapReached(trx, tripId, who.actor, appMaxPerTrip);
-    if (newest && body.answer !== "need_help") {
+    const report = isSilentReport(body.answer, body.details?.reasonCode);
+    if (newest && body.answer !== "need_help" && !report) {
       // Over the cap: no new row, no no-answer timer; the newest app check answers (200, the receipt the apps read).
       return receiptOf(newest, now);
     }
     if (newest) {
-      // I need help is never dropped: the trip's ride_check case opens or rings, without a new row.
-      const asked: CheckRow = { trip_id: tripId, side: who.actor, check_id: body.checkId, trigger: body.trigger, subject_id: who.subjectId, origin: "app", shown_at: null, answer: "need_help", answered_at: now, no_answer_at: null, position: position ? JSON.stringify(position) : null, incident_id: null, created_at: now };
-      return receiptOf({ ...asked, incident_id: await raiseHelp(trx, trip, asked, position, now) }, now);
+      // I need help and a report (silentCaseReasons) are never dropped: the trip's ride_check case opens, without a new row.
+      const { reasonCode, answers, note } = body.details ?? {};
+      const asked: CheckRow = { trip_id: tripId, side: who.actor, check_id: body.checkId, trigger: body.trigger, subject_id: who.subjectId, origin: "app", shown_at: null, answer: report ? "ok" : "need_help", answered_at: now, no_answer_at: null, position: position ? JSON.stringify(position) : null, incident_id: null, created_at: now, reason_code: reasonCode ?? null, details: answers ?? null, note: note ?? null };
+      return receiptOf({ ...asked, incident_id: await (report ? raiseReport : raiseHelp)(trx, trip, asked, position, now) }, now);
     }
     check = await trx
       .insertInto("ride_checks")
@@ -145,30 +188,31 @@ export async function reportRideCheck(trx: Trx, who: { actor: Side; subjectId: s
   }
 
   const next: Answer | null = body.answer === undefined ? check.answer : check.answer === "need_help" ? "need_help" : body.answer;
-  if (next !== check.answer) {
-    await cancelTimer(trx, RIDE_CHECK_NO_ANSWER, timerRef(tripId, who.actor, body.checkId));
+  const answered = next !== check.answer;
+  const details = mergeDetails(check, body.details);
+  if (answered || details) {
+    const reportedBefore = isSilentReport(check.answer, check.reason_code);
+    if (answered) await cancelTimer(trx, RIDE_CHECK_NO_ANSWER, timerRef(tripId, who.actor, body.checkId));
     check = await trx
       .updateTable("ride_checks")
-      .set({ answer: next, answered_at: now, ...(position && !check.position ? { position: JSON.stringify(position) } : {}) })
+      .set({ ...(answered ? { answer: next, answered_at: now } : {}), ...(position && !check.position ? { position: JSON.stringify(position) } : {}), ...(details ? detailColumns(details) : {}) })
       .where("trip_id", "=", tripId)
       .where("side", "=", who.actor)
       .where("check_id", "=", body.checkId)
       .returningAll()
       .executeTakeFirstOrThrow();
     let incidentId = check.incident_id;
-    if (next === "need_help") {
-      incidentId = await raiseHelp(trx, trip, check, position ?? (check.position as Position | null) ?? undefined, now);
-    } else if (check.no_answer_at && check.incident_id) {
-      // ok after the no-answer case opened: keep it on the case; the admin closes it.
-      const incident = await trx.selectFrom("incidents").selectAll().where("incident_id", "=", check.incident_id).forUpdate().executeTakeFirst();
-      const rc = incident?.ride_check as Record<string, unknown> | null | undefined;
-      if (incident && (incident.status === "open" || incident.status === "investigating") && rc && rc["checkId"] === check.check_id && rc["by"] === check.side && rc["answer"] === "no_answer") {
-        await updateIncident(trx, incident, { rideCheck: { ...rc, lateAnswer: "ok", answeredAt: now.toISOString() } }, now);
-      }
+    const at = position ?? (check.position as Position | null) ?? undefined;
+    if (answered && next === "need_help") {
+      incidentId = await raiseHelp(trx, trip, check, at, now);
+    } else if (isSilentReport(check.answer, check.reason_code) && !reportedBefore) {
+      incidentId = await raiseReport(trx, trip, check, at, now);
+    } else {
+      await refreshCase(trx, check, answered, details !== null, now);
     }
     // v0.18.9: the answer to a server check shows on the trip for both apps and the admin (no version change).
     const server = serverCheckOf(trip, body.checkId);
-    if (server && next) {
+    if (answered && server && next) {
       await trx.updateTable("trips").set({ ride_check: JSON.stringify({ ...server, answers: { ...server.answers, [who.actor]: next } }) }).where("trip_id", "=", tripId).execute();
       await sendRideCheckEvent(trx, tripId, now);
     }
