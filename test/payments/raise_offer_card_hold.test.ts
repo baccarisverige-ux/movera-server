@@ -221,17 +221,15 @@ describe("2b: a raised offer on a card ride", () => {
 });
 
 describe("a raised offer by app version", () => {
-  it.each(["0.18.244", null])("version %s: as before", async (version) => {
+  it.each(["0.18.244", null])("version %s: above what is held the raise is refused, every time; the bank is not asked", async (version) => {
     const { id, price } = await booked("card");
+    const before = await row(id);
     fake.state.declineHold = true;
-    let fare = price;
     for (let i = 0; i < 3; i++) {
-      const inc = Math.floor(price * 0.3);
-      const res = await raise(id, inc, version);
-      expect(res.status, JSON.stringify(res.body)).toBe(200);
-      fare += inc;
+      const res = await raise(id, Math.floor(price * 0.3), version);
+      expect([res.status, res.body["reason"]], JSON.stringify(res.body)).toEqual([400, "raise_too_high"]);
     }
-    expect(Number((await row(id)).fare_minor)).toBe(fare);
+    await unchanged(id, before);
     expect([fake.ops("hold"), await extras(id), await counted()]).toEqual([[], [], []]);
   });
   it("0.18.245: the hold comes first", async () => {

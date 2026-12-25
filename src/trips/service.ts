@@ -13,7 +13,7 @@ import { switchCardHoldOf } from "../payments/switchMethod.js";
 import { cardRenewalOf, cardRenewalsOf } from "../payments/reholdRefused.js";
 import { isCardRefusal } from "../payments/cardLimits.js";
 import { holdAmountOf, isCardMethod, laterRideRefuses } from "../payments/cardZone.js";
-import { extraHoldForChange, prepareRaiseHold, type PreparedExtra } from "../payments/extraHold.js";
+import { extraHoldForChange, neededExtra, prepareRaiseHold, type PreparedExtra } from "../payments/extraHold.js";
 import { commissionOf } from "../rules/commission.js";
 import { TERMS_REASON, termsAccepted } from "../content/routes.js";
 import { sql } from "kysely";
@@ -500,7 +500,8 @@ export async function movePickup(trx: Trx, riderId: string, tripId: string, body
 
 /**
  * Fable 1, 2026-12-22: the hold before a raise is asked for an app that shows the bank's answers there (contract 0.18.245).
- * An older app raises as before.
+ * An older app cannot open the bank's check on a raise: its raise is saved only while the ride's holds cover the new price
+ * (contract 0.18.302), else refused as raise_too_high, the reason these apps have their own words for.
  */
 export const RAISE_HOLD_SINCE = "0.18.245";
 export const asksRaiseHold = (contractVersion: unknown): boolean => contractAtLeast(contractVersion, RAISE_HOLD_SINCE);
@@ -556,7 +557,9 @@ export async function raisePrice(trx: Trx, riderId: string, tripId: string, body
   expectVersion(trip, body.expectedVersion, "rider");
   const { increase, fareMinor, lines } = await raisedPrice(trx, trip, body);
   // Payment audit 2b: a card ride's extra hold, placed before this transaction, is recorded with the raise.
-  if (hold.asked) await extraHoldForChange(trx, trip, { total_minor: fareMinor, fare_lines: lines }, `raise:${fareMinor}`, now, hold.placed);
+  const price = { total_minor: fareMinor, fare_lines: lines };
+  if (hold.asked) await extraHoldForChange(trx, trip, price, `raise:${fareMinor}`, now, hold.placed);
+  else if ((await neededExtra(trx, trip, price, now)) > 0) throw badRequest("This price is more than the ride's card payment covers. Pick a lower amount, or update the app.", "raise_too_high");
   // The offers out there carry the old price: withdrawn, and the drivers who declined it may be asked again.
   await stopSearch(trx, trip, now);
   await trx.updateTable("searches").set({ state: sql`state - 'asked'` }).where("trip_id", "=", tripId).execute();

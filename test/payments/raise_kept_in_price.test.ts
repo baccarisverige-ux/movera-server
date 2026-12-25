@@ -86,10 +86,10 @@ async function ride(method: Method, raise: number, way: Way, raiseVersion: strin
   expect(lines.reduce((s, l) => s + Number(l.amount.amountMinor), 0), "the lines add up to the price").toBe(Number(t.fare_minor));
   return { fare: Number(t.fare_minor), driver: Number(t.driver_earnings_minor), movera: Number(t.commission_minor), paid: method === "card" ? F.totalPaid() : Number(t.cash_collected_minor), entry: Number(entry.amount_minor), raiseLines: lines.filter((l) => l.code === "rider_raise").map((l) => Number(l.amount.amountMinor)) };
 }
-async function sameRidePlusRaise(method: Method, way: Way, raiseVersion?: string | null) {
+async function sameRidePlusRaise(method: Method, way: Way, raiseVersion?: string | null, amount = RAISE) {
   const plain = await ride(method, 0, way);
-  const raised = await ride(method, RAISE, way, raiseVersion);
-  expect(raised).toEqual({ fare: plain.fare + RAISE, driver: plain.driver + RAISE, movera: plain.movera, paid: plain.paid + RAISE, entry: plain.entry + RAISE, raiseLines: [RAISE] });
+  const raised = await ride(method, amount, way, raiseVersion);
+  expect(raised).toEqual({ fare: plain.fare + amount, driver: plain.driver + amount, movera: plain.movera, paid: plain.paid + amount, entry: plain.entry + amount, raiseLines: [amount] });
   return { plain, raised };
 }
 
@@ -155,7 +155,8 @@ describe("the raise stays in the price, once", () => {
     });
   });
 
-  it("card, an app from before the hold for a raise: what she pays is the price with the raise and the waiting", async () => void (await sameRidePlusRaise("card", { toPickup: waits }, null)));
+  // Contract 0.18.302: such an app's raise is saved only while the booking's hold covers it.
+  it("card, an app from before the hold for a raise: what she pays is the price with the raise and the waiting", async () => void (await sameRidePlusRaise("card", { toPickup: waits }, null, 3_000)));
 
   it("as written (CONTRACT.md, the rider ends the trip early): an early end is priced as driven, the raise is not in it", async () => {
     const early = async (id: string) => {

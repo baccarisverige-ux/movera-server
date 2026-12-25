@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { setCardStripe } from "../../src/payments/rideCard.js";
-import { setWalletAgreementRequired } from "../../src/payments/walletAgreement.js";
 import { PLACES, Sim, type Json, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
 
@@ -63,5 +62,29 @@ describe("a raise on a card ride from an app before 0.18.245", () => {
     expect([res.status, res.body["reason"]]).toEqual([400, "raise_too_high"]);
     await unchanged(id, before);
     expect([fake.ops("hold"), fake.ops("charge")]).toEqual([[], []]);
+  });
+  it.each(["0.18.244", null])("version %s: a raise the hold covers is saved as before; one more that passes it is refused", async (version) => {
+    const { id, price } = await booked("card");
+    const inc = Math.floor(price * 0.1);
+    expect((await raise(id, inc, version)).status).toBe(200);
+    expect(Number((await row(id)).fare_minor)).toBe(price + inc);
+    const before = await row(id);
+    const no = await raise(id, Math.floor(price * 0.2), version);
+    expect([no.status, no.body["reason"]]).toEqual([400, "raise_too_high"]);
+    await unchanged(id, before);
+    expect(fake.ops("hold")).toEqual([]);
+  });
+  it("Apple Pay is a card ride too; pay in the car is raised as before", async () => {
+    const wallet = await booked("apple_pay");
+    const before = await row(wallet.id);
+    const no = await raise(wallet.id, Math.floor(wallet.price * 0.8), null);
+    expect([no.status, no.body["reason"]]).toEqual([400, "raise_too_high"]);
+    await unchanged(wallet.id, before);
+    await rider.command(wallet.id, "cancel", { reasonCode: "plans_changed" });
+    const cash = await booked("cash");
+    const inc = Math.floor(cash.price * 0.8);
+    expect((await raise(cash.id, inc, null)).status).toBe(200);
+    expect(Number((await row(cash.id)).fare_minor)).toBe(cash.price + inc);
+    expect(fake.ops("hold")).toEqual([]);
   });
 });
