@@ -1,5 +1,6 @@
 import { contract } from "../contract/contract.js";
 import { liveDocument } from "../config/service.js";
+import { archivedTypes } from "../pricing/archivedTypes.js";
 import { zoneAt } from "../config/zoneLookup.js";
 import type { Executor } from "../db/db.js";
 import { ApiError } from "../http/errors.js";
@@ -63,6 +64,19 @@ export class PickupEtaCache {
     });
     return rows;
   }
+
+  private types: { until: number; read: Promise<Set<string>> } | null = null;
+  /** The archived car types, kept as long as the drivers: one read per server copy and period, not one per rider. */
+  archived(ex: Executor, now: Date): Promise<Set<string>> {
+    const at = now.getTime();
+    if (this.types !== null && this.types.until > at) return this.types.read;
+    const entry = { until: at + this.ms, read: archivedTypes(ex) };
+    this.types = entry;
+    entry.read.catch(() => {
+      if (this.types === entry) this.types = null;
+    });
+    return entry.read;
+  }
 }
 
 /** contract.json#livePickupEta.rateLimit: at most perSessionPerMinute calls per session per minute on this copy; GET only, this route only. */
@@ -95,7 +109,8 @@ export async function pickupEta(ex: Executor, pickup: { lat: number; lng: number
   const pricing = await liveDocument<PricingDocument>(ex, "pricing", zone.zoneId);
   if (pricing === null) throw new ApiError("unavailable", "Prices are not set for this area yet.", { reason: "pricing_not_published", retryAfterSeconds: 60 });
   const settings = await livePickupEtaSettings(ex, zone.zoneId);
-  const categories = Object.keys(pricing.document.categories).filter((c) => pricing.document.categories[c]?.enabled).sort(byCatalogOrder);
+  const archived = await cache.archived(ex, now);
+  const categories = Object.keys(pricing.document.categories).filter((c) => pricing.document.categories[c]?.enabled && !archived.has(c)).sort(byCatalogOrder);
   const serverTime = now.toISOString();
   const head = { serverTime, pollAfterSeconds: settings.pollAfterSeconds, staleAfterSeconds: settings.staleAfterSeconds };
   // Off: no driver read; the app should not even call (RiderAppConfig.features.livePickupEta is false).
