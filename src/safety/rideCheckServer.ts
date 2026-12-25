@@ -2,6 +2,7 @@ import type { Trx } from "../db/db.js";
 import { appendTripEvent, type TripRow } from "../db/tripLog.js";
 import { lockTripNow } from "../dispatch/runtime.js";
 import { scheduleTimer, type Timer, type TimerHandler } from "../jobs/timers.js";
+import { hasGoodPlace, isWide } from "../drivers/sendAge.js";
 import { haversineKm, prepareLegs, preparedRouter, type LatLng, type Router } from "../maps/routing.js";
 import { isTripStatus, TERMINAL } from "../rules/transitions.js";
 import { tripProjection } from "../trips/projection.js";
@@ -131,7 +132,7 @@ async function sameFixRun(trx: Trx, trip: TripRow, settings: RideCheckSettings, 
   const since = Number.isFinite(keptSince) && keptSince <= received && keptSending ? keptSince : received;
   const log = { [SAME_FIX_KEY]: key, [SAME_FIX_SINCE_KEY]: new Date(since).toISOString(), [SAME_FIX_SEEN_KEY]: new Date(received).toISOString() };
   const sentForMs = received - since;
-  if (sentForMs <= 0 || stored.accuracy > MAX_ACCURACY_M || saidMoving(stored)) return { log, held: [] };
+  if (sentForMs <= 0 || isWide(stored.accuracy) || stored.accuracy > MAX_ACCURACY_M || saidMoving(stored)) return { log, held: [] };
   const at = { lat: stored.lat, lng: stored.lng };
   return { log, held: [{ ...at, measured_at: stored.measured_at }, { ...at, measured_at: new Date(stored.measured_at.getTime() + sentForMs) }] };
 }
@@ -266,6 +267,7 @@ async function startOf(trx: Trx, trip: TripRow): Promise<{ start: LatLng; known:
       .select(["lat", "lng"])
       .where("trip_id", "=", trip.trip_id)
       .where("measured_at", "<=", new Date(change.answeredAt))
+      .where("accuracy", ">", 0)
       .where("accuracy", "<=", MAX_ACCURACY_M)
       .orderBy("measured_at", "desc")
       .limit(1)
@@ -397,6 +399,7 @@ export async function detect(trx: Trx, trip: TripRow, settings: RideCheckSetting
     .select(["lat", "lng", "measured_at", "moving", "speed_mps"])
     .where("trip_id", "=", trip.trip_id)
     .where("measured_at", ">=", since)
+    .where("accuracy", ">", 0)
     .where("accuracy", "<=", MAX_ACCURACY_M)
     .orderBy("measured_at")
     .execute()) as Fix[];
@@ -464,12 +467,16 @@ export async function askUnexpectedEnd(trx: Trx, ended: TripRow, now: Date): Pro
   if (!ended.driver_id) return;
   const settings = await rideCheckSettings(trx, ended.zone_id);
   if (!settings.on || !settings.farCheckOn || recentlyAsked(ended, "dropped_far", settings, now)) return;
-  const stored = await trx.selectFrom("driver_locations").select(["lat", "lng", "measured_at"]).where("driver_id", "=", ended.driver_id).where("accuracy", "<=", MAX_ACCURACY_M).executeTakeFirst();
+  // LOC-5: the place is the last good one, so its own width counts, not the width of a wide position heard after it.
+  const held = await trx.selectFrom("driver_locations").select(["lat", "lng", "measured_at", "wide", "good_at", "accuracy", "good_accuracy"]).where("driver_id", "=", ended.driver_id).executeTakeFirst();
+  const width = held ? (held.good_accuracy ?? held.accuracy) : 0;
+  const stored = held && hasGoodPlace(held) && !isWide(width) && width <= MAX_ACCURACY_M ? held : undefined;
   const traced = await trx
     .selectFrom("trip_locations")
     .select(["lat", "lng", "measured_at"])
     .where("trip_id", "=", ended.trip_id)
     .where("driver_id", "=", ended.driver_id)
+    .where("accuracy", ">", 0)
     .where("accuracy", "<=", MAX_ACCURACY_M)
     .orderBy("measured_at", "desc")
     .limit(1)

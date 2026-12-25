@@ -6,6 +6,7 @@ import { geometry } from "../config/geometryCache.js";
 import { contract } from "../contract/contract.js";
 import type { Executor, Trx } from "../db/db.js";
 import { scheduleTimer, type TimerHandler } from "../jobs/timers.js";
+import { hasGoodPlace } from "./sendAge.js";
 import { markSetOffline } from "./offlineReason.js";
 import { DRIVER_ASSIGNED } from "../rules/transitions.js";
 import { inPolygon, type Polygon } from "../zones/geometry.js";
@@ -253,8 +254,9 @@ export async function zoneChecker(ex: Executor, zoneIds: string[]): Promise<(poi
 /** Driver.outsideArea / areaZones (driver view, location ack): missing while the server has no position. */
 export async function areaView(ex: Executor, driver: { driver_id: string; zone_ids: string[]; language?: string | null }, stored?: { lat: number; lng: number }): Promise<Record<string, unknown>> {
   // `stored`: the caller already knows the stored position (POST /driver/location just wrote it), so it is not read again.
-  const fix = stored ?? (await ex.selectFrom("driver_locations").select(["lat", "lng"]).where("driver_id", "=", driver.driver_id).executeTakeFirst());
-  if (fix === undefined) return {};
+  const fix: { lat: number; lng: number; wide?: boolean; good_at?: Date | null } | undefined = stored ?? (await ex.selectFrom("driver_locations").select(["lat", "lng", "wide", "good_at"]).where("driver_id", "=", driver.driver_id).executeTakeFirst());
+  // LOC-5: only wide positions ever heard is no position.
+  if (fix === undefined || !hasGoodPlace(fix)) return {};
   if (await insideZones(ex, fix, driver.zone_ids)) return { outsideArea: false };
   const language = lang(driver.language);
   const cached = await geometry(ex);

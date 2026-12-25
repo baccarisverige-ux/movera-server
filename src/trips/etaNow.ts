@@ -1,5 +1,6 @@
 import { sql } from "kysely";
 import type { Trx } from "../db/db.js";
+import { WIDE_METERS } from "../drivers/sendAge.js";
 import { haversineKm } from "../maps/routing.js";
 import { ARRIVE_MAX_METERS, COMPLETE_NEAR_DROPOFF_METERS } from "./ride/shared.js";
 
@@ -71,6 +72,9 @@ export async function etaMovedInside(trx: Trx, trip: EtaTrip, latest: Place): Pr
     .select(["lat", "lng"])
     .where("trip_id", "=", trip.trip_id)
     .where("measured_at", "<=", new Date(stored.at))
+    // The tick routes from a good place only (contract.json#sendAge.width / noWidth).
+    .where("accuracy", ">", 0)
+    .where("accuracy", "<=", WIDE_METERS)
     .orderBy("measured_at", "desc")
     .limit(1)
     .executeTakeFirst();

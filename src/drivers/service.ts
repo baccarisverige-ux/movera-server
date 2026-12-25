@@ -1,4 +1,4 @@
-import { heardAtOf, isWide, resendAgeMs, WIDE_METERS } from "./sendAge.js";
+import { hasGoodPlace, heardAtOf, isWide, resendAgeMs, WIDE_METERS } from "./sendAge.js";
 import { sql, type RawBuilder } from "kysely";
 import { adminBankHoldView, adminBankHoldViews } from "../payments/bankChange.js";
 import { resolveCarNames } from "../carCatalogue/service.js";
@@ -131,7 +131,7 @@ async function activeTripOf(ex: Executor, driverId: string) {
   return ex.selectFrom("trips").select(["trip_id", "status", "version", "driver_silent_alert", "pickup", "dropoff", "eta"]).where("driver_id", "=", driverId).where("status", "in", [...DRIVER_ASSIGNED]).where(NOT_HELD).executeTakeFirst();
 }
 
-type LocationRow = { lat: number; lng: number; accuracy: number; heading: number | null; speed_mps: number | null; moving: boolean; measured_at: Date; received_at: Date };
+type LocationRow = { lat: number; lng: number; accuracy: number; heading: number | null; speed_mps: number | null; moving: boolean; measured_at: Date; received_at: Date; wide: boolean; good_at: Date | null; good_accuracy: number | null };
 type FleetRow = { fleet_id: string; name: string; status: string; owner_driver_id: string | null; created_at: Date };
 type Summaries = Awaited<ReturnType<typeof documentSummariesOf>> extends Map<string, infer V> ? V : never;
 
@@ -277,7 +277,8 @@ export async function driverView(ex: Executor, row: DriverRow, viewer: "driver" 
     ...(viewer === "admin" ? signUp : {}),
     ...(viewer === "admin" && location
       ? {
-          location: fixView(location),
+          // LOC-5: the last good place with its own width; only wide positions ever heard: no location.
+          ...(hasGoodPlace(location) ? { location: fixView({ ...location, accuracy: location.good_accuracy ?? location.accuracy }) } : {}),
           lastFixAt: location.received_at.toISOString(),
         }
       : {}),
@@ -927,7 +928,7 @@ export async function liveDrivers(ex: Executor, zoneId: string | undefined, zone
       .leftJoin("driver_locations", "driver_locations.driver_id", "drivers.driver_id")
       .where("drivers.online_status", "!=", "offline");
     if (zoneId) query = query.where("driver_locations.zone_id", "=", zoneId);
-    if (box) query = query.where("driver_locations.lat", ">=", box.minLat).where("driver_locations.lat", "<=", box.maxLat).where("driver_locations.lng", ">=", box.minLng).where("driver_locations.lng", "<=", box.maxLng);
+    if (box) query = query.where("driver_locations.lat", ">=", box.minLat).where("driver_locations.lat", "<=", box.maxLat).where("driver_locations.lng", ">=", box.minLng).where("driver_locations.lng", "<=", box.maxLng).where((eb) => eb.or([eb("driver_locations.wide", "=", false), eb("driver_locations.good_at", "is not", null)]));
     if (!zones.includes("*")) query = query.where(sql<boolean>`${LIVE_ZONE} = any(${sql.val(zones.length ? zones : ["-"])}::text[])`);
     return query;
   };
@@ -935,7 +936,7 @@ export async function liveDrivers(ex: Executor, zoneId: string | undefined, zone
     .leftJoin("vehicles", "vehicles.vehicle_id", "drivers.vehicle_id")
     .select([
       "drivers.driver_id", "drivers.first_name", "drivers.online_status", "drivers.vehicle_id", "drivers.zone_ids", "drivers.offline_after_trip", "drivers.next_trips_off",
-      "driver_locations.lat", "driver_locations.lng", "driver_locations.accuracy", "driver_locations.heading", "driver_locations.speed_mps", "driver_locations.moving", "driver_locations.measured_at", "driver_locations.received_at", "driver_locations.zone_id", "driver_locations.resent_at", "driver_locations.silent_after",
+      "driver_locations.lat", "driver_locations.lng", "driver_locations.accuracy", "driver_locations.heading", "driver_locations.speed_mps", "driver_locations.moving", "driver_locations.measured_at", "driver_locations.received_at", "driver_locations.zone_id", "driver_locations.resent_at", "driver_locations.silent_after", "driver_locations.wide", "driver_locations.good_at", "driver_locations.good_accuracy",
       "vehicles.plate",
     ])
     .orderBy("drivers.driver_id");
@@ -950,7 +951,9 @@ export async function liveDrivers(ex: Executor, zoneId: string | undefined, zone
   for (const r of shown) {
     const where = r.zone_id ?? r.zone_ids[0] ?? null;
     const active = activeOf.get(r.driver_id);
-    const hasFix = r.lat !== null && r.measured_at !== null && r.received_at !== null;
+    const heard = r.received_at !== null;
+    // LOC-5: only wide positions ever heard: heard, but no place to show.
+    const hasFix = r.lat !== null && r.measured_at !== null && heard && hasGoodPlace({ wide: r.wide ?? false, good_at: r.good_at });
     items.push({
       driverId: r.driver_id,
       firstName: r.first_name,
@@ -958,7 +961,8 @@ export async function liveDrivers(ex: Executor, zoneId: string | undefined, zone
       ...(r.offline_after_trip ? { offlineAfterTrip: true } : {}),
       ...(r.next_trips_off ? { nextTripsOff: true } : {}),
       ...(r.moving !== null ? { moving: r.moving } : {}),
-      ...(hasFix ? { location: { ...fixView({ lat: r.lat!, lng: r.lng!, accuracy: r.accuracy!, heading: r.heading, speed_mps: r.speed_mps, moving: r.moving ?? false, measured_at: r.measured_at! }), ...(r.resent_at ? { resentAt: r.resent_at.toISOString() } : {}) }, lastFixAt: r.received_at!.toISOString() } : {}),
+      ...(hasFix ? { location: { ...fixView({ lat: r.lat!, lng: r.lng!, accuracy: r.good_accuracy ?? r.accuracy!, heading: r.heading, speed_mps: r.speed_mps, moving: r.moving ?? false, measured_at: r.measured_at! }), ...(r.resent_at ? { resentAt: r.resent_at.toISOString() } : {}) } } : {}),
+      ...(heard ? { lastFixAt: r.received_at!.toISOString() } : {}),
       // v0.18.218 (contract.json#staleFix.admin): how old the shown point is; over 300 s the map says "Old position · measured X min ago".
       ...(hasFix ? { positionAgeSeconds: Math.max(0, Math.floor((now.getTime() - r.measured_at!.getTime()) / 1000)), oldPosition: now.getTime() - r.measured_at!.getTime() > POSITION_FRESH_SECONDS * 1000 } : {}),
       // v0.18.220 (contract.json#silentWhileOnline.liveMap): stale = silent, by the zone's silentExcludeSeconds (default 35), so the

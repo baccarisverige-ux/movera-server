@@ -46,20 +46,32 @@ export function notSilentRow(fix: { received_at: Date; silent_after?: Date | nul
 
 /** The SQL condition on `driver_locations` (the table must be in the query under that name). */
 export function positionCounts(now: Date): RawBuilder<boolean> {
+  // v0.18.220 (contract.json#silentWhileOnline.exclude): and the driver is not silent, at every place this rule is read.
+  return sql<boolean>`(${notSilent(now)} AND ${placeCounts(now)})`;
+}
+
+/** The part of positionCounts about the PLACE alone, for a reader with its own rule of how long ago the driver was heard. */
+export function placeCounts(now: Date): RawBuilder<boolean> {
   const measuredAfter = new Date(now.getTime() - POSITION_FRESH_SECONDS * 1000);
   const receivedAfter = new Date(now.getTime() - RECEIVED_WITHIN_SECONDS * 1000);
-  // v0.18.220 (contract.json#silentWhileOnline.exclude): and the driver is not silent, at every place this rule is read.
   // LOC-5 / LOC-9 (sendAge.ts): and it is a place of the car (never one from wide positions only), whose age is read on the
   // server's clock when the app sends its age (good_at), else by the phone's date as before.
-  return sql<boolean>`(${notSilent(now)} AND (driver_locations.good_at IS NOT NULL OR NOT driver_locations.wide) AND ((CASE WHEN driver_locations.heard_at IS NULL THEN driver_locations.measured_at ELSE coalesce(driver_locations.good_at, driver_locations.measured_at) END) > ${measuredAfter} OR (driver_locations.stale_until > ${now} AND driver_locations.received_at > ${receivedAfter})))`;
+  return sql<boolean>`((driver_locations.good_at IS NOT NULL OR NOT driver_locations.wide) AND ((CASE WHEN driver_locations.heard_at IS NULL THEN driver_locations.measured_at ELSE coalesce(driver_locations.good_at, driver_locations.measured_at) END) > ${measuredAfter} OR (driver_locations.stale_until > ${now} AND driver_locations.received_at > ${receivedAfter})))`;
 }
 
 /** v0.18.219 (contract.json#oldPositionOffers.oldPosition): a position that counts only by rule (b): measured more than 300 s ago. */
 export const isOldPosition = (measuredAt: Date, now: Date): boolean => now.getTime() - measuredAt.getTime() >= POSITION_FRESH_SECONDS * 1000;
 
+type PlaceRow = { measured_at: Date; received_at: Date; stale_until?: Date | null; wide?: boolean; good_at?: Date | null; heard_at?: Date | null };
+
 /** The same rule for one row already read. */
-export function positionCountsRow(fix: { measured_at: Date; received_at: Date; stale_until?: Date | null; silent_after?: Date | null; wide?: boolean; good_at?: Date | null; heard_at?: Date | null }, now: Date): boolean {
-  if (!notSilentRow(fix, now) || !hasGoodPlace(fix)) return false;
+export function positionCountsRow(fix: PlaceRow & { silent_after?: Date | null }, now: Date): boolean {
+  return notSilentRow(fix, now) && placeCountsRow(fix, now);
+}
+
+/** placeCounts for one row already read. */
+export function placeCountsRow(fix: PlaceRow, now: Date): boolean {
+  if (!hasGoodPlace(fix)) return false;
   if (now.getTime() - placeMeasuredAt(fix).getTime() < POSITION_FRESH_SECONDS * 1000) return true;
   return fix.stale_until !== null && fix.stale_until !== undefined && fix.stale_until.getTime() > now.getTime() && now.getTime() - fix.received_at.getTime() < RECEIVED_WITHIN_SECONDS * 1000;
 }

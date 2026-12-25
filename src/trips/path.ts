@@ -98,6 +98,8 @@ async function tripPathOf(ex: Executor, router: Router, tripId: string, who: { a
       .select(["lat", "lng", "measured_at"])
       .where("trip_id", "=", tripId)
       .where("measured_at", ">=", since)
+      // contract.json#sendAge.noWidth: accuracy 0 is unknown, never exact.
+      .where("accuracy", ">", 0)
       .where("accuracy", "<=", MAX_ACCURACY_M)
       .orderBy("measured_at");
     if (trip.ended_at !== null) query = query.where("measured_at", "<=", trip.ended_at);

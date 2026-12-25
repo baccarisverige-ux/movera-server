@@ -785,7 +785,7 @@ export async function nearbyDrivers(ex: Executor, trip: TripRow, input: { scope:
   const near = await driversNear(ex, input.scope === "zone" ? { zoneId: trip.zone_id } : { box: boxAround(trip.pickup as Place, radiusKm) }, now);
   if (near === null) return { items: [], scope: input.scope, ...(input.scope === "radius" ? { radiusKm } : {}) };
   const rows = await near
-    .select(["drivers.driver_id", "drivers.first_name", "drivers.online_status", "drivers.category_ids", "driver_locations.lat", "driver_locations.lng", "driver_locations.accuracy", "driver_locations.heading", "driver_locations.speed_mps", "driver_locations.moving", "driver_locations.measured_at", "driver_locations.zone_id"])
+    .select(["drivers.driver_id", "drivers.first_name", "drivers.online_status", "drivers.category_ids", "driver_locations.lat", "driver_locations.lng", "driver_locations.accuracy", "driver_locations.heading", "driver_locations.speed_mps", "driver_locations.moving", "driver_locations.measured_at", "driver_locations.zone_id", "driver_locations.good_accuracy"])
     .where("drivers.account_status", "=", "active")
     .where("drivers.online_status", "in", ["online", "on_trip"])
     .where("driver_locations.received_at", ">", new Date(now.getTime() - STALE_AFTER_SECONDS * 1000))
@@ -802,7 +802,7 @@ export async function nearbyDrivers(ex: Executor, trip: TripRow, input: { scope:
       firstName: d.first_name,
       onlineStatus: d.online_status,
       moving: d.moving,
-      location: { lat: d.lat, lng: d.lng, accuracy: d.accuracy, ...(d.heading !== null ? { heading: d.heading } : {}), ...(d.speed_mps !== null ? { speedMps: d.speed_mps } : {}), moving: d.moving, measuredAt: d.measured_at.toISOString() },
+      location: { lat: d.lat, lng: d.lng, accuracy: d.good_accuracy ?? d.accuracy, ...(d.heading !== null ? { heading: d.heading } : {}), ...(d.speed_mps !== null ? { speedMps: d.speed_mps } : {}), moving: d.moving, measuredAt: d.measured_at.toISOString() },
       distanceMeters: Math.round(km * 1000),
       pickupEtaSeconds: Math.max(60, Math.round((km / 24) * 3600)),
       ...(d.zone_id ? { zoneId: d.zone_id } : {}),

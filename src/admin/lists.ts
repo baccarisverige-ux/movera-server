@@ -1,5 +1,6 @@
 import { cardRenewalsOf } from "../payments/reholdRefused.js";
 import { debtsOfRiders } from "../riders/debt.js";
+import { hasGoodPlace } from "../drivers/sendAge.js";
 import { isTestDriver } from "../drivers/readiness.js";
 import { sql, type RawBuilder } from "kysely";
 import { adminCoversZone, type Principal } from "../auth/guard.js";
@@ -86,7 +87,7 @@ export async function listTrips(ex: Executor, who: Principal, input: TripQuery, 
   // the live ETA, for the live table's ETA column and map link.
   const liveDrivers = [...new Set(page.filter((r) => r.driver_id && !TERMINAL.has(r.status as TripStatus)).map((r) => r.driver_id!))];
   const fixes = liveDrivers.length ? await ex.selectFrom("driver_locations").selectAll().where("driver_id", "in", liveDrivers).execute() : [];
-  const fixOf = new Map(fixes.map((f) => [f.driver_id, f]));
+  const fixOf = new Map(fixes.flatMap((f) => (hasGoodPlace(f) ? [[f.driver_id, f] as const] : [])));
   const matchOf = input.q ? await searchMatcher(ex, input.q, page) : null;
   // Decision 122 repair (TripProjection.cardRenewal): on the list too, one read for the page.
   const renewals = await cardRenewalsOf(ex, page);
@@ -94,7 +95,7 @@ export async function listTrips(ex: Executor, who: Principal, input: TripQuery, 
     const fix = r.driver_id && !TERMINAL.has(r.status as TripStatus) ? fixOf.get(r.driver_id) : undefined;
     const renewal = renewals.get(r.trip_id);
     const projection = renewal ? { ...withEta(r, fix, now, "admin"), cardRenewal: renewal } : withEta(r, fix, now, "admin");
-    const row = fix ? { ...projection, driverLocation: fixView(fix) } : projection;
+    const row = fix ? { ...projection, driverLocation: fixView({ ...fix, accuracy: fix.good_accuracy ?? fix.accuracy }) } : projection;
     return matchOf ? { ...row, searchMatch: matchOf(r) } : row;
   });
   return withTotal({ items, nextCursor: rows.length > input.limit && last ? cursorOf(last.created_at, last.trip_id) : null }, await totalAfterPage(counting));

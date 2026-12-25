@@ -1,5 +1,6 @@
 import type { Db } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
+import { placeCountsRow } from "../drivers/fixAge.js";
 import { STALE_AFTER_SECONDS } from "../drivers/service.js";
 import { TERMINAL, type TripStatus } from "../rules/transitions.js";
 import { etaTarget } from "../trips/eta.js";
@@ -144,11 +145,12 @@ export function untilStop(line: RoadLine, stop: LatLng): RoadLine {
 }
 
 async function legRoadLine(db: Db, driverId: string, trip: TripRow, target: "pickup" | "dropoff", asked: LatLng[], now: Date, traffic: Router | undefined, cache: RoadLineCache, log?: { warn(data: Record<string, unknown>, message: string): void }): Promise<RoadLine> {
-  const fix = await db.selectFrom("driver_locations").select(["lat", "lng", "received_at"]).where("driver_id", "=", driverId).executeTakeFirst();
+  const fix = await db.selectFrom("driver_locations").select(["lat", "lng", "received_at", "measured_at", "stale_until", "wide", "good_at", "heard_at"]).where("driver_id", "=", driverId).executeTakeFirst();
   const first = asked[0]!;
   const stored = storedLeg(trip, target);
+  // LOC-5: a place of the car, as dispatch counts one (drivers/fixAge.ts), never one from wide positions only.
   // No position, or one older than 120 s (review #345): the stored line cut from the asked point, no call, nothing written.
-  if (!fix || now.getTime() - fix.received_at.getTime() > STALE_AFTER_SECONDS * 1000) return stored !== null ? strip(cut(stored, first)) : straight(asked);
+  if (!fix || now.getTime() - fix.received_at.getTime() > STALE_AFTER_SECONDS * 1000 || !placeCountsRow(fix, now)) return stored !== null ? strip(cut(stored, first)) : straight(asked);
   const at = { lat: fix.lat, lng: fix.lng };
   const origin = haversineKm(first, at) * 1000 <= TRUST_METERS ? first : at;
 

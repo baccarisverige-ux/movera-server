@@ -109,7 +109,7 @@ export type HoursContext = {
 
 /**
  * MF3 counting.onlineHours, one batch (all with the same receivedAt = now), fix by fix in time order. A fix is counted
- * only when: status online / on_trip, accuracy ≤ accuracyMaxMeters, inside the area, the campaign active at the fix time
+ * only when: status online / on_trip, accuracy known (above 0) and ≤ accuracyMaxMeters, inside the area, the campaign active at the fix time
  * AND at now, fix time ≥ online_since and ≤ now, later than the last counted fix by at least writeEverySeconds (sooner
  * only waits), and no jump faster than maxSpeedKmh from the last counted fix. It adds min(fix gap, now − the last
  * counted receivedAt) when the fix gap is ≤ gapMaxSeconds, else 0; the first counted fix adds 0. Never above the need.
@@ -121,7 +121,8 @@ export function foldFixes(start: HoursState, fixes: readonly HoursFix[], ctx: Ho
   if (!ctx.statusCounts || !activeAt(ctx.campaign, ctx.now)) return { state: s, counted };
   for (const f of [...fixes].sort((a, b) => a.at.getTime() - b.at.getTime())) {
     if (s.seconds >= ctx.needSeconds) break;
-    if (f.accuracy > COUNTING.accuracyMaxMeters || !insideArea(ctx.campaign, f.lat, f.lng)) continue;
+    // contract.json#sendAge.noWidth: accuracy 0 is unknown, never exact.
+    if (f.accuracy <= 0 || f.accuracy > COUNTING.accuracyMaxMeters || !insideArea(ctx.campaign, f.lat, f.lng)) continue;
     if (!activeAt(ctx.campaign, f.at) || ctx.onlineSince === null || f.at < ctx.onlineSince || f.at > ctx.now) continue;
     if (s.lastAt !== null) {
       const gap = (f.at.getTime() - s.lastAt.getTime()) / 1000;
