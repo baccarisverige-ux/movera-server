@@ -370,6 +370,8 @@ export async function leave(trx: Trx, who: Principal, row: Row, now: Date) {
 
 export async function assign(trx: Trx, who: Principal, row: Row, body: { adminId: string | null; reason: string }, now: Date, permissionsOf: (role: string) => string[]) {
   if (body.adminId !== null) {
+    // As claim and waiting: an ended conversation gets no new holder; it is reopened first.
+    if (SOLVED.has(row.status)) throw new ApiError("invalid_transition", "This ticket is not open.", { reason: "ticket_not_open" });
     const target = await trx.selectFrom("admins").select(["admin_id", "role", "zone_ids", "active"]).where("admin_id", "=", body.adminId).executeTakeFirst();
     // S4 B1.33 (owner Q93, v0.18.79): a zone-less ticket can go to its country team (same rule as the list).
     const covers = target !== undefined && (await coversTicket(trx, target.zone_ids ?? null, row.zone_id, row.country));
