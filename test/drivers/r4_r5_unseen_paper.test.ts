@@ -146,6 +146,24 @@ describe("A 2 (owner 2026-12-25): a paper with a file is approved only by an adm
     expect((await approve(renewal.documentId as string, other.headers)).statusCode).toBe(200);
   });
 
+  it.each(["the new file first, the current one last", "the current file first, the new one last"])("Compare and review opens both files (%s): the renewal he opened is approved", async (order) => {
+    const newFirst = order.startsWith("the new");
+    const key = newFirst ? "p" : "q";
+    const renewal = (await upload("national_id", `a2-key-${key}-00000016`, 7)).json();
+    expect(renewal.renewalOf).toBeTruthy();
+    const other = await adminSession(app, database.db, "super", { now: clock.now });
+    const open = async (id: string) => expect((await app.inject({ method: "GET", url: `/api/v1/admin/documents/${id}/file`, headers: other.headers })).statusCode).toBe(200);
+    const [renewalId, currentId] = [renewal.documentId as string, renewal.renewalOf as string];
+    for (const id of newFirst ? [renewalId, currentId] : [currentId, renewalId]) await open(id);
+    // A file sent again after he opened both is still refused, whichever he opened last.
+    expect((await upload("national_id", `a2-key-${key}-00000017`, 8)).statusCode).toBe(201);
+    const stale = await approve(renewalId, other.headers);
+    expect([stale.statusCode, stale.json().code], stale.body).toEqual([409, "version_mismatch"]);
+    for (const id of newFirst ? [renewalId, currentId] : [currentId, renewalId]) await open(id);
+    const ok = await approve(renewalId, other.headers);
+    expect(ok.statusCode, ok.body).toBe(200);
+  });
+
   it("the bank paper: refused until opened; Reject needs no opening", async () => {
     const other = await adminSession(app, database.db, "super", { now: clock.now });
     const bank = (decision: string) => call(app, "POST", `/admin/drivers/${driverId}/bank/review`, other.headers, { decision, note: "n" });
