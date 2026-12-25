@@ -3,7 +3,7 @@ import { adminBankHoldView, adminBankHoldViews } from "../payments/bankChange.js
 import { resolveCarNames } from "../carCatalogue/service.js";
 import { refuseOldApp, type AppClient } from "../config/appUpdate.js";
 import { NOT_HELD } from "../reservations/view.js";
-import { drivingTimeOf, resetOnOnline } from "./drivingTime.js";
+import { drivingTimeOf, limitBlocks, resetOnOnline } from "./drivingTime.js";
 import { ONBOARD, sameFixKey, scheduleRideCheckScan } from "../safety/rideCheckServer.js";
 import { TERMS_REASON, termsAccepted } from "../content/routes.js";
 import { schemaProblem } from "../contract/schemas.js";
@@ -410,11 +410,12 @@ export async function setAvailability(trx: Trx, driverId: string, body: { expect
     // v0.18.4 (decision 2, G3-R5): a fresh position, last, so the reason card shows the first thing to fix. Outside
     // his zones he still goes online (G3-R2); the answer says outsideArea.
     if (!(await hasFreshPosition(trx, driverId, now))) throw await refuse("Turn on location to go online.", DRIVER_HOME.locationRequired.reason);
-    // v0.18.13 (contract.json#drivingLimits): the counter starts again after the offline rest; over the limit → refused.
+    // v0.18.13 (contract.json#drivingLimits): the counter starts again after the offline rest; over the limit → refused
+    // (v0.18.288: not when the limit is off or only warns, blockOnline false).
     const since = await resetOnOnline(trx, { driver_id: row.driver_id, zone_ids: row.zone_ids, went_offline_at: row.went_offline_at ?? null, driving_since: row.driving_since ?? null }, now);
     // BQ-V21: refused while resting → canDriveAt counts from when he went offline (the admin's reset hours).
     const time = await drivingTimeOf(trx, { driver_id: row.driver_id, zone_ids: row.zone_ids, driving_since: since, offlineSince: row.online_status === "offline" ? (row.went_offline_at ?? null) : null }, now);
-    if (time.reached) {
+    if (limitBlocks(time)) {
       throw new ApiError("conflict", "You reached the driving-time limit. Rest offline before driving again.", {
         reason: "driving_limit_reached",
         details: [`drivenMinutes:${time.drivenMinutes}`, `maxMinutes:${time.maxMinutes}`, ...(time.canDriveAt ? [`canDriveAt:${time.canDriveAt}`] : [])],
