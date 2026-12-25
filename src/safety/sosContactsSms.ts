@@ -4,6 +4,7 @@ import type { Db, Executor, Trx } from "../db/db.js";
 import { liveDocument, standardKey } from "../config/service.js";
 import { emergencyNumbersFor } from "../config/emergencyNumbers.js";
 import { ApiError } from "../http/errors.js";
+import { STALE_AFTER_SECONDS } from "../drivers/service.js";
 import { newId } from "../ids.js";
 import { noticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
 import type { SmsProvider } from "../sms/sms.js";
@@ -22,15 +23,27 @@ import { signInSmsLastDay, smsSignInFor } from "../auth/smsSignIn.js";
  * the emergency call never wait for it. The rider's SOS never texts anybody.
  */
 
-type Texts = { sms: Record<Lang, string>; noPosition: Record<Lang, string> };
+type Texts = { sms: Record<Lang, string>; noPosition: Record<Lang, string>; lastKnown?: Record<Lang, string> };
 type SosSmsContract = { statuses: string[]; positionLink: string; callingCodes: Record<string, string>; texts: Texts };
 const SCS = (contract as unknown as { sosContactsSms: SosSmsContract }).sosContactsSms;
 const DEFAULTS = (contract as unknown as { configDefaults: { sosContactsSms: Record<string, boolean> } }).configDefaults.sosContactsSms;
 export const SOS_SMS_KIND = "sos_contact";
+/**
+ * contract.json#sosContactsSms.placeAge / texts.lastKnown (words PROPOSED; the owner decides them): takes the place of
+ * "Position: {link}" for a last known place measured more than STALE_AFTER_SECONDS (120) before the press. The words
+ * stand here until the contract copy has them.
+ */
+const LAST_KNOWN: Record<Lang, string> = SCS.texts.lastKnown ?? {
+  sv: "Senast kända position (för {n} min sedan): {link}",
+  fr: "Dernière position connue (il y a {n} min) : {link}",
+  en: "Last known position ({n} min ago): {link}",
+};
 
 export type SosSmsStatus = "off" | "no_contacts" | "not_connected" | "queued" | "sent" | "failed";
 export type SosContactsSms = { status: SosSmsStatus; contacts: number; sent?: number; at: string };
 type LatLng = { lat: number; lng: number };
+/** ageMinutes: only for a last known place older than STALE_AFTER_SECONDS at the press. */
+type SmsPlace = LatLng & { ageMinutes?: number };
 
 /** Digits after the calling code of a full national number typed international without + (sosContactsSms.phone). */
 const NATIONAL_DIGITS: Record<string, number> = { SE: 9, FR: 9, TN: 8 };
@@ -63,8 +76,10 @@ export function sosSmsNumber(phone: unknown, country: string | null): string | n
 }
 
 /** contract.json#sosContactsSms.text: the SMS in the driver's notice language. */
-export function sosSmsText(lang: Lang, input: { driver: string; position: LatLng | null; emergency: string }): string {
-  const template = SCS.texts.sms[lang] ?? SCS.texts.sms.en;
+export function sosSmsText(lang: Lang, input: { driver: string; position: SmsPlace | null; emergency: string }): string {
+  const age = input.position?.ageMinutes;
+  const base = SCS.texts.sms[lang] ?? SCS.texts.sms.en;
+  const template = age === undefined ? base : base.replace(/Position ?: \{link\}/, () => (LAST_KNOWN[lang] ?? LAST_KNOWN.en).replace("{n}", String(age)));
   const filled = input.position
     ? template.replace("{link}", SCS.positionLink.replace("{lat}", input.position.lat.toFixed(6)).replace("{lng}", input.position.lng.toFixed(6)))
     : template.replace(/Position ?: \{link\}/, () => SCS.texts.noPosition[lang] ?? SCS.texts.noPosition.en);
@@ -92,6 +107,14 @@ const latLng = (raw: unknown): LatLng | null => {
   return r && typeof r.lat === "number" && typeof r.lng === "number" ? { lat: r.lat, lng: r.lng } : null;
 };
 
+/** A last known place with its age at the press; no readable time, or 120 seconds or less = as a place without an age. */
+function lastKnown(raw: unknown, measuredAt: unknown, pressedAt: Date): SmsPlace | null {
+  const place = latLng(raw);
+  if (!place || typeof measuredAt !== "string") return place;
+  const seconds = (pressedAt.getTime() - Date.parse(measuredAt)) / 1000;
+  return seconds > STALE_AFTER_SECONDS ? { ...place, ageMinutes: Math.floor(seconds / 60) } : place;
+}
+
 type SosIncident = { incident_id: string; zone_id: string | null; driver_id: string | null; position: unknown; driver_fix: unknown };
 
 /**
@@ -99,12 +122,14 @@ type SosIncident = { incident_id: string; zone_id: string | null; driver_id: str
  * The SMS step never fails the SOS (supervisor M2): it runs in its own savepoint; on any error only the savepoint is
  * rolled back, the case and the Movera alert stay, and the stored result is failed (sent 0).
  * `press` = the GPS of this driver press; the SMS position is press, then the car's fix, then the case's position
- * (never the rider's phone GPS first, supervisor S1).
+ * (never the rider's phone GPS first, supervisor S1). `pressedAt` = the time of this driver press: a place that is not
+ * the press's own says its age when it is more than 120 seconds old then.
  */
 export async function writeSosSms(
   trx: Trx,
   incident: SosIncident,
   press: unknown,
+  pressedAt: Date,
   connected: boolean,
   now: Date,
   warn?: (data: Record<string, unknown>, message: string) => void,
@@ -112,7 +137,7 @@ export async function writeSosSms(
   await sql`SAVEPOINT sos_contacts_sms`.execute(trx);
   let written: { result: SosContactsSms; queued: string[] };
   try {
-    written = await smsRows(trx, incident, press, connected, now);
+    written = await smsRows(trx, incident, press, pressedAt, connected, now);
     await sql`RELEASE SAVEPOINT sos_contacts_sms`.execute(trx);
   } catch (error) {
     await sql`ROLLBACK TO SAVEPOINT sos_contacts_sms`.execute(trx);
@@ -123,7 +148,7 @@ export async function writeSosSms(
   return written;
 }
 
-async function smsRows(trx: Trx, incident: SosIncident, press: unknown, connected: boolean, now: Date): Promise<{ result: SosContactsSms; queued: string[] }> {
+async function smsRows(trx: Trx, incident: SosIncident, press: unknown, pressedAt: Date, connected: boolean, now: Date): Promise<{ result: SosContactsSms; queued: string[] }> {
   const at = now.toISOString();
   const zone = incident.zone_id ? await trx.selectFrom("zones").select("country").where("zone_id", "=", incident.zone_id).executeTakeFirst() : undefined;
   const country = zone?.country ?? null;
@@ -136,7 +161,10 @@ async function smsRows(trx: Trx, incident: SosIncident, press: unknown, connecte
   const phoneCountry = (await driverCountry(trx, incident.driver_id)) ?? country;
   const lang = await noticeLanguage(trx, { actor: "driver", id: incident.driver_id, language: driver.language }, incident.zone_id);
   const emergency = country ? ((await emergencyNumbersFor(trx, country))[0]?.number ?? "112") : "112";
-  const text = sosSmsText(lang, { driver: driver.first_name, position: latLng(press) ?? latLng(incident.driver_fix) ?? latLng(incident.position), emergency });
+  const fix = incident.driver_fix as { measuredAt?: unknown } | null;
+  const reported = incident.position as { at?: unknown } | null;
+  const position = latLng(press) ?? lastKnown(fix, fix?.measuredAt, pressedAt) ?? lastKnown(reported, reported?.at, pressedAt);
+  const text = sosSmsText(lang, { driver: driver.first_name, position, emergency });
   const queued: string[] = [];
   // v0.18.151 (sosContactsSms.send.dailyCap): with an SMS company, the trip zone country's daily SMS limit, counted
   // with the sign-in SMS, one step at a time per country (the same lock as the sign-in codes). Fail closed.
