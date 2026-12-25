@@ -24,9 +24,11 @@ afterAll(async () => {
 describe("R6: an expired legal text with re-accept never blocks what the apps cannot show", () => {
   it("after the end date: either the apps still get the legal text, or booking and going online are not refused for it", async () => {
     const text = { sv: "Hej", fr: "Bonjour", en: "Hello" };
-    const pub = await owner.post(`/admin/content/legal/publish`, { zoneIds: ["Z001"], title: "Terms", text, reaccept: true, expiresAt: new Date(sim.clock.now.getTime() + 3_600_000).toISOString() } as Json);
-    // A repair may also refuse this publish (legal with an end date): then the test is green here.
-    if (pub.status !== 200) return;
+    // W1-20: publish refuses reaccept now (reaccept_retired), so the text is armed as an old row in the database.
+    await sim.db
+      .insertInto("content_items")
+      .values({ slot: "legal", zone_id: "Z001", version: 1, title: "Terms", text: JSON.stringify(text), image: null, expires_at: new Date(sim.clock.now.getTime() + 3_600_000), reaccept: true, versions: null, published_at: sim.clock.now, published_by: owner.id, restored_from: null })
+      .execute();
     sim.clock.now = new Date(sim.clock.now.getTime() + 2 * 3_600_000);
     const slots = async (who: Rider | Driver, path: string) => ((await who.get(path)).body["items"] as Json[]).map((i) => i["slot"]);
     const riderSees = (await slots(rider, "/rider/content?zoneId=Z001")).includes("legal");

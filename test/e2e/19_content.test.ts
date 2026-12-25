@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { termsAccepted } from "../../src/content/routes.js";
 import { PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "./harness.js";
 
 /** Contract v0.10.0 §19 Content (owner Content answers 2026-10-28): publish per zone, history, rollback, app reads, legal re-accept. */
@@ -92,10 +93,46 @@ describe("app reads", () => {
   });
 });
 
+/** A zone text armed before the switch was retired (W1-20): written straight to the database, no route makes one any more. */
+async function armed(zoneId: string, version: number): Promise<void> {
+  await sim.db
+    .insertInto("content_items")
+    .values({ slot: "legal", zone_id: zoneId, version, title: "Terms", text: JSON.stringify(text), image: null, expires_at: null, reaccept: true, versions: null, published_at: sim.clock.now, published_by: owner.id, restored_from: null })
+    .execute();
+}
+
 describe("legal re-accept", () => {
-  it("blocks booking and going online until accepted", async () => {
-    const legal = await publish(owner, "legal", { title: "Terms", reaccept: true });
-    const version = legal.body["items"][0]["version"] as number;
+  it("W1-20: the switch is retired: publish with reaccept true is refused and writes nothing; false and absent stay", async () => {
+    const no = await publish(owner, "legal", { title: "Terms", reaccept: true });
+    expect(no.status).toBe(400);
+    expect(no.body["reason"]).toBe("reaccept_retired");
+    expect((await owner.get("/admin/content/legal/history?zoneId=Z001")).body["items"]).toEqual([]);
+    expect((await publish(owner, "legal", { zoneIds: ["Z002"], title: "Terms", reaccept: false })).status).toBe(200);
+    expect((await publish(owner, "legal", { zoneIds: ["Z002"], title: "Terms" })).status).toBe(200);
+  });
+
+  it("W1-20: a rollback to an armed version comes back not armed", async () => {
+    await armed("Z003", 1);
+    expect((await publish(owner, "legal", { zoneIds: ["Z003"], title: "New" })).status).toBe(200);
+    const rolled = await owner.post("/admin/content/legal/rollback", { zoneId: "Z003", version: 1 });
+    expect(rolled.status).toBe(200);
+    expect(rolled.body).toMatchObject({ version: 3, title: "Terms", reaccept: false });
+    expect(await termsAccepted(sim.db, "rider", rider.id, ["Z003"], sim.clock.now)).toBe(true);
+  });
+
+  // Why the switch is retired: the apps keep one accepted number for all zones, the server checks each zone's own version.
+  it("W1-20: with two armed zones, accepting the one version does not open the other zone (rows armed before are not changed)", async () => {
+    const other = await sim.rider(1);
+    await armed("Z002", 3);
+    await armed("Z004", 1);
+    expect((await other.post("/account/terms/accept", { contentVersion: 3 })).status).toBe(204);
+    expect(await termsAccepted(sim.db, "rider", other.id, ["Z002"], sim.clock.now)).toBe(true);
+    expect(await termsAccepted(sim.db, "rider", other.id, ["Z004"], sim.clock.now)).toBe(false);
+  });
+
+  it("a text armed before still blocks booking and going online until accepted", async () => {
+    const version = 1;
+    await armed("Z001", version);
     const quotes = await rider.quote({ categoryIds: ["economy"] });
     const quote = quotes.body["quotes"][0];
     const book = await rider.post("/trips", { quoteId: quote.quoteId, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: "cash" });
