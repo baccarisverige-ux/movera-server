@@ -116,6 +116,16 @@ describe("a message from staff: the zone of its ticket", () => {
     expect(await ticketOf(id)).toMatchObject([{ zone_id: "FR-PC" }]);
     expect((await auditOf("driver.message", id)).map((a) => a.zone_id)).toEqual(["FR-PC", "FR-PC"]);
   });
+  it("the same request with the same Idempotency-Key writes one message and one notice", async () => {
+    const id = await driverIn(["Z001"]);
+    const once = () => call(app, "POST", `/admin/drivers/${id}/message`, sweden.headers, { text: "Hej" }, "movera-one-key-00001");
+    const first = await once();
+    const again = await once();
+    expect([first.statusCode, again.statusCode]).toEqual([201, 201]);
+    expect(again.json().ticketId).toBe(first.json().ticketId);
+    expect(await database.db.selectFrom("ticket_messages").select("text").where("ticket_id", "=", first.json().ticketId).execute()).toHaveLength(1);
+    expect(await database.db.selectFrom("notifications").select("kind").where("subject_id", "=", id).execute()).toEqual([{ kind: "movera_message" }]);
+  });
   it("a rider: the newest ride's zone that the writing admin covers", async () => {
     const id = await insertRider(database.db);
     const inParis = await insertTrip(database.db, id, { status: "completed" });

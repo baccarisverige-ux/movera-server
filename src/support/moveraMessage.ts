@@ -108,7 +108,9 @@ export const moveraSendHandler: TimerHandler = async (trx, timer) => {
   let sent = 0, skipped = 0;
   for (const d of batch) {
     if (d.account_status === "suspended" || d.deletion_requested_at !== null || d.erased_at !== null) { skipped++; continue; }
-    await sendMoveraMessage(trx, send.admin_id, d.driver_id, { text: send.body, title: send.title }, d.zone_ids[0] ?? null, now);
+    // A new ticket goes to the sender's own team: the first of the driver's zones that the sender covered (null = all).
+    const zoneId = d.zone_ids.find((z) => send.zone_ids === null || send.zone_ids.includes(z)) ?? d.zone_ids[0] ?? null;
+    await sendMoveraMessage(trx, send.admin_id, d.driver_id, { text: send.body, title: send.title }, zoneId, now);
     sent++;
   }
   const last = batch[batch.length - 1];
