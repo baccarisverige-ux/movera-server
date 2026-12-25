@@ -33,6 +33,7 @@ const read = async (id: string) => (await rider.get(`/support/tickets/${id}`)).b
 const row = (id: string) => sim.db.selectFrom("support_tickets").selectAll().where("ticket_id", "=", id).executeTakeFirstOrThrow();
 const texts = (t: Json, auto: string) => (t["messages"] as Json[]).filter((m) => m["auto"] === auto).map((m) => m["text"] as string);
 const alerted = async (id: string) => (await findCauses(sim.db, new Date(sim.clock.now.getTime() + 60_000))).filter((c) => c.key === `ticket_open:${id}`).map((c) => c.title.t);
+const answer = (id: string, body: Json) => rider.post(`/support/tickets/${id}/solved`, body);
 const LINE = "Call 112 now\nIf someone is hurt or in danger, call emergency services.";
 
 beforeAll(async () => {
@@ -79,7 +80,7 @@ describe("the AI answers first, with the emergency number in front", () => {
     ai.next = [ASKS];
     await runAi(sim);
     const t = await read(id);
-    expect([t["aiState"], texts(t, "ai")]).toEqual(["talking", [inDanger(ASKS.text!)]]);
+    expect([t["aiState"], texts(t, "ai")]).toEqual(["offered", [inDanger(ASKS.text!)]]);
     expect(await alerted(id)).toHaveLength(1);
   });
   it.each(Object.entries(DANGER))("a sentence of danger under another topic (%s)", async (_l, text) => {
@@ -88,7 +89,7 @@ describe("the AI answers first, with the emergency number in front", () => {
     ai.next = [FULL];
     await runAi(sim);
     const t = await read(id);
-    expect([t["aiState"], texts(t, "ai")]).toEqual(["talking", [inDanger(FULL.text!)]]);
+    expect([t["aiState"], texts(t, "ai")]).toEqual(["offered", [inDanger(FULL.text!)]]);
   });
   it("in the subject, and from a driver", async () => {
     for (const id of [await open({ subject: DANGER.en }), await open({ text: DANGER.sv }, driver)]) expect(await alerted(id)).toHaveLength(1);
@@ -104,11 +105,11 @@ describe("the AI answers first, with the emergency number in front", () => {
     await runAi(sim);
     let t = await read(id);
     expect(texts(t, "ai")).toEqual([ASKS.text, inDanger(ASKS.text!)]);
-    // The next answer has the line only when he speaks of danger again; staff stay called.
+    // The number comes again only when he speaks of danger again; the question stays, and staff stay called.
     await rider.post(`/support/tickets/${id}/messages`, { text: "It was red" });
     await runAi(sim);
     t = await read(id);
-    expect(texts(t, "ai")[2]).toBe(ASKS.text);
+    expect(texts(t, "ai")[2]).toBe(`${ASKS.text}\n\n${WORDS.wantPerson.en}`);
     expect(await alerted(id)).toHaveLength(1);
   });
   it("the AI's own sign of danger counts as a word of the list", async () => {
@@ -128,7 +129,9 @@ describe("the AI answers first, with the emergency number in front", () => {
     const id = await open({});
     await runAi(sim);
     await owner.post(`/admin/tickets/${id}/topic`, { category: "safety" });
-    expect((await row(id)).ai_state).toBe("asked");
+    // "Is your problem solved?" is no longer open: only staff end a chat with danger.
+    expect((await row(id)).ai_state).toBe("talking");
+    expect((await answer(id, { solved: true })).body["reason"]).toBe("ticket_not_asked");
     expect(await alerted(id)).toHaveLength(1);
   });
 });
@@ -145,7 +148,7 @@ describe("a person takes over", () => {
     expect([r.ai_state, r.handed_reason, texts(await read(id), "ai_handed")]).toEqual(["handed", reason, line]);
     expect(await alerted(id)).toHaveLength(1);
   };
-  it.each(["Yes", "ja!", "oui"])("he says %s to a person: at once, without the AI", async (text) => {
+  it.each(["Yes", "ja!", "oui", "Yes please", "yes, I do", "Ja tack, gärna", "Oui, s'il vous plaît"])("he says %s to a person: at once, without the AI", async (text) => {
     const id = await danger();
     await rider.post(`/support/tickets/${id}/messages`, { text });
     await handed(id, "asked_person", [WORDS.understood.en]);
@@ -156,7 +159,7 @@ describe("a person takes over", () => {
     ai.next = [ASKS];
     await rider.post(`/support/tickets/${id}/messages`, { text: "No" });
     await runAi(sim);
-    expect((await row(id)).ai_state).toBe("talking");
+    expect((await row(id)).ai_state).toBe("offered");
   });
   it("he asks for a person in his own words", async () => {
     ai.next = [{ kind: "wants_person" }];
@@ -206,5 +209,181 @@ describe("the AI gives no advice of its own on injuries, violence or medicine", 
     const id = await open({ category: "safety" });
     await runAi(sim);
     expect((await row(id)).handed_reason).toBe("text_refused");
+  });
+});
+
+describe("every road from the AI to a person shows the emergency number when danger was seen", () => {
+  const say = (id: string, text: string) => rider.post(`/support/tickets/${id}/messages`, { text });
+  /** What the server wrote, in order: which kind, and its words. */
+  const wrote = async (id: string) => ((await read(id))["messages"] as Json[]).filter((m) => m["from"] === "support").map((m) => [m["auto"], m["text"]]);
+  const NUMBER = ["emergency", LINE];
+  const HANDED = ["ai_handed", WORDS.handOver.en];
+  const worded = () => `${DANGER.en} ${++nr}`;
+
+  it.each([
+    ["failure", { fails: "error" as const }, []],
+    ["refused key", { fails: "key" as const }, []],
+    ["slow", { fails: "slow" as const }, []],
+    ["text refused", { ...ASKS, text: "Go to a hospital." }, [HANDED]],
+    ["does not know", { kind: "does_not_know" as const }, [HANDED]],
+    ["wants a person", { kind: "wants_person" as const }, [["ai_handed", WORDS.understood.en]]],
+    ["no fact", { ...FULL, facts: [] }, [HANDED]],
+  ])("%s", async (_n, reply, line) => {
+    for (const extra of [{ text: worded() }, { category: "safety" }]) {
+      ai.next = [reply];
+      const id = await open(extra);
+      await runAi(sim);
+      expect(await wrote(id)).toEqual([NUMBER, ...line]);
+      expect((await row(id)).ai_state).toBe("handed");
+      expect(await alerted(id)).toHaveLength(1);
+    }
+  });
+  it("danger that only the AI saw, in an answer that may not be shown", async () => {
+    ai.next = [{ ...ASKS, text: "Go to a hospital.", danger: true }];
+    const id = await open({});
+    await runAi(sim);
+    expect(await wrote(id)).toEqual([NUMBER, HANDED]);
+  });
+  it("limit of answers, too long, late answer, switched off", async () => {
+    const inside = async (then: (id: string) => Promise<unknown>) => {
+      ai.next = [ASKS];
+      const id = await open({});
+      await runAi(sim);
+      await then(id);
+      return (await wrote(id)).slice(1);
+    };
+    await saveAi(owner, { limits: { ...LIMITS, answersPerTicket: 1 } });
+    // The only allowed answer must be a full one.
+    ai.next = [ASKS];
+    const last = await open({ text: worded() });
+    await runAi(sim);
+    expect(await wrote(last)).toEqual([NUMBER, HANDED]);
+    ai.next = [FULL];
+    const used = await open({});
+    await runAi(sim);
+    await say(used, worded());
+    expect((await wrote(used)).slice(1)).toEqual([NUMBER, HANDED]);
+    await saveAi(owner, { limits: { ...LIMITS, maxMessageChars: 100 } });
+    expect(await inside((id) => say(id, `${worded()} ${"a".repeat(100)}`))).toEqual([NUMBER, HANDED]);
+    await saveAi(owner, { limits: LIMITS });
+    expect(await inside(async (id) => {
+      await say(id, worded());
+      await chores(sim, new Date(sim.clock.now.getTime() + 60_000));
+    })).toEqual([NUMBER]);
+    expect(await inside(async (id) => {
+      await say(id, worded());
+      await saveAi(owner, { countries: { SE: false, FR: false, TN: false } });
+      await chores(sim);
+    })).toEqual([NUMBER]);
+  });
+  it("a chat that could not begin with the AI: the number, then today's chat", async () => {
+    await saveAi(owner, { limits: { ...LIMITS, maxMessageChars: 100 } });
+    const long = await open({ text: `${worded()} ${"a".repeat(100)}` });
+    expect([(await row(long)).ai_state, await wrote(long)]).toEqual([null, [NUMBER]]);
+    expect(await alerted(long)).toHaveLength(1);
+    setSupportAi({ client: null, danger: LIST });
+    expect(await wrote(await open({ category: "safety" }))).toEqual([NUMBER]);
+    // Without danger, and where the AI is off: nothing is added.
+    expect(await wrote(await open({}))).toEqual([]);
+    setSupportAi({ client: ai, danger: LIST });
+    await saveAi(owner, { countries: { SE: false, FR: false, TN: false } });
+    expect(await wrote(await open({ category: "safety" }))).toEqual([]);
+  });
+  it("once per danger moment: not again when he was already shown it", async () => {
+    ai.next = [ASKS, { kind: "does_not_know" }];
+    const id = await open({ text: worded() });
+    await runAi(sim);
+    await say(id, "It was red");
+    await runAi(sim);
+    expect(await wrote(id)).toEqual([["ai", inDanger(ASKS.text!)], HANDED]);
+  });
+  it("the number is the server's own line: no name of the AI, and he is told of it", async () => {
+    ai.next = [{ fails: "error" }];
+    const id = await open({ text: worded() });
+    await runAi(sim);
+    const m = ((await read(id))["messages"] as Json[]).find((x) => x["auto"] === "emergency")!;
+    expect("supportName" in m).toBe(false);
+    const told = await sim.db.selectFrom("notifications").select(["kind", "data"]).where("subject_id", "=", (await row(id)).rider_id!).execute();
+    expect(told.filter((n) => (n.data as Json)["ticketId"] === id)).toHaveLength(1);
+  });
+  it("what the AI is sent of its own answer has neither the server's line nor its question", async () => {
+    ai.next = [ASKS, ASKS];
+    const id = await open({ text: worded() });
+    await runAi(sim);
+    await say(id, "It was red");
+    await runAi(sim);
+    expect(ai.sent[1]!.request.lines.filter((l) => l.from === "ai")).toEqual([{ from: "ai", text: ASKS.text }]);
+  });
+});
+
+describe("a chat with danger ends only when a staff member ends it", () => {
+  it("a later full answer never asks whether it is solved, and Yes brings a person", async () => {
+    ai.next = [ASKS, FULL];
+    const id = await open({ text: `${DANGER.en} ${++nr}` });
+    await runAi(sim);
+    await rider.post(`/support/tickets/${id}/messages`, { text: "It was red" });
+    await runAi(sim);
+    const t = await read(id);
+    expect([t["aiState"], texts(t, "ai")[1]]).toEqual(["offered", `${FULL.text}\n\n${WORDS.wantPerson.en}`]);
+    expect((await answer(id, { solved: true })).body["reason"]).toBe("ticket_not_asked");
+    await rider.post(`/support/tickets/${id}/messages`, { text: "Yes" });
+    const r = await row(id);
+    expect([r.status, r.ai_state, r.waiting_since === null]).toEqual(["open", "handed", false]);
+  });
+  it("stands in the staff's list, in the open counts and in the alert while the AI still has it", async () => {
+    const counts = async () => (await anna.get("/admin/tickets?counts=true")).body["counts"]["rider"] as Json;
+    const before = await counts();
+    ai.next = [ASKS];
+    const id = await open({ text: `${DANGER.en} ${++nr}` });
+    for (const state of ["thinking", "offered"]) {
+      const listed = ((await anna.get("/admin/tickets?status=open&limit=50")).body["items"] as Json[]).find((t) => t["ticketId"] === id)!;
+      expect([listed["aiState"], listed["unreadForAdmin"], typeof listed["waitingSince"]]).toEqual([state, true, "string"]);
+      const now = await counts();
+      expect([now["open"], now["unread"]]).toEqual([before["open"] + 1, before["unread"] + 1]);
+      expect(await alerted(id)).toHaveLength(1);
+      await runAi(sim);
+    }
+  });
+});
+
+describe("the buttons under \"Do you want to talk to an agent?\"", () => {
+  const offered = async (who: Rider | Driver = rider) => {
+    ai.next = [ASKS];
+    const id = await open({ text: `${DANGER.en} ${++nr}` }, who);
+    await runAi(sim);
+    return id;
+  };
+  it("Yes: his answer stands in the chat, and a person has it at once", async () => {
+    const id = await offered();
+    const res = await answer(id, { person: true });
+    expect([res.status, res.body["aiState"]]).toEqual([200, "handed"]);
+    expect((res.body["messages"] as Json[]).slice(-2)).toMatchObject([{ from: "rider", text: "Yes" }, { from: "support", auto: "ai_handed", text: WORDS.understood.en }]);
+    expect((await row(id)).handed_reason).toBe("asked_person");
+    expect((await answer(id, { person: true })).body["reason"]).toBe("ticket_not_asked");
+  });
+  it("No: his answer stands in the chat and the AI goes on; staff stay called", async () => {
+    const id = await offered();
+    ai.next = [ASKS];
+    const res = await answer(id, { person: false });
+    expect([res.status, res.body["aiState"]]).toEqual([200, "thinking"]);
+    await runAi(sim);
+    const t = await read(id);
+    expect([t["aiState"], (t["messages"] as Json[]).at(-2)!["text"]]).toEqual(["offered", "No"]);
+    expect(await alerted(id)).toHaveLength(1);
+  });
+  it("each answer belongs to its own question; exactly one of them", async () => {
+    const id = await offered();
+    expect((await answer(id, { solved: true })).body["reason"]).toBe("ticket_not_asked");
+    expect((await answer(id, {})).status).toBe(400);
+    expect((await answer(id, { solved: true, person: true })).status).toBe(400);
+    ai.next = [FULL];
+    const other = await open({});
+    await runAi(sim);
+    expect((await answer(other, { person: true })).body["reason"]).toBe("ticket_not_asked");
+    expect((await row(other)).ai_state).toBe("asked");
+  });
+  it("a driver too", async () => {
+    const id = await offered(driver);
+    expect((await driver.post(`/support/tickets/${id}/solved`, { person: true })).body["aiState"]).toBe("handed");
   });
 });
