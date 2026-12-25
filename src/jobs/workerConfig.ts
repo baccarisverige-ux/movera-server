@@ -10,6 +10,8 @@ import { pricingHandlers } from "../pricing/surge.js";
 import { ALERT_SWEEP, alertSweepHandler, raiseParkedAlert } from "../alerts/detector.js";
 import { dispatchHandlers, ROUND, WITHDRAW } from "../dispatch/runtime.js";
 import { RADAR_ZONE_REPEAT, radarZoneRepeatHandler } from "../dispatch/tools.js";
+import { NoPlaces, type Places } from "../maps/places.js";
+import { SHARE_STOP_ADDRESS, shareStopAddressHandler } from "../safety/shareStopped.js";
 import { NEAR_DROPOFF, PICKUP_GEOFENCE, rideHandlers } from "../trips/ride.js";
 import { callHandlers } from "../calls/service.js";
 import { etaHandler, TRIP_ETA } from "../trips/eta.js";
@@ -39,13 +41,14 @@ export const HOUSEKEEPING_LANE_KINDS: readonly string[] = [...HOUSEKEEPING_KINDS
  * B1.6b: `parked` = a parked trip or safety timer runs once more, and parking any timer raises the alert naming it at once.
  * B1.7: housekeeping on its own `housekeepingLanes` loops (HOUSEKEEPING_LANES, default 1), never on the general lanes.
  */
-export function buildWorkerConfig(router: Router, o: { timerLanes: number; dispatchLanes: number; housekeepingLanes?: number; tripLanes?: number }, traffic?: Router): { handlers: Record<string, TimerHandler>; lanes: TimerLane[]; parked: Pick<TimerWorkerOptions, "restartOnce" | "onParked"> } {
+export function buildWorkerConfig(router: Router, o: { timerLanes: number; dispatchLanes: number; housekeepingLanes?: number; tripLanes?: number }, traffic?: Router, places: Places = new NoPlaces()): { handlers: Record<string, TimerHandler>; lanes: TimerLane[]; parked: Pick<TimerWorkerOptions, "restartOnce" | "onParked"> } {
   const handlers: Record<string, TimerHandler> = {
     ...maintenanceHandlers, ...dispatchHandlers, [RADAR_ZONE_REPEAT]: radarZoneRepeatHandler, ...rideHandlers, ...callHandlers, ...pricingHandlers,
     [ALERT_SWEEP]: alertSweepHandler, [MOVERA_SEND]: moveraSendHandler, [SUPPORT_CHORES]: supportChoresHandler,
   };
   handlers[TRIP_ETA] = etaHandler(router, traffic);
   handlers[RIDE_CHECK_SCAN] = rideCheckScanHandler(router);
+  handlers[SHARE_STOP_ADDRESS] = shareStopAddressHandler(places);
   const lanes = timerLanes({ dispatchKinds: [ROUND, WITHDRAW], tripKinds: [...TRIP_LANE_KINDS], timerLanes: o.timerLanes, dispatchLanes: o.dispatchLanes, housekeepingKinds: [...HOUSEKEEPING_LANE_KINDS], housekeepingLanes: o.housekeepingLanes ?? 1, tripLanes: o.tripLanes ?? 1 });
   return { handlers, lanes, parked: { restartOnce: RESTART_ONCE_KINDS, onParked: raiseParkedAlert } };
 }

@@ -463,6 +463,7 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     app.decorate("trafficRouter", trafficRoads ?? null);
     await quoteRoutes(app, { db, jwtSecret, router: roads, ...(trafficRoads ? { traffic: trafficRoads } : {}), ...(clock ? { clock } : {}) });
     const search = places ?? (env.GOOGLE_MAPS_API_KEY !== undefined ? new CachedPlaces(new GooglePlaces(env.GOOGLE_MAPS_API_KEY)) : new NoPlaces());
+    app.decorate("places", search); // the worker's own look-ups (main.ts)
     // Map cars on roads (owner 2026-12-10; docs/contract-notes/map-cars-roads.md): the road files of ROADS_DIR (checked
     // against data/roads/manifest.json) and the Google fallback (off unless a country's admin setting turns it on). A
     // missing or wrong road file is logged and leaves that area on the plain blur; the server starts all the same.
@@ -515,7 +516,7 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     await dispatchToolRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     await safetyRoutes(app, { db, jwtSecret, rideCheckAppMaxPerTrip: env.RIDE_CHECK_APP_MAX_PER_TRIP, ...(hub ? { hub } : {}), ...(clock ? { clock } : {}), ...(sosSms ? { sms: sosSms } : {}), warn: (data, message) => app.log.warn(data, message) });
     // v0.18.116 §94 (BQ-S10): the rider's live trip link and its two public reads (their own budget, per copy).
-    await shareRoutes(app, { db, jwtSecret, ...(env.SHARE_LINK_BASE ? { linkBase: env.SHARE_LINK_BASE } : {}), perAddressPerMinute: shareOf(SHARE_LIMITS.perAddressPerMinute, env.WEB_COPIES), perTokenPerMinute: shareOf(SHARE_LIMITS.perTokenPerMinute, env.WEB_COPIES), ...(clock ? { clock } : {}) });
+    await shareRoutes(app, { db, jwtSecret, ...(env.SHARE_LINK_BASE ? { linkBase: env.SHARE_LINK_BASE } : {}), ...(env.SHARE_MAP_KEY ? { mapKey: env.SHARE_MAP_KEY } : {}), perAddressPerMinute: shareOf(SHARE_LIMITS.perAddressPerMinute, env.WEB_COPIES), perTokenPerMinute: shareOf(SHARE_LIMITS.perTokenPerMinute, env.WEB_COPIES), ...(clock ? { clock } : {}) });
     await realDataRoutes(app, { db, jwtSecret, ...(hub ? { hub } : {}), ...(clock ? { clock } : {}) });
     await financeRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) }); // v0.18.153 P29 driver income year (DAC7)
     await invoiceRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) }); // v0.18.226 P1b ride invoices (contract.json#sellerDetails.invoice)

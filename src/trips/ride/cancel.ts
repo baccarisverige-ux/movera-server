@@ -2,6 +2,7 @@ import { afterBackToRequested, afterStartedTakeBack, lateStartedBooked } from ".
 import { BOOKED_LATE_REASON } from "../../reservations/takeBack.js";
 import { commissionOf } from "../../rules/commission.js";
 import { askUnexpectedEnd } from "../../safety/rideCheckServer.js";
+import { markSharesStopped } from "../../safety/shareStopped.js";
 import { sql } from "kysely";
 import { liveDocument } from "../../config/service.js";
 import type { Executor, Trx } from "../../db/db.js";
@@ -189,6 +190,7 @@ export async function driverCancel(trx: Trx, driverId: string, tripId: string, b
     await releaseDriver(trx, driverId, now);
     // v0.18.9 (contract.json#onTrip.rideCheck): ended on board far from the drop-off → "Is everything OK?" to both.
     await askUnexpectedEnd(trx, ended, now);
+    await markSharesStopped(trx, ended, now);
     return trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
   }
 

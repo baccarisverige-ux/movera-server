@@ -20,8 +20,8 @@ const LIVE = ["car", "dropoff", "eta", "phase", "pickup", "position", "refreshSe
 const STOPPED = ["address", "car", "dropoff", "pickup", "position", "refreshSeconds", "route", "state", "stoppedAt", "updatedAt"];
 /** Sergels torg to Medborgarplatsen by way of a point on the bridge. */
 const ROAD: At[] = [{ lat: 59.3326, lng: 18.0649 }, { lat: 59.3235, lng: 18.0715 }, { lat: 59.3143, lng: 18.0735 }];
-/** About 1.5 km short of the drop-off, on that road's side. */
-const MIDWAY: At = { lat: 59.3277, lng: 18.0685 };
+/** On that road, about 1 km from both ends. */
+const MIDWAY: At = { lat: 59.3237, lng: 18.0713 };
 
 let sim: Sim;
 let rider: Rider;
@@ -94,8 +94,8 @@ function behind(position: Json | null, car: At, text: string): void {
   const m = metres(position as unknown as At, car);
   expect(m).toBeGreaterThanOrEqual(100);
   expect(m).toBeLessThanOrEqual(200);
+  // The latitude alone (every road here runs north to south, so a spot behind may share the longitude).
   expect(text).not.toContain(String(car.lat));
-  expect(text).not.toContain(String(car.lng));
 }
 
 describe("shared trip page: a link made with showsRoute, while the ride is live", () => {
@@ -137,9 +137,11 @@ describe("shared trip page: a link made with showsRoute, while the ride is live"
     const { tripId, token } = await sharedTrip();
     await a.moveTo(PLACES.odenplan);
     await a.moveTo(PLACES.nearSergels);
+    await sim.advance(10);
     expect((await json(token)).body).toMatchObject({ step: "on_the_way", position: null, route: expect.any(String) });
     await drive(a, tripId, "arrived");
     expect((await json(token)).body).toMatchObject({ step: "at_pickup", position: null, eta: null });
+    await sim.advance(10);
     await drive(a, tripId, "rider_onboard");
     expect((await json(token)).body).toMatchObject({ step: "on_trip", position: null });
     const html = (await page(token)).body;
@@ -455,7 +457,7 @@ describe("shared trip page: the page itself", () => {
   it("no map key: no frame, no map data, and GET /share-map is 404 without a word to the map company", async () => {
     const { tripId, token } = await sharedTrip();
     await midway(tripId);
-    expect((await page(token)).body).not.toMatch(/share-map|data-map/);
+    expect((await page(token)).body.replace(/<(script|style)[\s\S]*?<\/\1>/g, "")).not.toMatch(/iframe|share-map|data-map/);
     const res = await read("/share-map");
     expect(res.statusCode).toBe(404);
     expect(res.headers["x-robots-tag"]).toBe("noindex, nofollow");
@@ -476,6 +478,8 @@ describe("shared trip page: the page itself", () => {
       const frame = await app.inject({ method: "GET", url: "/share-map" });
       expect(frame.statusCode).toBe(200);
       expect(frame.body).toContain(key);
+      // A key the map company refuses leaves the plain light area, never its error box.
+      expect(frame.body).toContain("window.gm_authFailure=function");
       for (const word of [token, tripId, "59.", "18.0"]) expect(frame.body).not.toContain(word);
       expect(frame.headers["referrer-policy"]).toBe("strict-origin");
       expect(frame.headers["cache-control"]).toBe("no-store");

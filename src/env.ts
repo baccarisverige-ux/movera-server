@@ -173,6 +173,11 @@ const schema = z.object({
    * link is <base>/s/<token>). Not a secret. Unset: the origin the request came to (this server's own address).
    */
   SHARE_LINK_BASE: z.string().url().optional(),
+  /**
+   * The map on the shared trip page (contract.json#shareTrip.ridePage.map): a Google BROWSER key locked to this server's
+   * address; phones read it, so never the server's own key. Unset: the page has a plain light area in place of the map.
+   */
+  SHARE_MAP_KEY: z.string().regex(/^[A-Za-z0-9_-]{10,100}$/).optional(),
   /** Where the admin panel lives; setup links point at its /setup-password page. */
   ADMIN_PANEL_URL: z.string().url().default("http://localhost:5173"),
   /**

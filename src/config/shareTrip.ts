@@ -19,6 +19,21 @@ export function shareTripOn(document: Doc | null | undefined): boolean {
   return typeof older === "boolean" ? older : DEFAULT_SHARE_TRIP_ON;
 }
 
+const RIDE_PAGE = (contract as unknown as { shareTrip: { maxHours: number; ridePage: { open: { lastViewMinutes: number; stopAddress: boolean } } } }).shareTrip;
+const own = (document: Doc | null | undefined, key: string): unknown => (isObject(document?.["shareTrip"]) ? (document["shareTrip"] as Doc)[key] : undefined);
+
+/** contract.json#shareTrip.ridePage.setting: how long an early end is shown on a shared page; 0 = never (the default). */
+export function shareLastViewMinutes(document: Doc | null | undefined): number {
+  const value = own(document, "lastViewMinutes");
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= RIDE_PAGE.maxHours * 60 ? value : RIDE_PAGE.ridePage.open.lastViewMinutes;
+}
+
+/** contract.json#shareTrip.ridePage.stopAddress: is the street address of an early end looked up and shown? Default no. */
+export function shareStopAddressOn(document: Doc | null | undefined): boolean {
+  const value = own(document, "stopAddress");
+  return typeof value === "boolean" ? value : RIDE_PAGE.ridePage.open.stopAddress;
+}
+
 /** GET /rider/config: always shareTrip { on }, and the same value as features.shareTrip (apps built before v0.18.116). */
 export function withShareTrip(document: Doc): Doc {
   const on = shareTripOn(document);

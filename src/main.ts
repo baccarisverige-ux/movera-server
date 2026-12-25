@@ -29,6 +29,7 @@ import { OutageRecorder, outageCopyId } from "./realtime/outages.js";
 import { OFFER_EVENTS_CHANNEL, TRIP_EVENTS_CHANNEL } from "./db/tripLog.js";
 import { LIVE_LOCATION_CHANNEL } from "./trips/liveLocation.js";
 import { setLeaveRouter } from "./reservations/service.js";
+import type { Places } from "./maps/places.js";
 import type { Router } from "./maps/routing.js";
 import { CONFIG_CHANNEL, cacheLiveDocumentsOn } from "./config/service.js";
 import { INCIDENT_EVENTS_CHANNEL } from "./safety/incidents.js";
@@ -153,7 +154,7 @@ if (db !== undefined) {
   const traffic = (app as unknown as { trafficRouter: Router | null }).trafficRouter;
   setLeaveRouter((app as unknown as { router: Router }).router);
   // Job 1 / stress H1 / B1.7: handlers and lanes (dispatch, trip GPS, general, housekeeping lanes) in jobs/workerConfig.ts.
-  const { handlers, lanes, parked } = buildWorkerConfig((app as unknown as { router: Router }).router, { timerLanes: env.TIMER_LANES, dispatchLanes: env.DISPATCH_LANES, housekeepingLanes: env.HOUSEKEEPING_LANES, tripLanes: env.TRIP_LANES }, traffic ?? undefined);
+  const { handlers, lanes, parked } = buildWorkerConfig((app as unknown as { router: Router }).router, { timerLanes: env.TIMER_LANES, dispatchLanes: env.DISPATCH_LANES, housekeepingLanes: env.HOUSEKEEPING_LANES, tripLanes: env.TRIP_LANES }, traffic ?? undefined, (app as unknown as { places: Places }).places);
   worker = new TimerWorker(db, { ...parked, handlers, logger: app.log, pollMs: 200, lanes });
   worker.start();
   // S7 0.16 (owner W2 Q120 part 2): a committed write of a timer that is due at once (a new search's first round, the

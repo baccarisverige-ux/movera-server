@@ -7,6 +7,7 @@ import { blockPair, dontMatchSettings } from "../../blockedPairs/service.js";
 import { applyPersonRules, hasBadWord, ratingRules } from "../../admin/reviewRules.js";
 import { checkTags } from "../../admin/ratings.js";
 import { askUnexpectedEnd } from "../../safety/rideCheckServer.js";
+import { markSharesStopped } from "../../safety/shareStopped.js";
 import { sql } from "kysely";
 import { contract } from "../../contract/contract.js";
 import { schemaProblem } from "../../contract/schemas.js";
@@ -63,6 +64,7 @@ export async function endEarly(trx: Trx, riderId: string, tripId: string, body: 
   if (ended.driver_id) await credit(trx, { driverId: ended.driver_id, tripId: ended.trip_id, kind: "adjustment", currency: ended.currency, amount: Number(ended.driver_adjustments_minor ?? 0) }, now);
   await settleDebt(trx, ended, debt, money.fare_minor, now);
   await releaseDriver(trx, trip.driver_id, now);
+  await markSharesStopped(trx, ended, now);
   return ended;
 }
 
@@ -291,6 +293,7 @@ export async function completeTrip(trx: Trx, who: { actor: "driver" | "admin"; s
   // v0.18.9 (contract.json#onTrip.rideCheck): the driver ended the trip far from the drop-off → "Is everything OK?" to both.
   if (who.actor === "driver") {
     await askUnexpectedEnd(trx, done, now);
+    await markSharesStopped(trx, done, now);
     return trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
   }
   return done;

@@ -62,8 +62,8 @@ const shownBehind = (text: string, position: Json | null, car: { lat: number; ln
   const metres = haversineKm(position as unknown as { lat: number; lng: number }, car) * 1000;
   expect(metres).toBeGreaterThanOrEqual(100);
   expect(metres).toBeLessThanOrEqual(200);
+  // The latitude alone (every road here runs north to south, so a spot behind may share the longitude).
   expect(text).not.toContain(String(car.lat));
-  expect(text).not.toContain(String(car.lng));
 };
 const ENDED = { state: "ended", reason: "share_ended" };
 
@@ -302,7 +302,7 @@ describe("S10 round 3: owner answers Q-A and Q-B (decisions/driver-g14.md, 19:32
     const near = { lat: 59.3179, lng: 18.0735 };
     await a.moveTo(near);
     await sim.advance(35);
-    const { body, html } = await hidden(token, near, "Ride in progress");
+    const { body, html } = await hidden(token, near, "Arriving");
     expect(body["phase"]).toBe("on_trip");
     expect(body["eta"]).toMatchObject({ target: "dropoff", minutes: expect.any(Number) });
     expect(html).toMatch(/Arriving in about \d+ min/);

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { authenticate } from "../auth/guard.js";
@@ -7,6 +7,7 @@ import { ApiError, notFound } from "../http/errors.js";
 import { runIdempotent } from "../http/idempotency.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
+import { MAP_FRAME_CSP, renderMapFrame } from "./shareMap.js";
 import { pageLanguage, renderSharePage, type SharePage } from "./sharePage.js";
 import { setShareHeaders } from "../http/shed.js";
 import { createShare, listShares, looksLikeToken, readShare, revokeShares, SHARE, shareKey, shareToken, type ShareItem } from "./tripShare.js";
@@ -23,6 +24,8 @@ export type ShareDeps = {
   jwtSecret: string;
   /** SHARE_LINK_BASE; unset = the origin the request came to. */
   linkBase?: string;
+  /** SHARE_MAP_KEY; unset = no map (a plain light area). */
+  mapKey?: string;
   /** This copy's public read budget per address and per link (app.ts gives each copy its share). */
   perAddressPerMinute: number;
   perTokenPerMinute: number;
@@ -31,7 +34,9 @@ export type ShareDeps = {
 
 const ID = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const MINUTE_MS = 60_000;
-const CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/** A page that renews itself also gets its one script (by nonce), its own address to ask and, with a map key, its own frame. */
+const csp = (nonce: string | null, map: boolean): string =>
+  `default-src 'none'; style-src 'unsafe-inline'; img-src 'self';${nonce === null ? "" : ` script-src 'nonce-${nonce}'; connect-src 'self';${map ? " frame-src 'self';" : ""}`} base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
 
 const keyOf = (request: FastifyRequest) => {
   const value = request.headers["idempotency-key"];
@@ -67,7 +72,7 @@ export async function shareRoutes(app: FastifyInstance, deps: ShareDeps): Promis
     const who = await authenticate(request, guard, ["rider"]);
     const tripId = tripParam(request);
     // The stored (replayed) answer has no url: it is made again from the link's id, here, on every answer.
-    const result = await runIdempotent<ShareItem>(deps.db, idem(request, who.subjectId), async (trx) => ({ status: 201, body: await createShare(trx, who.subjectId, tripId, key, now()) }));
+    const result = await runIdempotent<ShareItem>(deps.db, idem(request, who.subjectId), async (trx) => ({ status: 201, body: await createShare(trx, who.subjectId, tripId, key, now(), (request.body as { showsRoute?: unknown } | null | undefined)?.showsRoute === true) }));
     return reply.status(201).send({ ...result.body, url: urlOf(request, result.body.shareId) });
   });
   app.get(path, async (request) => {
@@ -106,30 +111,48 @@ export async function shareRoutes(app: FastifyInstance, deps: ShareDeps): Promis
     const token = tokenOf(request);
     const wait = overBudget(request, token);
     if (wait !== null) throw new ApiError("rate_limited", "Too many views of this link. Try again in a minute.", { reason: "share_too_many", retryAfterSeconds: wait });
-    const read = await readShare(deps.db, token, now());
+    const read = await readShare(deps.db, token, now(), key);
     if (read.state === "not_found") throw notFound("Link not found.", "share_not_found");
     if (read.state === "ended") return reply.status(410).send({ state: "ended", reason: "share_ended" });
-    // Live, or "searching" (no driver right now): each its own closed shape.
+    // Live, "searching" (no driver right now) or "stopped" (an early end): each its own closed shape.
     return read.view;
   });
 
   app.get("/s/:token", async (request, reply) => {
     publicHeaders(reply);
-    reply.header("Content-Security-Policy", CSP);
     reply.type("text/html; charset=utf-8");
     const accept = request.headers["accept-language"];
-    const send = (status: number, country: string | null, page: SharePage) => reply.status(status).send(renderSharePage(pageLanguage(accept, country), page));
+    const send = (status: number, country: string | null, page: SharePage) => {
+      const nonce = page.kind === "live" || page.kind === "searching" || page.kind === "stopped" ? randomBytes(16).toString("base64") : null;
+      const map = deps.mapKey !== undefined;
+      reply.header("Content-Security-Policy", csp(nonce, map));
+      return reply.status(status).send(renderSharePage(pageLanguage(accept, country), page, { nonce, map }));
+    };
     const token = tokenOf(request);
     const wait = overBudget(request, token);
     if (wait !== null) {
       reply.header("Retry-After", String(wait));
       return send(429, null, { kind: "too_many" });
     }
-    const read = await readShare(deps.db, token, now());
+    const read = await readShare(deps.db, token, now(), key);
     if (read.state === "not_found") return send(404, null, { kind: "not_found" });
     if (read.state === "ended") return send(410, read.country, { kind: "ended" });
     if (read.state === "searching") return send(200, read.country, { kind: "searching", refreshSeconds: read.view.refreshSeconds });
-    return send(200, read.country, { kind: "live", view: read.view, timeZone: read.timeZone });
+    if (read.state === "stopped") return send(200, read.country, { kind: "stopped", view: read.view, timeZone: read.timeZone });
+    return send(200, read.country, { kind: "live", view: read.view, step: read.step, done: read.done, timeZone: read.timeZone });
+  });
+
+  // The map's own frame (contract.json#shareTrip.ridePage.map): no trip data and no link in it or in its address.
+  app.get("/share-map", async (request, reply) => {
+    publicHeaders(reply);
+    const wait = perAddress(request.ip, now().getTime());
+    if (wait !== null) throw new ApiError("rate_limited", "Too many views. Try again in a minute.", { reason: "share_too_many", retryAfterSeconds: wait });
+    if (deps.mapKey === undefined) throw notFound("No map here.", "share_not_found");
+    const nonce = randomBytes(16).toString("base64");
+    // The map company is told this server's address, which its key is locked to, and nothing after it.
+    reply.header("Referrer-Policy", "strict-origin");
+    reply.header("Content-Security-Policy", MAP_FRAME_CSP(nonce));
+    return reply.type("text/html; charset=utf-8").send(renderMapFrame(deps.mapKey, nonce));
   });
 }
 

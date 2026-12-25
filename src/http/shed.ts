@@ -56,10 +56,10 @@ export const POLL_READ_ROUTES: ReadonlySet<string> = new Set(
  * messaging app's preview fetch) gives way before any signed-in route does. They are never in SAFETY_READ_ROUTES: a
  * contact's page may fail under load, SOS must not. Matched on the route pattern only (the path holds the link's token).
  */
-export const SHARE_READ_ROUTES: ReadonlySet<string> = new Set([`GET ${API_PREFIX}/share/:token`, "GET /s/:token"]);
+export const SHARE_READ_ROUTES: ReadonlySet<string> = new Set([`GET ${API_PREFIX}/share/:token`, "GET /s/:token", "GET /share-map"]);
 export const SHARE_SHED_AT = 0.5;
 /** The two share paths as sent (a path that matches no route, e.g. an over-long token, has no route pattern). */
-export const isSharePath = (url: string): boolean => url.startsWith("/s/") || url.startsWith(`${API_PREFIX}/share/`);
+export const isSharePath = (url: string): boolean => url.startsWith("/s/") || url.split("?")[0] === "/share-map" || url.startsWith(`${API_PREFIX}/share/`);
 /**
  * contract.json#shareTrip.public.headers (supervisor SF-4): EVERY answer of the share paths is never cached, never
  * indexed and sends no referrer: the handlers, the load-shed 503 below and the 404 of a path that matches no route.

@@ -225,6 +225,11 @@ export interface TripSharesTable {
   created_at: Timestamp;
   expires_at: Timestamp;
   revoked_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** Migration 0252 (contract.json#shareTrip.ridePage): the shared trip page. */
+  shows_route: Generated<boolean>;
+  stopped_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  stop_fix_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  stop_address: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface RatingsTable {
