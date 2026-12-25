@@ -35,6 +35,17 @@ export async function cardJobPays(ex: Executor, zoneId: string | null | undefine
   return (await sql<{ pays: boolean }>`SELECT ${cardJobPaysSql(sql`${zoneId}`)} AS pays`.execute(ex)).rows[0]!.pays;
 }
 
+/**
+ * SQL: the card job sends the payout `payoutId`: cardJobPaysSql in its own zone; one without a zone follows the zone its
+ * driver is in now, their first (bankPayouts.noZone). A driver without any zone: no, the payout waits.
+ */
+export const cardJobPaysPayoutSql = (payoutId: RawBuilder<unknown>) =>
+  sql<boolean>`EXISTS (SELECT 1 FROM payouts zp JOIN drivers zd ON zd.driver_id = zp.driver_id WHERE zp.payout_id = ${payoutId} AND ${cardJobPaysSql(sql`coalesce(zp.zone_id, zd.zone_ids[1])`)})`;
+
+export async function cardJobPaysPayout(ex: Executor, payoutId: string): Promise<boolean> {
+  return (await sql<{ pays: boolean }>`SELECT ${cardJobPaysPayoutSql(sql`${payoutId}`)} AS pays`.execute(ex)).rows[0]!.pays;
+}
+
 /** GET /driver/config: the mode that counts in the zone, also when the document is the country's standard. */
 export async function withBankDetailsMode(ex: Executor, document: Record<string, unknown>, zoneId: string): Promise<Record<string, unknown>> {
   return BANK_DETAILS_KEY in document ? { ...document, [BANK_DETAILS_KEY]: { mode: await zoneBankDetailsMode(ex, zoneId) } } : document;

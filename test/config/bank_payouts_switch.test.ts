@@ -242,15 +242,54 @@ describe("the country's Standard turns no zone on", () => {
     await database.db.deleteFrom("config_drafts").where("doc", "=", "driver_app_config").where("zone_id", "=", ZONE).execute();
     await database.db.updateTable("config_live").set({ document: JSON.stringify({ ...withSwitch(true), version: 1 }) }).where("doc", "=", "driver_app_config").where("zone_id", "=", STANDARD).execute();
   };
-  it("open question Q2, as built today: the Standard itself is saved and published with the value on, by a Super admin with a code", async () => {
+  /** The Standard's own live and saved value. */
+  const standard = async (live: boolean | undefined, draft: boolean | undefined = live) => {
     await store({ live: undefined });
-    await refused(() => call(app, "PUT", PATH, config, { expectedVersion: 1, country: "SE", document: { ...withSwitch(true), zoneId: STANDARD } }), 403, "super_admin_only");
+    await database.db.updateTable("config_live").set({ document: JSON.stringify({ ...withSwitch(live), zoneId: STANDARD, version: 1 }) }).where("doc", "=", "driver_app_config").where("zone_id", "=", STANDARD).execute();
+    await database.db.insertInto("config_drafts").values({ doc: "driver_app_config", zone_id: STANDARD, version: 5, document: JSON.stringify({ ...withSwitch(draft), zoneId: STANDARD }), updated_at: clock.now, updated_by: null }).execute();
+  };
+  const read = async () => ({
+    live: await database.db.selectFrom("config_live").select(["version", "document"]).where("doc", "=", "driver_app_config").where("zone_id", "=", STANDARD).executeTakeFirst(),
+    draft: await database.db.selectFrom("config_drafts").select(["version", "document"]).where("doc", "=", "driver_app_config").where("zone_id", "=", STANDARD).executeTakeFirst(),
+  });
+  const save = (who: Headers, on: boolean | undefined, more: Doc = {}) => call(app, "PUT", PATH, who, { expectedVersion: 5, country: "SE", document: { ...withSwitch(on), zoneId: STANDARD }, ...more });
+  const zoneOnly = async (run: () => ReturnType<typeof save>) => {
+    const before = await read();
+    await refused(run, 409, "bank_payouts_zone_only");
+    expect(await read()).toEqual(before);
+  };
+
+  it("the owner, 25 Dec: the Standard itself is never saved with the value on, by anyone", async () => {
+    await standard(undefined);
+    await zoneOnly(() => save(config, true));
+    await zoneOnly(() => save(owner, true));
+  });
+  it("a draft of the Standard that already holds it on is not published, also with a reason and a code", async () => {
+    await standard(undefined, true);
     const me = await enrolled();
-    const saved = await call(app, "PUT", PATH, me.headers, { expectedVersion: 1, country: "SE", document: { ...withSwitch(true), zoneId: STANDARD } });
+    await zoneOnly(() => call(app, "POST", `${PATH}/publish`, me.headers, { expectedVersion: 5, country: "SE", note: NOTE, totpCode: me.code() }));
+  });
+  it("an old version of the Standard with it on is not restored", async () => {
+    await standard(undefined);
+    await database.db.updateTable("config_live").set({ version: 3 }).where("doc", "=", "driver_app_config").where("zone_id", "=", STANDARD).execute();
+    await database.db.insertInto("config_history").values({ doc: "driver_app_config", zone_id: STANDARD, version: 2, document: JSON.stringify({ ...withSwitch(true), zoneId: STANDARD, version: 2 }), published_at: clock.now, published_by: null }).execute();
+    await zoneOnly(() => call(app, "POST", `${PATH}/restore`, owner, { expectedVersion: 3, country: "SE", version: 2 }));
+  });
+  it("other settings of the Standard are saved and published as before", async () => {
+    await standard(undefined);
+    const saved = await save(config, undefined);
     expect(saved.statusCode, saved.body).toBe(200);
-    const done = await call(app, "POST", `${PATH}/publish`, me.headers, { expectedVersion: (saved.json() as { version: number }).version, country: "SE", note: NOTE, totpCode: me.code() });
+    const done = await call(app, "POST", `${PATH}/publish`, config, { expectedVersion: 6, country: "SE" });
     expect(done.statusCode, done.body).toBe(200);
-    expect(valueOf((await stored()).live)).toBeUndefined();
+  });
+  it("a value that is on there from an older server is turned off by a Super admin, with a reason and a code", async () => {
+    await standard(true);
+    const me = await enrolled();
+    const saved = await save(me.headers, false);
+    expect(saved.statusCode, saved.body).toBe(200);
+    const done = await call(app, "POST", `${PATH}/publish`, me.headers, { expectedVersion: 6, country: "SE", note: NOTE, totpCode: me.code() });
+    expect(done.statusCode, done.body).toBe(200);
+    expect(((await read()).live!.document as Doc)["bankPayouts"]).toEqual({ on: false });
   });
   it("a zone's first own document starts without its value", async () => {
     await onStandard();

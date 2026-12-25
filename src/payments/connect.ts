@@ -13,7 +13,7 @@ import { CARD_JOB_LOCK, noteFailure, noteSuccess, notBackedOff, recordOp, stripe
 import type { StripeCardApi } from "./stripe.js";
 import "./cardSchema.js";
 import { baselineFromAccount, driverBankHoldView, driverPayable, noBankHoldSql, runningBankHold } from "./bankChange.js";
-import { cardJobPays, cardJobPaysSql } from "../config/bankDetailsMode.js";
+import { cardJobPays, cardJobPaysPayoutSql } from "../config/bankDetailsMode.js";
 import { companySendStopSql, companyStopAlerts, forgetNotSent, isCompanyMember, maybeSentSql, payoutPauseView, refuseCompanyMember, sentBefore } from "./companyStop.js";
 
 /**
@@ -30,12 +30,12 @@ import { companySendStopSql, companyStopAlerts, forgetNotSent, isCompanyMember, 
 
 /**
  * SQL: nothing NEW of the payout `payoutId` may be sent: the money is a company's (companyStop.ts), or the bank payouts
- * switch of the payout's zone is off (contract.json#bankPayouts.off; a payout without a zone has no switch that is on). It
+ * switch of the payout's zone is off (contract.json#bankPayouts.off; without a zone: the first zone of its driver now). It
  * waits as it is, also in a zone whose drivers type their bank (contract.json#driverBankDetails.beforeTyped.oneWayOnly: paid
  * by hand); a transfer that may already be at Stripe is still looked up and recorded (bankPayouts.inFlight).
  */
 const sendStopSql = (payoutId: RawBuilder<unknown>) =>
-  sql<boolean>`(${companySendStopSql(payoutId)} OR NOT EXISTS (SELECT 1 FROM payouts sp WHERE sp.payout_id = ${payoutId} AND ${cardJobPaysSql(sql.ref("sp.zone_id"))}))`;
+  sql<boolean>`(${companySendStopSql(payoutId)} OR NOT ${cardJobPaysPayoutSql(payoutId)})`;
 async function isSendStopped(ex: Executor, payoutId: string): Promise<boolean> {
   return (await sql<{ stop: boolean }>`SELECT ${sendStopSql(sql`${payoutId}`)} AS stop`.execute(ex)).rows[0]!.stop;
 }
@@ -52,7 +52,7 @@ async function homeOf(ex: Executor, driverId: string) {
 async function pendingPayouts(ex: Executor, driverId: string, currency?: string) {
   let q = ex
     .selectFrom("payouts")
-    .select(["payout_id", "driver_id", "zone_id", "currency", "amount_minor", "period_start"])
+    .select(["payout_id", "driver_id", "zone_id", "currency", "amount_minor", "period_start", cardJobPaysPayoutSql(sql.ref("payouts.payout_id")).as("job_pays")])
     .where("driver_id", "=", driverId)
     .where("status", "=", "pending")
     .where("amount_minor", ">", "0")
@@ -73,19 +73,22 @@ export async function driverPayoutAccount(trx: Executor, driverId: string, now: 
   const status: PayoutAccountStatus = account?.status ?? "none";
   const home = await homeOf(trx, driverId);
   const currency = home?.currency ?? "SEK";
-  const pending = (await pendingPayouts(trx, driverId, currency)).reduce((sum, p) => sum + Number(p.amount_minor), 0);
+  const payouts = await pendingPayouts(trx, driverId, currency);
   const unpaid = (await moveraBalanceOf(trx, driverId, currency)).moveraOwesYou.amountMinor;
   // Company stop (companyStop.ts): a company's driver with an account opened before is not paid on it: the money is kept.
   const paidHere = status === "active" && !(await isCompanyMember(trx, driverId));
   const next = paidHere ? await nextPayoutOf(trx, driverId, now) : null;
+  const nextOn = next !== null && (await cardJobPays(trx, next.zoneId));
+  // The whole waiting sum while they are not paid here or their payouts are paused, as before.
+  const waiting = next === null ? payouts.reduce((sum, p) => sum + Number(p.amount_minor), 0) + unpaid : await heldBySwitch(trx, payouts, account!.account_id, now);
   return {
     status,
     // v0.18.226 (payoutHold.bankChange.driverApp): DriverPayoutAccount.bankHold while a bank change pause runs.
     ...(await driverBankHoldView(trx, driverId, now)),
-    heldBalance: { amountMinor: next ? 0 : pending + unpaid, currency }, // also the waiting sum while paused
+    heldBalance: { amountMinor: waiting, currency }, // also the waiting sum while paused
     // Never a made-up date: null while the payouts are paused (by an admin, after leaving a company, a bank change).
     // v0.18.271 (contract.json#bankPayouts.driverView): null too while the zone of his next payout has the switch off, or is paid by hand (typed).
-    nextPayoutAt: next && (await cardJobPays(trx, next.zoneId)) ? next.nextPayoutAt : null,
+    nextPayoutAt: nextOn ? next!.nextPayoutAt : null,
     ...(await payoutPauseView(trx, driverId)),
   };
 }
@@ -401,6 +404,21 @@ async function payablePayouts(db: Db, now: Date): Promise<Map<string, PayablePay
     else by.set(r.currency, [r]);
   }
   return by;
+}
+
+/**
+ * The owner, 25 Dec 2026 (contract.json#bankPayouts.waitingSum): what the switch holds back of one driver's pending payouts
+ * (the oldest first): the amounts the run would send (planOf), each payout by its own zone. One Stripe already made is sent.
+ */
+async function heldBySwitch(ex: Executor, payouts: Awaited<ReturnType<typeof pendingPayouts>>, accountId: string, now: Date): Promise<number> {
+  let sum = 0;
+  let netted = 0;
+  for (const p of payouts) {
+    const { plan, sent } = await planOf(ex, { payoutId: p.payout_id, driverId: p.driver_id, zoneId: p.zone_id, currency: p.currency, accountId, gross: Number(p.amount_minor), periodStart: p.period_start }, now, netted);
+    netted += plan.netted;
+    if (!p.job_pays && !sent) sum += plan.amount;
+  }
+  return sum;
 }
 
 /** M22: the sum the run would really send of these payouts of ONE currency: the plans themselves (planOf), added up. */

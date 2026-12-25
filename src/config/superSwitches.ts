@@ -24,12 +24,19 @@ export type SuperSwitch = {
   name: string;
   publishOnly: string;
   action: string;
+  /** A value a country's Standard never gets, for every role (absent = none). */
+  standard?: { refused: (value: boolean | string) => boolean; reason: string; message: string };
 };
 const DOC: ConfigDoc = "driver_app_config";
 const SWITCHES: readonly SuperSwitch[] = [BANK_PAYOUTS_SWITCH, BANK_DETAILS_SWITCH];
 export const SUPER_SWITCH_KEYS: readonly string[] = SWITCHES.map((s) => s.key);
 const isObject = (value: unknown): value is Doc => value !== null && typeof value === "object" && !Array.isArray(value);
 const superOnly = (s: SuperSwitch) => new ApiError("forbidden", `Only a super admin can change ${s.name}.`, { reason: "super_admin_only" });
+
+/** A changed value the country's Standard never gets: refused for every role, before the role is looked at. */
+function refuseOnStandard(s: SuperSwitch, standard: boolean, next: unknown): void {
+  if (standard && s.standard?.refused(s.valueOf(next))) throw new ApiError("conflict", s.standard.message, { reason: s.standard.reason });
+}
 
 /** The document without the switches: a document copied into a zone never carries them (bankPayouts.copiedDocuments). */
 export function withoutSuperSwitches(doc: ConfigDoc, document: Doc): Doc {
@@ -54,12 +61,14 @@ export function superSwitchesRemoved(doc: ConfigDoc, sent: unknown, removeKeys: 
 }
 
 /** A draft save: a valid value, and only a Super admin stores another one than the stored value (bankPayouts.draftSave). */
-export function checkSuperSwitchesDraft(doc: ConfigDoc, stored: unknown, next: unknown, role: string | undefined): void {
+export function checkSuperSwitchesDraft(doc: ConfigDoc, stored: unknown, next: unknown, role: string | undefined, standard: boolean): void {
   if (doc !== DOC || !isObject(next)) return;
   for (const s of SWITCHES) {
     const part = next[s.key];
     if (part !== undefined && !(isObject(part) && s.valid(part))) throw badRequest(`The driver_app_config document is not valid: ${s.invalid}.`, "invalid_document");
-    if (s.valueOf(stored) !== s.valueOf(next) && role !== "super") throw superOnly(s);
+    if (s.valueOf(stored) === s.valueOf(next)) continue;
+    refuseOnStandard(s, standard, next);
+    if (role !== "super") throw superOnly(s);
   }
 }
 
@@ -67,16 +76,17 @@ export function checkSuperSwitchesDraft(doc: ConfigDoc, stored: unknown, next: u
  * A restore, or going back to the Standard, never changes a live value (bankPayouts.whoMayChange): they carry no code.
  * `next` null = the zone's own document goes away. A restored version that does not have the key keeps the live value.
  */
-export function refuseSuperSwitchChange(doc: ConfigDoc, live: unknown, next: Doc | null, role: string | undefined): void {
+export function refuseSuperSwitchChange(doc: ConfigDoc, live: unknown, next: Doc | null, role: string | undefined, standard: boolean): void {
   if (doc !== DOC) return;
   for (const s of SWITCHES) {
     if ((next !== null && !(s.key in next)) || s.valueOf(live) === s.valueOf(next)) continue;
+    refuseOnStandard(s, standard, next);
     if (role !== "super") throw superOnly(s);
     throw new ApiError("conflict", `Only a publish changes ${s.name}.`, { reason: s.publishOnly });
   }
 }
 
-export type SuperSwitchPublish = { zoneId: string; adminId: string; role: string | undefined; note: string | undefined; proof: SecondFactorProof | undefined };
+export type SuperSwitchPublish = { zoneId: string; standard: boolean; adminId: string; role: string | undefined; note: string | undefined; proof: SecondFactorProof | undefined };
 
 /**
  * The publish that makes another value live (bankPayouts.changeAtPublish): a Super admin, a reason, one fresh code (also when
@@ -86,6 +96,7 @@ export async function publishSuperSwitches(trx: Trx, doc: ConfigDoc, live: unkno
   if (doc !== DOC) return;
   const changed = SWITCHES.filter((s) => s.valueOf(live) !== s.valueOf(next));
   if (changed.length === 0) return;
+  for (const s of changed) refuseOnStandard(s, by.standard, next);
   if (by.role !== "super") throw superOnly(changed[0]!);
   const reason = (by.note ?? "").trim();
   if (reason.length < 3 || reason.length > 300) throw badRequest("Write a reason (3 to 300 characters).", "reason_required");

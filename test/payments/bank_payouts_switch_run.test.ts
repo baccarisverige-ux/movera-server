@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { CARD_JOB_LOCK, withRunLock } from "../../src/payments/cardOps.js";
 import { driverPayouts, driverPayoutWeek } from "../../src/admin/payouts.js";
 import { newId } from "../../src/ids.js";
 import { cardJobRun } from "../../src/jobs/cardSweep.js";
@@ -212,8 +213,9 @@ describe("the driver's payout day", () => {
     expect(await week()).toBe(true);
     const on = await driverPayoutAccount(db(), a.id, sim.clock.now);
     expect(on.nextPayoutAt).not.toBeNull();
-    // contract.json#bankPayouts.driverView: heldBalance unchanged, no pause reason.
-    expect({ ...off, nextPayoutAt: null }).toEqual({ ...on, nextPayoutAt: null });
+    // contract.json#bankPayouts.waitingSum: off, heldBalance is the waiting sum; no pause reason and nothing else changes.
+    expect([off.heldBalance, on.heldBalance]).toEqual([{ amountMinor: 5000, currency: "SEK" }, { amountMinor: 0, currency: "SEK" }]);
+    expect({ ...off, nextPayoutAt: null, heldBalance: null }).toEqual({ ...on, nextPayoutAt: null, heldBalance: null });
   });
 
   it("each unpaid payout by its own zone", async () => {
@@ -275,17 +277,114 @@ describe("by hand or automatic, never both", () => {
     expect((await refusal(id))[0]).toBe(409);
     expect(sentFor()).toEqual([id]);
   });
-  it.each(["made at Stripe, the answer lost", "not known to have reached Stripe"])("claimed (%s), then the zone goes off: Mark as paid is refused, before and after the job looked at it", async (how) => {
+  /** The zone is on, the card job claims the payout and Stripe does not answer ("made" = Stripe made the transfer), then the zone goes off. */
+  const claimed = async (how: "made" | "never made") => {
     await zone("Z001", true);
     const id = await payout(a, 5000);
-    if (how.startsWith("made")) loseAnswers = 1;
+    if (how === "made") loseAnswers = 1;
     else fake.state.transferOutages = 1;
     await transferRun(db(), sim.clock.now);
     await zone("Z001", false);
-    expect(await refusal(id)).toEqual([409, "paid_by_card_transfer"]);
+    await sim.advance(10 * 60);
+    return id;
+  };
+  const withReason = (id: string) => owner.post(`/admin/payouts/${id}/paid`, { reason: "paid by bank transfer" });
+  const answer = (res: { status: number; body: Record<string, unknown> }) => [res.status, res.body["reason"], res.body["details"]];
+  const claimOf = (id: string) => db().selectFrom("card_ops").select(["status", "result"]).where("op_key", "=", `card_payout:${id}`).executeTakeFirstOrThrow();
+
+  it.each([false, true])("claimed and made at Stripe, then the zone goes off (the job looked at it: %s): refused, also with a reason", async (looked) => {
+    const id = await claimed("made");
+    if (looked) await transferRun(db(), sim.clock.now);
+    expect((await withReason(id)).status).toBe(409);
     await transferRun(db(), later(10 * MIN));
-    expect((await refusal(id))[0]).toBe(409);
-    expect(atStripe.size).toBeLessThanOrEqual(1);
+    expect((await row(id)).paid_by).toBe("stripe_connect");
+    expect(atStripe.size).toBe(1);
+  });
+  it.each([false, true])("claimed but Stripe does not have it, zone off (the job looked at it: %s): by hand with a written reason, once, and never sent after", async (looked) => {
+    const id = await claimed("never made");
+    if (looked) await transferRun(db(), sim.clock.now);
+    expect(answer(await byHand(id))).toEqual([400, "reason_required", ["not_sent"]]);
+    expect((await row(id)).status).toBe("pending");
+    const res = await withReason(id);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect((await withReason(id)).status).toBe(409);
+    expect((await claimOf(id)).status).toBe("declined");
+    const { detail } = await db().selectFrom("admin_audit").select("detail").where("action", "=", "payout.paid").where("target_id", "=", id).executeTakeFirstOrThrow();
+    expect(detail).toMatchObject({ reason: "paid by bank transfer", closedTransfer: `card_payout:${id}` });
+    await zone("Z001", true);
+    await cardJobRun(db(), later(20 * MIN));
+    await cardJobRun(db(), later(9 * H));
+    expect(atStripe.size).toBe(0);
+    const paid = await row(id);
+    expect([paid.status, paid.paid_by === "stripe_connect"]).toEqual(["paid", false]);
+  });
+  it("the same payout while the driver's payouts are paused by an admin: Stripe is asked at the click, so it can be paid", async () => {
+    const id = await claimed("never made");
+    await db().updateTable("drivers").set({ payout_hold_at: sim.clock.now, payout_hold_reason: "check", payout_hold_by: "test" }).where("driver_id", "=", a.id).execute();
+    const res = await withReason(id);
+    await db().updateTable("drivers").set({ payout_hold_at: null, payout_hold_reason: null, payout_hold_by: null }).where("driver_id", "=", a.id).execute();
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  });
+  it("Stripe does not answer the question: refused, nothing changes", async () => {
+    const id = await claimed("never made");
+    const find = fake.card.findTransferByGroup;
+    fake.card.findTransferByGroup = async () => { throw new Error("stripe is down"); };
+    try {
+      expect(answer(await withReason(id)).slice(0, 2)).toEqual([409, "paid_by_card_transfer"]);
+    } finally {
+      fake.card.findTransferByGroup = find;
+    }
+    expect(await claimOf(id)).toEqual({ status: "pending", result: null });
+  });
+  it("the card job runs at the click: refused, and Stripe is not asked beside it", async () => {
+    const id = await claimed("never made");
+    let res: { status: number; body: Record<string, unknown> } | undefined;
+    await withRunLock(db(), CARD_JOB_LOCK, async () => {
+      res = await withReason(id);
+    });
+    expect(answer(res!).slice(0, 2)).toEqual([409, "card_job_running"]);
+    expect(await claimOf(id)).toEqual({ status: "pending", result: null });
+    expect((await withReason(id)).status).toBe(200);
+  });
+  it("while Stripe is asked the card job cannot send it: with the zone on again meanwhile, exactly one pays", async () => {
+    const id = await claimed("never made");
+    const find = fake.card.findTransferByGroup;
+    fake.card.findTransferByGroup = async (group) => {
+      const found = await find(group);
+      await zone("Z001", true);
+      loseAnswers = 1;
+      await cardJobRun(db(), later(1 * MIN));
+      await zone("Z001", false);
+      return found;
+    };
+    let status: number;
+    try {
+      status = (await withReason(id)).status;
+    } finally {
+      fake.card.findTransferByGroup = find;
+      loseAnswers = 0;
+    }
+    expect([status, atStripe.size]).toEqual([200, 0]);
+  });
+  it("the zone goes on again before the click: refused, the card job pays it", async () => {
+    const id = await claimed("never made");
+    await transferRun(db(), sim.clock.now);
+    await zone("Z001", true);
+    expect(answer(await withReason(id)).slice(0, 2)).toEqual([409, "paid_by_card_transfer"]);
+    await transferRun(db(), later(10 * MIN));
+    expect([(await row(id)).paid_by, atStripe.size]).toEqual(["stripe_connect", 1]);
+  });
+  it.each([0, 1, 2, 3, 4, 5])("such a payout paid by hand while the zone goes on and the card job runs, at the same moment (%s): exactly one pays", async (turn) => {
+    const id = await claimed("never made");
+    await transferRun(db(), sim.clock.now);
+    const steps = [() => withReason(id), () => zone("Z001", true).then(() => transferRun(db(), sim.clock.now)), () => transferRun(db(), sim.clock.now)];
+    const [hand] = turn % 2 === 0 ? await Promise.all(steps.map((run) => run())) : (await Promise.all(steps.reverse().map((run) => run()))).reverse();
+    await transferRun(db(), later(10 * MIN));
+    await transferRun(db(), later(9 * H));
+    const manual = (hand as { status: number }).status === 200;
+    expect(atStripe.size).toBe(manual ? 0 : 1);
+    const done = await row(id);
+    expect([done.status, done.paid_by === "stripe_connect"]).toEqual(["paid", !manual]);
   });
   it.each([0, 1, 2, 3, 4, 5])("Mark as paid while the zone goes on and the card job runs, at the same moment (%s): exactly one pays", async (turn) => {
     const id = await payout(a, 5000);
@@ -304,17 +403,157 @@ describe("by hand or automatic, never both", () => {
   });
 });
 
-/** Built the careful way while the owner decides; an answer that changes one of these turns that one test red. */
-describe("open questions, as built today", () => {
-  it("Q1: a payout without a zone waits, also when every zone is on", async () => {
+/** The owner, 25 Dec 2026. */
+describe("a payout without a zone follows the zone the driver is in now", () => {
+  const moveTo = (zoneIds: string[]) => db().updateTable("drivers").set({ zone_ids: zoneIds }).where("driver_id", "=", a.id).execute();
+  afterEach(() => moveTo(["Z001"]));
+
+  it("the driver's zone is on: sent; the driver moved to a zone that is off before the run: it waits", async () => {
     await zone("Z001", true);
     const id = await payout(a, 5000, null);
+    await moveTo(["Z002", "Z001"]);
     expect(await transferRun(db(), sim.clock.now)).toBe(0);
-    expect((await row(id)).status).toBe("pending");
-    expect(await alerts()).toEqual([]);
+    await moveTo(["Z001", "Z002"]);
+    expect(await transferRun(db(), later(10 * MIN))).toBe(1);
+    expect(sentFor()).toEqual([id]);
   });
-  it("Q3: money the switch holds back is not in heldBalance", async () => {
+  it("a payout with a zone keeps its own, wherever the driver is now", async () => {
+    await zone("Z002", true);
+    await payout(a, 5000, "Z001");
+    await moveTo(["Z002"]);
+    expect(await transferRun(db(), sim.clock.now)).toBe(0);
+  });
+  it("by hand: refused while the driver's zone is on, allowed while it is off", async () => {
+    const id = await payout(a, 5000, null);
+    await zone("Z001", true);
+    expect((await owner.post(`/admin/payouts/${id}/paid`, {})).body["reason"]).toBe("paid_by_card_transfer");
+    await zone("Z001", false);
+    expect((await owner.post(`/admin/payouts/${id}/paid`, {})).status).toBe(200);
+  });
+  it("its day is shown only while the driver's zone is on", async () => {
+    await payout(a, 5000, null);
+    const due = async () => ((await driverPayouts(db(), a.id, { limit: 1 }, sim.clock.now)).items as object[]).map((i) => "payoutDueLocal" in i);
+    expect(await due()).toEqual([false]);
+    await zone("Z001", true);
+    expect(await due()).toEqual([true]);
+  });
+  it("a driver with no zone at all: it waits, with every zone on, and staff see it in the payouts list", async () => {
+    await zone("Z001", true);
+    await zone("Z002", true);
+    const id = await payout(a, 5000, null);
+    await moveTo([]);
+    expect(await transferRun(db(), sim.clock.now)).toBe(0);
+    const list = await owner.get(`/admin/payouts?status=pending&driverId=${a.id}`);
+    expect((list.body["items"] as { payoutId: string; status: string }[]).map((p) => [p.payoutId, p.status])).toEqual([[id, "pending"]]);
+    expect((await driverPayoutAccount(db(), a.id, sim.clock.now)).heldBalance).toEqual({ amountMinor: 5000, currency: "SEK" });
+  });
+});
+
+describe("heldBalance: the sum the switch holds back", () => {
+  const held = async () => (await driverPayoutAccount(db(), a.id, sim.clock.now)).heldBalance.amountMinor;
+
+  it("zone off: the payouts that wait; the earnings of the running period, in no payout, are not in it; on: 0 as before", async () => {
     await payout(a, 5000);
-    expect((await driverPayoutAccount(db(), a.id, sim.clock.now)).heldBalance).toEqual({ amountMinor: 0, currency: "SEK" });
+    await db().insertInto("earnings_entries").values({ entry_id: newId("ern"), driver_id: a.id, trip_id: null, kind: "bonus", currency: "SEK", amount_minor: 700, at: sim.clock.now }).execute();
+    const before = await held();
+    await zone("Z001", true);
+    const on = await held();
+    await db().deleteFrom("earnings_entries").where("driver_id", "=", a.id).where("amount_minor", "=", "700" as never).execute();
+    expect([before, on]).toEqual([5000, 0]);
+  });
+  it("after what the driver owes from earlier periods, taken once over two payouts: the very sum that is sent when the zone goes on", async () => {
+    await payout(a, -1200);
+    await payout(a, 1000);
+    await payout(a, 5000);
+    const waits = await held();
+    await zone("Z001", true);
+    await transferRun(db(), sim.clock.now);
+    const sent = fake.ops("transfer").reduce((sum, t) => sum + Number(t["amountMinor"]), 0);
+    expect([waits, sent]).toEqual([4800, 4800]);
+  });
+  it("without a ride share that is held: the very sum that is sent", async () => {
+    const tripId = await insertTrip(db(), rider.id, { status: "completed", driverId: a.id });
+    await db().updateTable("trips").set({ card_available_on: later(30 * 24 * H) }).where("trip_id", "=", tripId).execute();
+    const id = await payout(a, 5000);
+    await db().insertInto("earnings_entries").values({ entry_id: newId("ern"), driver_id: a.id, trip_id: tripId, payout_id: id, kind: "trip", currency: "SEK", amount_minor: 2000, at: sim.clock.now } as never).execute();
+    const waits = await held();
+    await zone("Z001", true);
+    await transferRun(db(), sim.clock.now);
+    expect([waits, fake.ops("transfer").map((t) => t["amountMinor"])]).toEqual([3000, [3000]]);
+  });
+  it.each(["paused by an admin", "a company's driver"])("%s: the whole waiting sum as before, zone on or off", async (who) => {
+    await payout(a, -1200);
+    await payout(a, 5000);
+    const off = await db().transaction().execute(async (trx) => {
+      if (who.startsWith("paused")) await trx.updateTable("drivers").set({ payout_hold_at: sim.clock.now, payout_hold_reason: "check", payout_hold_by: "test" }).where("driver_id", "=", a.id).execute();
+      else {
+        const fleetId = newId("flt");
+        await trx.insertInto("fleets").values({ fleet_id: fleetId, name: "Test Taxi AB", owner_driver_id: b.id, org_number: "000000-0000", address: "Gatan 1", country: "SE", city_id: "stockholm", zone_id: "Z001", status: "approved", created_at: sim.clock.now, updated_at: sim.clock.now } as never).execute();
+        await trx.updateTable("drivers").set({ fleet_id: fleetId, fleet_linked_at: later(-400 * 24 * H) }).where("driver_id", "=", a.id).execute();
+      }
+      return (await driverPayoutAccount(trx, a.id, sim.clock.now)).heldBalance.amountMinor;
+    });
+    await zone("Z001", true);
+    const on = await held();
+    await db().updateTable("drivers").set({ payout_hold_at: null, payout_hold_reason: null, payout_hold_by: null, fleet_id: null, fleet_linked_at: null }).where("driver_id", "=", a.id).execute();
+    expect(off).toBe(5000);
+    expect(on).toBe(5000);
+  });
+  it("each payout by its own zone: only the one that waits counts", async () => {
+    await zone("Z001", true);
+    await payout(a, 1000, "Z001");
+    await payout(a, 300, "Z002");
+    expect(await held()).toBe(300);
+    await zone("Z001", false);
+    await zone("Z002", true);
+    expect(await held()).toBe(1000);
+  });
+  it("a driver without an active payout account: as before, all of it", async () => {
+    await db().updateTable("driver_payout_accounts").set({ status: "pending" }).where("driver_id", "=", a.id).execute();
+    await zone("Z001", true);
+    await payout(a, 5000);
+    expect(await held()).toBe(5000);
+  });
+});
+
+/** contract.json#driverBankDetails.beforeTyped.oneWayOnly: drivers who type their bank are paid by hand, also with the switch on. */
+describe("a zone whose drivers type their bank, the switch on: as a zone that is off", () => {
+  async function typed(zoneId: string) {
+    await zone(zoneId, true);
+    await db().updateTable("config_live").set({ document: JSON.stringify({ zoneId, bankPayouts: { on: true }, bankDetails: { mode: "typed" } }) }).where("doc", "=", "driver_app_config").where("zone_id", "=", zoneId).execute();
+  }
+  const paidByHand = (id: string, reason?: string) => owner.post(`/admin/payouts/${id}/paid`, reason ? { reason } : {});
+
+  it("heldBalance is the waiting sum, no day is shown and nothing is sent", async () => {
+    await typed("Z001");
+    await payout(a, 5000);
+    await payout(a, 700, null);
+    const view = await driverPayoutAccount(db(), a.id, sim.clock.now);
+    expect([view.heldBalance.amountMinor, view.nextPayoutAt]).toEqual([5700, null]);
+    const items = (await driverPayouts(db(), a.id, { limit: 5 }, sim.clock.now)).items as Array<Record<string, unknown>>;
+    expect(items.filter((i) => i["status"] === "pending").map((i) => "payoutDueLocal" in i)).toEqual([false, false]);
+    expect(await transferRun(db(), sim.clock.now)).toBe(0);
+  });
+  it("a payout without a zone: the driver's zone now is typed: by hand, once", async () => {
+    await typed("Z001");
+    const id = await payout(a, 5000, null);
+    expect((await paidByHand(id)).status).toBe(200);
+    await zone("Z001", true);
+    await cardJobRun(db(), later(10 * MIN));
+    expect(fake.ops("transfer")).toEqual([]);
+  });
+  it.each(["made", "never made"] as const)("claimed before the zone went typed, %s at Stripe: asked at the click, paid once", async (how) => {
+    await zone("Z001", true);
+    const id = await payout(a, 5000);
+    if (how === "made") loseAnswers = 1;
+    else fake.state.transferOutages = 1;
+    await transferRun(db(), sim.clock.now);
+    await typed("Z001");
+    await sim.advance(10 * 60);
+    if (how === "never made") expect((await paidByHand(id)).body["details"]).toEqual(["not_sent"]);
+    expect((await paidByHand(id, "paid by bank transfer")).status).toBe(how === "made" ? 409 : 200);
+    await zone("Z001", true);
+    await cardJobRun(db(), later(20 * MIN));
+    expect([(await row(id)).status, atStripe.size]).toEqual(["paid", how === "made" ? 1 : 0]);
   });
 });

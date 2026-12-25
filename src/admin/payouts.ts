@@ -17,7 +17,7 @@ import { notify } from "../notifications/service.js";
 import { ownLanguage, personCountry, pickNoticeLanguage } from "../notifications/noticeLanguage.js";
 import { moneyShown } from "../rules/money.js";
 import { payoutDetails, type PayoutDetails } from "./payoutDetails.js";
-import { cardJobPays } from "../config/bankDetailsMode.js";
+import { cardJobPays, cardJobPaysPayout } from "../config/bankDetailsMode.js";
 import { runningBankHold } from "../payments/bankChange.js";
 import { COMPANY_STOP_REASON, companyOfPayout, insideCompany, isCompanyMember, leftStaysOf, refuseCompanyPayout, splitCompanyOf } from "../payments/companyStop.js";
 
@@ -532,13 +532,15 @@ export async function nextPayoutOf(ex: Executor, driverId: string, now: Date): P
 
 /**
  * v0.18.300 (contract.json#bankPayouts.payoutDay): may a day be shown for a payout of `zoneId`? Not while the zone's bank payouts switch holds it back
- * for this driver: one with an ACTIVE payout account. Any other driver is paid by hand and keeps the day.
+ * for this driver: one with an ACTIVE payout account. Any other driver is paid by hand and keeps the day. No zone: the driver's
+ * first zone now.
  */
 async function payoutDayRule(ex: Executor, driverId: string): Promise<(zoneId: string | null) => Promise<boolean>> {
-  const account = await ex.selectFrom("driver_payout_accounts").select("status").where("driver_id", "=", driverId).executeTakeFirst();
+  const account = await ex.selectFrom("driver_payout_accounts as a").innerJoin("drivers as d", "d.driver_id", "a.driver_id").select(["a.status", sql<string | null>`d.zone_ids[1]`.as("first_zone")]).where("a.driver_id", "=", driverId).executeTakeFirst();
   if (account?.status !== "active") return async () => true;
   const known = new Map<string | null, boolean>();
-  return async (zoneId) => {
+  return async (own) => {
+    const zoneId = own ?? account.first_zone;
     if (!known.has(zoneId)) known.set(zoneId, await cardJobPays(ex, zoneId));
     return known.get(zoneId)!;
   };
@@ -642,12 +644,14 @@ export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string,
   // details ["company"]: the admin page asks how the company was paid, not about a transfer Stripe refused.
   const outside = Number(row.amount_minor) > 0 ? (splitCompany !== null ? await splitCompanyOf(trx, splitCompany) : await companyOfPayout(trx, row)) : null;
   if (outside && !body.reason) throw new ApiError("invalid_request", "This driver left a company with money earned there: write how the company was paid.", { reason: "reason_required", details: ["company"] });
-  const closedTransfer = await closeRefusedTransfer(trx, who, payoutId, body.reason, now, outside !== null);
-  // v0.18.300 (contract.json#bankPayouts.byHand; the owner: "manual or automatic"): while the zone's bank payouts switch is
-  // off the card job sends nothing for this payout, so an active account does not refuse the payment by hand. A transfer
-  // that was made or claimed still does. The payout is locked above, and the card job claims under the same lock: one pays.
-  // v0.18.281 (contract.json#driverBankDetails.beforeTyped.oneWayOnly): a zone whose drivers type their bank is paid by hand.
-  const accountPays = !outside && (await cardJobPays(trx, row.zone_id));
+  // v0.18.300 (contract.json#bankPayouts.byHand; the owner: "manual or automatic"): while the switch is off for this payout
+  // the card job sends nothing for it, so an active account does not refuse the payment by hand; and a transfer that was
+  // claimed but that Stripe does not have (askBeforePaidByHand) is closed with a reason. One that Stripe made still refuses.
+  // The payout is locked above, and the card job claims under the same lock: one pays.
+  // v0.18.281 (contract.json#driverBankDetails.beforeTyped.oneWayOnly): the same in a zone whose drivers type their bank.
+  const jobPays = await cardJobPaysPayout(trx, payoutId);
+  const closedTransfer = await closeRefusedTransfer(trx, who, payoutId, body.reason, now, outside !== null || !jobPays);
+  const accountPays = !outside && jobPays;
   if (!closedTransfer && (await cardPaysPayout(trx, payoutId, accountPays ? row.driver_id : null))) throw new ApiError("conflict", "This payout is paid by card transfer (Stripe Connect).", { reason: "paid_by_card_transfer" });
   await trx.updateTable("payouts").set({ status: "paid", paid_at: now, paid_by: who.subjectId, ...(body.note ? { note: body.note } : {}) }).where("payout_id", "=", payoutId).execute();
   // v0.18.95 BQ-M26 (payoutSummary.frozenWhenPaid): the numbers at this moment are the payout's numbers from now on.
@@ -746,16 +750,19 @@ export async function payoutSentNotice(trx: Trx, row: { payout_id: string; drive
 }
 
 /**
- * Fable security H1: the payout's Connect transfer was refused by Stripe (op pending, refusals > 0, nothing sent): with
+ * Fable security H1: the payout's Connect transfer was refused by Stripe (op pending, refusals > 0) and Stripe,
+ * asked at this click, has none (askBeforePaidByHand: the claim's result): with
  * a reason it is closed (status declined, who and why kept) and its key returned; without one, 400 reason_required. Not
- * refused (or being sent right now): null, and the usual paid_by_card_transfer rule applies.
- * `outside` (the company was paid): also a claim that only waits, which Stripe was asked about and does not have.
+ * refused, no answer, or being sent right now: null, and the usual paid_by_card_transfer rule applies.
+ * `notSentToo` (the company was paid, or bank payouts are off for it): also a claim that only waits, which Stripe was asked
+ * about and does not have; without a reason that one says details ["not_sent"].
  */
-async function closeRefusedTransfer(trx: Trx, who: Principal, payoutId: string, reason: string | undefined, now: Date, outside = false): Promise<string | null> {
+async function closeRefusedTransfer(trx: Trx, who: Principal, payoutId: string, reason: string | undefined, now: Date, notSentToo = false): Promise<string | null> {
   const key = `card_payout:${payoutId}`;
   const op = await trx.selectFrom("card_ops").select(["status", "refusals", "lease_until", "result"]).where("op_key", "=", key).forUpdate().executeTakeFirst();
-  if (!op || op.status !== "pending" || !(op.refusals || (outside && op.result !== null)) || (op.lease_until && op.lease_until > now)) return null;
+  if (!op || op.status !== "pending" || op.result === null || !(op.refusals || notSentToo) || (op.lease_until && op.lease_until > now)) return null;
   if (await trx.selectFrom("card_transfers").select("payout_id").where("payout_id", "=", payoutId).executeTakeFirst()) return null;
+  if (!reason && !op.refusals) throw new ApiError("invalid_request", "Stripe has no transfer for this payout: give the reason you mark it paid (how it was paid).", { reason: "reason_required", details: ["not_sent"] });
   if (!reason) throw badRequest("Stripe refused this payout's transfer: give the reason you mark it paid (how it was paid).", "reason_required");
   // Fable re-check: never beside a card job run (it may be sending this transfer's next try): the card job's own lock,
   // for this transaction only. Taken elsewhere = 409 card_job_running and nothing is closed.

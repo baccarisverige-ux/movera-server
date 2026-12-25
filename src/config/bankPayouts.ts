@@ -28,4 +28,6 @@ export const BANK_PAYOUTS_SWITCH: SuperSwitch = {
   name: "bank payouts to drivers",
   publishOnly: "bank_payouts_publish_only",
   action: "payout.bank_payouts_switch",
+  // A country's Standard is never turned on (bankPayouts.standardRefused). Turning an old value off stays possible.
+  standard: { refused: (value) => value === true, reason: "bank_payouts_zone_only", message: "Bank payouts to drivers are switched on or off in each zone, not in the country's Standard." },
 };
