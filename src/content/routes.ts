@@ -15,7 +15,8 @@ import { unacceptedLegalCountries } from "../legal/service.js";
 /**
  * Contract v0.10.0 §19 (owner Content answers 2026-10-28, contract.json#content): the admin's Content page publishes
  * texts per place and zone (one admin, audited, history and rollback), the apps read their places, and a legal item
- * published with reaccept blocks booking (rider) and going online (driver) until it is accepted.
+ * published with reaccept blocks booking (rider) and going online (driver) until it is accepted. Since v0.18.296 the
+ * reaccept switch is retired: publish refuses it and a rollback restores without it; items already stored keep it.
  */
 
 export type ContentDeps = { db: Db; jwtSecret: string; defaultZoneId: string; clock?: () => Date };
@@ -156,6 +157,9 @@ function checkZone(who: Principal, zoneId: string): void {
 function validate(slot: string, body: z.infer<typeof PublishBody>, now: Date): void {
   if (body.expiresAt !== undefined && new Date(body.expiresAt).getTime() <= now.getTime()) throw badRequest("expiresAt must be in the future.", "expires_in_past");
   if (body.reaccept !== undefined && slot !== LEGAL) throw badRequest("reaccept is for the legal place only.", "reaccept_not_legal");
+  // W1-20 (v0.18.296, contract.json#content.reacceptRetired): terms are accepted per country (legal.accept). A zone text can no
+  // longer ask: the apps keep one accepted number for all zones, so a second armed zone could shut a person out for good.
+  if (body.reaccept === true) throw badRequest("Zone texts can no longer ask users to accept again. Use the country's legal texts.", "reaccept_retired");
   if (body.versions !== undefined && slot !== APP_VERSIONS) throw badRequest("versions are for the app-versions place only.", "versions_not_app_versions");
   if (slot === APP_VERSIONS && body.versions === undefined) throw badRequest("Give the rider and driver app versions.", "versions_required");
   if (body.versions) {
@@ -215,7 +219,7 @@ export async function contentRoutes(app: FastifyInstance, deps: ContentDeps): Pr
         const fields: Fields = { title: body.title, text: body.text, image: body.image ?? null, expires_at: body.expiresAt ? new Date(body.expiresAt) : null, reaccept: body.reaccept ?? null, versions: body.versions ?? null };
         items.push(await writeVersion(trx, slot, zoneId, fields, who.subjectId, now(), null));
       }
-      await audit(trx, { adminId: who.subjectId, action: "content.publish", targetType: "content", targetId: slot, zoneId: zoneIds.length === 1 ? zoneIds[0]! : null, detail: { zones: items.map((i) => ({ zoneId: i.zone_id, version: i.version })), title: body.title, ...(body.reaccept ? { reaccept: true } : {}) }, at: now() });
+      await audit(trx, { adminId: who.subjectId, action: "content.publish", targetType: "content", targetId: slot, zoneId: zoneIds.length === 1 ? zoneIds[0]! : null, detail: { zones: items.map((i) => ({ zoneId: i.zone_id, version: i.version })), title: body.title }, at: now() });
       return { status: 200, body: { items: items.map(contentView) } };
     });
     return outcome.body;
@@ -231,7 +235,9 @@ export async function contentRoutes(app: FastifyInstance, deps: ContentDeps): Pr
       await getZone(trx, body.zoneId);
       const old = (await trx.selectFrom("content_items").selectAll().where("slot", "=", slot).where("zone_id", "=", body.zoneId).where("version", "=", body.version).executeTakeFirst()) as unknown as Row | undefined;
       if (!old) throw new ApiError("not_found", "No such version.", { reason: "content_version_not_found" });
-      const row = await writeVersion(trx, slot, body.zoneId, { title: old.title, text: old.text, image: old.image, expires_at: old.expires_at, reaccept: old.reaccept, versions: old.versions }, who.subjectId, now(), old.version);
+      // W1-20: a restored text never asks for acceptance again, also when the old version did.
+      const reaccept = old.reaccept === null ? null : false;
+      const row = await writeVersion(trx, slot, body.zoneId, { title: old.title, text: old.text, image: old.image, expires_at: old.expires_at, reaccept, versions: old.versions }, who.subjectId, now(), old.version);
       await audit(trx, { adminId: who.subjectId, action: "content.rollback", targetType: "content", targetId: slot, zoneId: body.zoneId, detail: { restoredFrom: old.version, version: row.version }, at: now() });
       return { status: 200, body: contentView(row) };
     });
