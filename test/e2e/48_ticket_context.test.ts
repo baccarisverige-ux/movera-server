@@ -298,7 +298,7 @@ describe("0.18.306: what others reported about a person", () => {
   const kinds = (p: Json) => (p["reports"]["items"] as Json[] | undefined ?? []).map((x) => x["kind"]).sort();
 
   it("the driver: the rider's ticket, safety case, need help, low rating and block, each with who, the ride and the words", async () => {
-    const d = (await ok(reports(agent, ticketId)))["driver"];
+    const d = (await ok(reports(owner, ticketId)))["driver"];
     expect(kinds(d)).toEqual(["block", "low_rating", "need_help", "ride_dispute", "safety_case"]);
     expect(d["reports"]["count"]).toBe(5);
     const by = (kind: string) => (d["reports"]["items"] as Json[]).find((x) => x["kind"] === kind)!;
@@ -309,7 +309,7 @@ describe("0.18.306: what others reported about a person", () => {
   });
 
   it("a report about another person never shows, nor what the person reported", async () => {
-    const mine = (await ok(reports(agent, ticketId)))["rider"];
+    const mine = (await ok(reports(owner, ticketId)))["rider"];
     expect(mine["reports"]).toEqual({ state: "none" });
     expect(JSON.stringify(mine)).not.toContain("Olle");
     const olle = (await ok(reports(agent, noRide)))["rider"];
@@ -432,9 +432,70 @@ describe("0.18.306: the safety part (SOS, Ride Check) of the ride, for who holds
     await shown(ops, mine);
   });
 
-  it("question 4, the reports about a person: the safety kinds are listed for who may open the conversation, also from another ride", async () => {
-    // driverTicket is about otherTrip and free; the safety case and the ride check are of tripId.
-    const items = (await ok(reports(colleague, driverTicket)))["driver"]["reports"]["items"] as Json[];
-    expect(items.filter((x) => ["safety_case", "need_help"].includes(x["kind"] as string)).map((x) => [x["kind"], x["tripId"]]).sort()).toEqual([["need_help", tripId], ["safety_case", tripId]]);
+  describe("question 4, the safety kinds in the reports about a person, also from another ride", () => {
+    const SAFETY = ["safety_ticket", "safety_case", "need_help"];
+    let about: string;
+    const driverReports = async (who: Admin) => {
+      await sim.advance(1);
+      return (await ok(reports(who, about)))["driver"]["reports"] as Json;
+    };
+    const safetyLines = (p: Json) => (p["items"] as Json[]).filter((x) => SAFETY.includes(x["kind"] as string)).map((x) => [x["kind"], x["tripId"]]).sort();
+    const ALL = () => [["need_help", tripId], ["safety_case", tripId], ["safety_ticket", tripId]];
+    const loggedReports = async (who: Admin) => ((await logs("support.ticket_reports_viewed")).filter((r) => r.admin_id === who.id && r.target_id === about).at(-1)!.detail as { parts: string[] }).parts;
+
+    beforeAll(async () => {
+      await write(rider, "safety", "He drove through a red light.", tripId);
+      // The conversation is about otherTrip; every safety line is of tripId.
+      about = await write(driver, "lost_item", "I found a bag.", otherTrip);
+    });
+
+    it("free: left out for support staff, not counted, and the answer says that this kind is not shown; a Super admin and a role with incidents.read see them", async () => {
+      const seen = await driverReports(holder);
+      expect(safetyLines(seen)).toEqual([]);
+      expect(seen["safetyHidden"]).toBe(true);
+      expect(seen["count"]).toBe((seen["items"] as Json[]).length);
+      expect((seen["items"] as Json[]).map((x) => x["kind"])).toEqual(expect.arrayContaining(["ride_dispute", "low_rating", "block"]));
+      expect(JSON.stringify(seen)).not.toMatch(/red light|inc_ctx1/);
+      expect(await loggedReports(holder)).toEqual(["rider", "driver"]);
+      for (const who of [owner, ops]) {
+        const all = await driverReports(who);
+        expect(safetyLines(all)).toEqual(ALL());
+        expect("safetyHidden" in all).toBe(false);
+        expect(all["count"]).toBe((seen["count"] as number) + 3);
+        expect(await loggedReports(who)).toEqual(["rider", "driver", "reports.safety"]);
+      }
+    });
+
+    it("the mark says only that the kind is not shown, never that there is one: the same for a person without any", async () => {
+      await sim.advance(1);
+      const r = (await ok(reports(holder, about)))["rider"]["reports"] as Json;
+      expect(r["safetyHidden"]).toBe(true);
+      expect((r["items"] as Json[]).map((x) => x["kind"])).toEqual(["low_rating"]);
+      expect((await ok(reports(holder, ticketId)))["rider"]["reports"]).toEqual({ state: "present", count: 0, items: [], safetyHidden: true });
+      // A safety case outside his zones is not told either.
+      await sim.db.updateTable("trips").set({ zone_id: "Z999" }).where("trip_id", "=", tripId).execute();
+      try {
+        const lines = await driverReports(holder);
+        expect(lines["outsideZones"]).toBe(true); // his other reports on that ride
+        await sim.db.updateTable("blocked_pairs").set({ blocked_by: "driver" }).where("trip_id", "=", tripId).execute();
+        await sim.db.updateTable("ratings").set({ stars: 5 }).where("trip_id", "=", tripId).where("rater", "=", "rider").execute();
+        await sim.db.updateTable("support_tickets").set({ category: "payment" }).where("trip_id", "=", tripId).where("category", "=", "ride_dispute").execute();
+        expect("outsideZones" in (await driverReports(holder))).toBe(false);
+      } finally {
+        await sim.db.updateTable("trips").set({ zone_id: "Z001" }).where("trip_id", "=", tripId).execute();
+        await sim.db.updateTable("blocked_pairs").set({ blocked_by: "rider" }).where("trip_id", "=", tripId).execute();
+        await sim.db.updateTable("ratings").set({ stars: 2 }).where("trip_id", "=", tripId).where("rater", "=", "rider").execute();
+        await sim.db.updateTable("support_tickets").set({ category: "ride_dispute" }).where("ticket_id", "=", ticketId).execute();
+      }
+    });
+
+    it("the holder sees them; ended: a Super admin, not who held it", async () => {
+      expect((await holder.post(`/admin/tickets/${about}/claim`, {})).status).toBe(200);
+      expect(safetyLines(await driverReports(holder))).toEqual(ALL());
+      expect(await loggedReports(holder)).toEqual(["rider", "driver", "reports.safety"]);
+      expect((await holder.post(`/admin/tickets/${about}/solve`, {})).status).toBe(200);
+      expect(safetyLines(await driverReports(holder))).toEqual([]);
+      expect(safetyLines(await driverReports(owner))).toEqual(ALL());
+    });
   });
 });
