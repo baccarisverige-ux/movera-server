@@ -99,6 +99,8 @@ const DESK_BODIES = {
   topic: z.object({ category: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/) }),
   waiting: z.object({ waiting: z.boolean() }),
   solve: z.object({ note: z.string().max(2000).optional() }),
+  // v0.18.317 (contract.json#supportDesk.note)
+  note: z.object({ note: staffText(2000) }),
   // v0.18.231 (contract.json#supportDesk.finish)
   finish: z.object({ text: staffText(5000).optional() }).strict(),
   reopen: z.object({ reason: REASON }),

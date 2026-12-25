@@ -404,6 +404,12 @@ export async function solve(trx: Trx, who: Principal, row: Row, note: string | u
   await audit(trx, { adminId: who.subjectId, action: "ticket.solve", targetType: "ticket", targetId: row.ticket_id, zoneId: row.zone_id, detail: { before: row.status, ...(note ? { note } : {}) }, at: now });
 }
 
+/** v0.18.317 (contract.json#supportDesk.note): a private note, as solve's: only in the audit log. The ticket itself is not written. */
+export async function saveNote(trx: Trx, who: Principal, row: Row, note: string, now: Date) {
+  if (row.status === "closed") throw new ApiError("invalid_transition", "This ticket is closed.", { reason: "ticket_closed" });
+  await audit(trx, { adminId: who.subjectId, action: "ticket.note", targetType: "ticket", targetId: row.ticket_id, zoneId: row.zone_id, detail: { note }, at: now });
+}
+
 /** v0.18.231 (contract.json#supportDesk.finish): the end of a conversation; the caller has sent the answer, if any. */
 export async function finish(trx: Trx, who: Principal, row: Row, answered: boolean, now: Date) {
   await trx.updateTable("support_tickets").set({ status: "resolved", solved_by: who.subjectId, solved_at: now, ...CLAIM_OVER, updated_at: now }).where("ticket_id", "=", row.ticket_id).execute();

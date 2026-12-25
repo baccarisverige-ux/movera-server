@@ -415,11 +415,11 @@ async function afterCommand(ex: Executor, who: Principal, ticketId: string, now:
   const staff = await staffOf(ex, [row]);
   const extra = (await desk.deskExtras(ex, [row], now, staff)).get(ticketId)!;
   if (!mayOpen(who, row, staff.get(ticketId))) return staffView(who, row, staff, { extra });
-  const { history, endedBy } = await historyOf(ex, row);
-  return staffView(who, row, staff, { messages: await messagesOf(ex, ticketId), extra: { ...extra, history, ...("endedBy" in extra ? { endedBy: row.solved_at ? extra["endedBy"] : endedBy } : {}) } });
+  const { history, endedBy, notes } = await historyOf(ex, row);
+  return staffView(who, row, staff, { messages: await messagesOf(ex, ticketId), extra: { ...extra, history, notes, ...("endedBy" in extra ? { endedBy: row.solved_at ? extra["endedBy"] : endedBy } : {}) } });
 }
 
-/** v0.18.15: Admin › Support claim | assign | topic | waiting | solve | reopen | case (contract.json#supportDesk.adminCommands). */
+/** v0.18.15: Admin › Support claim | assign | topic | waiting | solve | note | reopen | case (contract.json#supportDesk.adminCommands). */
 export type DeskCommand =
   | { verb: "claim" }
   | { verb: "leave" }
@@ -427,6 +427,7 @@ export type DeskCommand =
   | { verb: "topic"; category: string }
   | { verb: "waiting"; waiting: boolean }
   | { verb: "solve"; note?: string | undefined }
+  | { verb: "note"; note: string }
   | { verb: "finish"; text?: string | undefined }
   | { verb: "reopen"; reason: string }
   | { verb: "case"; reason: string };
@@ -459,6 +460,7 @@ export async function adminDeskCommand(trx: Trx, who: Principal, ticketId: strin
     case "topic": await desk.setTopic(trx, who, r, command.category, now); break;
     case "waiting": await desk.setWaiting(trx, who, r, command.waiting, now); break;
     case "solve": await desk.solve(trx, who, r, command.note, now); break;
+    case "note": await desk.saveNote(trx, who, r, command.note, now); break;
     // v0.18.202 (moveraSend.reopen): an open or pending movera ticket: nothing to do.
     case "reopen":
       if (row.origin === "movera" && (row.status === "open" || row.status === "pending")) break;
