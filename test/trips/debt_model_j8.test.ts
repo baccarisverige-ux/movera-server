@@ -87,8 +87,6 @@ beforeEach(async () => {
   await database.db.updateTable("trips").set({ status: "cancelled_by_admin" }).where("status", "not in", ["completed", "cancelled_by_admin", "cancelled_by_rider", "cancelled_by_driver", "no_show", "expired"]).execute();
   await database.db.deleteFrom("timers").execute();
   await database.db.deleteFrom("offers").execute();
-  // The offers are wiped above, so the cancels too: a cancel whose offer is gone is a state the server never makes.
-  await database.db.deleteFrom("driver_cancels").execute();
   // Every entry first (a payout run of a test links entries to its payout), then the payouts.
   await database.db.deleteFrom("earnings_entries").execute();
   await database.db.deleteFrom("payouts").execute();
