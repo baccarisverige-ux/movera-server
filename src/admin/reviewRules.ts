@@ -33,11 +33,15 @@ export async function reviewRulesOf(ex: Executor, country: string | null): Promi
   return { ...defaultReviewRules(c), ...(row.doc as object), country: c, updatedAt: row.updated_at.toISOString(), ...(row.updated_by ? { updatedBy: row.updated_by } : {}) };
 }
 
+/** Super admin, or an admin with a zone in that country (a person without a country: Super admins only). */
+async function requireCountry(ex: Executor, who: Principal, country: string | null): Promise<void> {
+  if (who.zones.includes("*")) return;
+  const hit = country !== null && who.zones.length ? await ex.selectFrom("zones").select("zone_id").where("country", "=", country).where("zone_id", "in", who.zones).executeTakeFirst() : undefined;
+  if (!hit) throw new ApiError("forbidden", "This country is outside your scope.", { reason: "zone_out_of_scope" });
+}
+
 export async function saveReviewRules(trx: Trx, who: Principal, body: Omit<ReviewRules, "warningText"> & { warningText?: ReviewRules["warningText"] | undefined }, now: Date): Promise<ReviewRules> {
-  if (!who.zones.includes("*")) {
-    const hit = who.zones.length ? await trx.selectFrom("zones").select("zone_id").where("country", "=", body.country).where("zone_id", "in", who.zones).executeTakeFirst() : undefined;
-    if (!hit) throw new ApiError("forbidden", "This country is outside your scope.", { reason: "zone_out_of_scope" });
-  }
+  await requireCountry(trx, who, body.country);
   const { warn, review } = body;
   if (warn.on && review.on && review.below > warn.below) throw badRequest("Review must be below the warning line.", "invalid_body");
   const warningText = body.warningText ?? (await reviewRulesOf(trx, body.country)).warningText;
@@ -132,6 +136,8 @@ export async function reviewQueue(ex: Executor, who: Principal) {
 export async function reviewDone(trx: Trx, who: Principal, person: { who: "driver" | "rider"; personId: string }, note: string, now: Date) {
   const row = await trx.selectFrom("review_people").selectAll().where("who", "=", person.who).where("person_id", "=", person.personId).where("queued", "=", true).forUpdate().executeTakeFirst();
   if (!row) throw notFound("Not on the review list.", "not_in_review");
+  // The same country rule as the list (reviewQueue).
+  await requireCountry(trx, who, row.country);
   await trx.updateTable("review_people").set({ queued: false }).where("who", "=", person.who).where("person_id", "=", person.personId).execute();
   await audit(trx, { adminId: who.subjectId, action: "reviews.done", targetType: person.who, targetId: person.personId, detail: { note, level: row.level }, at: now });
   return reviewQueue(trx, who);

@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { authenticate, authenticateAdmin, type Principal } from "../auth/guard.js";
+import { adminCoversZone, authenticate, authenticateAdmin, type Principal } from "../auth/guard.js";
 import type { Db } from "../db/db.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { API_PREFIX } from "../http/prefix.js";
@@ -57,6 +57,8 @@ export async function airportRoutes(app: FastifyInstance, deps: AirportDeps): Pr
   app.put(`${API_PREFIX}/admin/airports/:airportId`, async (request) => {
     const who = await authenticateAdmin(request, guard, "zones.edit");
     const { airportId } = parseBody(Param, request.params);
+    // An airport's id is its zone's id (contract.json#airportPickup.airport). Scope first, then the body.
+    if (!adminCoversZone(who, airportId)) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
     const problem = schemaProblem("AirportPickupUpdate", request.body);
     if (problem !== null) throw badRequest(`The airport is not valid: ${problem}.`, "airport_document_invalid");
     const body = request.body as Omit<AirportPickup, "airportId" | "code" | "version" | "updatedAt"> & { expectedVersion: number };
