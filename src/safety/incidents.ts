@@ -77,31 +77,23 @@ async function latestFixes(ex: Executor, driverIds: (string | null)[]) {
 /** Contract 0.18.295 (contract.json#caseDriver): who drives, and the ride's own car. No phone (reveal-contacts, Q41). */
 type CaseDriver = { name: string; car?: string; plate?: string };
 type KeptCar = { make?: string; model?: string; color?: string; plate?: string };
+type CaseFacts = { name: string; vehicle: KeptCar | null } | null;
 
 /**
- * The driver of each of these cases that has a ride with a driver, in one question. The car is the one the ride kept at
- * accept; a ride that is with another driver now gives no car. An erased driver, or one with no name, is left out.
+ * The driver of a case that has a ride with a driver, read in the same statement as the case itself (both by their key).
+ * The car is the one the ride kept at accept; a ride that is with another driver now gives no car. An erased driver: null.
  */
-async function caseDrivers(ex: Executor, rows: readonly Pick<IncidentRow, "incident_id" | "trip_id" | "driver_id">[]): Promise<Map<string, CaseDriver>> {
-  const ids = rows.filter((r) => r.trip_id !== null && r.driver_id !== null).map((r) => r.incident_id);
-  const out = new Map<string, CaseDriver>();
-  if (ids.length === 0) return out;
-  const found = await ex
-    .selectFrom("incidents as i")
-    .innerJoin("trips as t", "t.trip_id", "i.trip_id")
-    .innerJoin("drivers as d", "d.driver_id", "i.driver_id")
-    .select(["i.incident_id", "i.driver_id", "t.driver_id as ride_driver", "t.driver_summary", "d.first_name", "d.last_name"])
-    .where("i.incident_id", "in", ids)
-    .where("d.erased_at", "is", null)
-    .execute();
-  for (const r of found) {
-    const name = `${r.first_name} ${r.last_name}`.trim();
-    if (name === "") continue;
-    const kept = r.ride_driver === r.driver_id ? (r.driver_summary as { vehicle?: KeptCar } | null)?.vehicle : undefined;
-    const car = [[kept?.make, kept?.model].filter(Boolean).join(" "), kept?.color].filter(Boolean).join(", ");
-    out.set(r.incident_id, { name, ...(car ? { car } : {}), ...(kept?.plate ? { plate: kept.plate } : {}) });
-  }
-  return out;
+const caseFacts = sql<CaseFacts>`(SELECT json_build_object('name', concat_ws(' ', d.first_name, d.last_name), 'vehicle', CASE WHEN t.driver_id = d.driver_id THEN t.driver_summary->'vehicle' END)
+  FROM trips t, drivers d WHERE t.trip_id = incidents.trip_id AND d.driver_id = incidents.driver_id AND d.erased_at IS NULL)`;
+
+/** The view with its driver; none for no driver, an erased one or one with no name. */
+function withDriver(view: Record<string, unknown>, facts: CaseFacts): Record<string, unknown> {
+  const name = facts?.name.trim();
+  if (!name) return view;
+  const kept = facts?.vehicle;
+  const car = [[kept?.make, kept?.model].filter(Boolean).join(" "), kept?.color].filter(Boolean).join(", ");
+  const driver: CaseDriver = { name, ...(car ? { car } : {}), ...(kept?.plate ? { plate: kept.plate } : {}) };
+  return { ...view, driver };
 }
 
 /** contract Incident. `driverPosition` is the car's live position when given, else the one kept at opening. */
@@ -302,9 +294,9 @@ function checkZone(who: Principal, row: IncidentRow) {
  * escalation every signed-in admin hears them.
  */
 async function adminView(ex: Executor, row: IncidentRow): Promise<Record<string, unknown>> {
-  return withDriver(incidentView(row, await latestFix(ex, row.driver_id)), (await caseDrivers(ex, [row])).get(row.incident_id));
+  const found = await ex.selectFrom("incidents").select(caseFacts.as("facts")).where("incident_id", "=", row.incident_id).executeTakeFirst();
+  return withDriver(incidentView(row, await latestFix(ex, row.driver_id)), found?.facts ?? null);
 }
-const withDriver = (view: Record<string, unknown>, driver: CaseDriver | undefined): Record<string, unknown> => (driver ? { ...view, driver } : view);
 
 export async function adminIncident(ex: Executor, who: Principal, incidentId: string) {
   const row = await ex.selectFrom("incidents").selectAll().where("incident_id", "=", incidentId).executeTakeFirst();
@@ -386,14 +378,13 @@ export async function listIncidents(ex: Executor, who: Principal, input: Inciden
     const c = readCursor(input.cursor);
     q = q.where(sql<boolean>`(opened_at, incident_id) < (${c.at}, ${c.id})`);
   }
-  const reading = q.orderBy("opened_at", "desc").orderBy("incident_id", "desc").limit(input.limit + 1).execute();
+  const reading = q.select(caseFacts.as("facts")).orderBy("opened_at", "desc").orderBy("incident_id", "desc").limit(input.limit + 1).execute();
   // The page asked first; the count follows it (L78-S, listTotal.ts).
   const counting = firstPageTotal(ex, filtered, input);
   const rows = await reading;
   const page = rows.slice(0, input.limit);
   const fixes = await latestFixes(ex, page.map((r) => r.driver_id));
-  const drivers = await caseDrivers(ex, page);
-  const items = page.map((r) => withDriver(incidentView(r, r.driver_id ? fixes.get(r.driver_id) : undefined), drivers.get(r.incident_id)));
+  const items = page.map((r) => withDriver(incidentView(r, r.driver_id ? fixes.get(r.driver_id) : undefined), r.facts));
   const last = page[page.length - 1];
   return withTotal({ items, nextCursor: rows.length > input.limit && last ? cursorOf(last.opened_at, last.incident_id) : null }, await totalAfterPage(counting));
 }
