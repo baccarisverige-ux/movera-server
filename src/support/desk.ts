@@ -1,3 +1,4 @@
+import { countryTimeZone } from "../admin/payouts.js";
 import { sql } from "kysely";
 import { contract } from "../contract/contract.js";
 import type { Principal } from "../auth/guard.js";
@@ -227,8 +228,9 @@ async function personsOf(ex: Executor, rows: readonly DeskRow[], now: Date): Pro
 
 export async function deskExtras(ex: Executor, rows: readonly DeskRow[], now: Date, staff: ReadonlyMap<string, Staff>): Promise<Map<string, Record<string, unknown>>> {
   const zoneIds = [...new Set(rows.map((r) => r.zone_id).filter((z): z is string => Boolean(z)))];
-  const zones = zoneIds.length ? await ex.selectFrom("zones").select(["zone_id", "country"]).where("zone_id", "in", zoneIds).execute() : [];
+  const zones = zoneIds.length ? await ex.selectFrom("zones").select(["zone_id", "country", "time_zone"]).where("zone_id", "in", zoneIds).execute() : [];
   const countryOf = new Map(zones.map((z) => [z.zone_id, z.country as string | null]));
+  const clockOf = new Map(zones.map((z) => [z.zone_id, z.time_zone]));
   // Plan job 19: a ticket without a zone has its own country's time limits.
   const limitsCountry = (r: DeskRow) => (r.zone_id ? countryOf.get(r.zone_id) : null) ?? r.country ?? SUPPORT_FALLBACK_COUNTRY;
   const settings = new Map<string, SupportSettings>();
@@ -247,8 +249,11 @@ export async function deskExtras(ex: Executor, rows: readonly DeskRow[], now: Da
     // v0.18.188 (contract.json#deletionFollowUp.deadline): only account_deletion tickets carry the follow-up deadline.
     const followUpDue = r.category === DELETION_CATEGORY ? new Date(r.created_at.getTime() + s.deletionFollowUpDays * 86_400_000) : null;
     const person = personOf(r);
+    // 0.18.317 (contract.json#supportDesk.timeZone): the Support role may not read the zones, so the clock comes along.
+    const timeZone = (r.zone_id ? clockOf.get(r.zone_id) : null) ?? countryTimeZone(limitsCountry(r));
     const before = (staff.get(r.ticket_id)?.had ?? []).filter((a) => a !== r.assigned_admin_id).map((a) => nameOf.get(a)).filter((n): n is string => Boolean(n));
     out.set(r.ticket_id, {
+      ...(timeZone ? { timeZone } : {}),
       // v0.18.231 (contract.json#supportDesk.adminState).
       ...(person === "erased" ? { personErased: true } : person ? { person } : {}),
       ...(r.assigned_admin_id && r.taken_at ? { takenAt: r.taken_at.toISOString() } : {}),

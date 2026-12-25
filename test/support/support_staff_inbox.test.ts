@@ -263,8 +263,8 @@ describe("on each row", () => {
     await ticket("t2", { last: 2, trip: booked });
     await ticket("t3", { last: 3 });
     const rows = (await list("?order=newest"))["items"] as Json[];
-    expect(rows[0]!["trip"]).toEqual({ tripId: live, startsAt: ago(300).toISOString(), zoneId: "Z001" });
-    expect(rows[1]!["trip"]).toEqual({ tripId: booked, startsAt: ago(120).toISOString(), zoneId: "Z001" });
+    expect(rows[0]!["trip"]).toEqual({ tripId: live, startsAt: ago(300).toISOString(), zoneId: "Z001", timeZone: "Europe/Stockholm" });
+    expect(rows[1]!["trip"]).toEqual({ tripId: booked, startsAt: ago(120).toISOString(), zoneId: "Z001", timeZone: "Europe/Stockholm" });
     expect(rows[2]).not.toHaveProperty("trip");
     expect(ids(await list(`?tripId=${live}`))).toEqual(["t1"]);
   });

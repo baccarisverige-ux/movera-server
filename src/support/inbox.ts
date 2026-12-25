@@ -37,12 +37,12 @@ export async function lastWordsOf(ex: Executor, ticketIds: readonly string[]): P
   return new Map(rows.map((r) => [r.ticket_id, { ...r, unanswered: Number(r.unanswered) }]));
 }
 
-/** The ride of each ticket that has one: its booked time, or for a ride at once the time it was ordered; its zone. */
-export async function ridesOf(ex: Executor, tripIds: readonly (string | null)[]): Promise<Map<string, { tripId: string; startsAt: string; zoneId?: string }>> {
+/** The ride of each ticket that has one: its booked time, or for a ride at once the time it was ordered; its zone and that zone's clock (0.18.317). */
+export async function ridesOf(ex: Executor, tripIds: readonly (string | null)[]): Promise<Map<string, { tripId: string; startsAt: string; zoneId?: string; timeZone?: string }>> {
   const ids = [...new Set(tripIds.filter((id): id is string => id !== null))];
   if (ids.length === 0) return new Map();
-  const rows = await ex.selectFrom("trips").select(["trip_id", "zone_id", "scheduled_at", "created_at"]).where("trip_id", "in", ids).execute();
-  return new Map(rows.map((r) => [r.trip_id, { tripId: r.trip_id, startsAt: new Date(r.scheduled_at ?? r.created_at).toISOString(), ...(r.zone_id ? { zoneId: r.zone_id } : {}) }]));
+  const rows = await ex.selectFrom("trips").leftJoin("zones", "zones.zone_id", "trips.zone_id").select(["trips.trip_id", "trips.zone_id", "zones.time_zone", "trips.scheduled_at", "trips.created_at"]).where("trips.trip_id", "in", ids).execute();
+  return new Map(rows.map((r) => [r.trip_id, { tripId: r.trip_id, startsAt: new Date(r.scheduled_at ?? r.created_at).toISOString(), ...(r.zone_id ? { zoneId: r.zone_id } : {}), ...(r.time_zone ? { timeZone: r.time_zone } : {}) }]));
 }
 
 // The query builder's row type does not matter here: only its FROM and WHERE are used.
