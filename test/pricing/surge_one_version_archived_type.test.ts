@@ -1,0 +1,59 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { fakeOsrm, PLACES, Sim, type Admin, type Json, type Rider } from "../e2e/harness.js";
+
+let sim: Sim;
+let osrm: Awaited<ReturnType<typeof fakeOsrm>>;
+let rider: Rider;
+let owner: Admin;
+
+beforeAll(async () => {
+  osrm = await fakeOsrm({ distance: 8000, duration: 1080 });
+  sim = await Sim.start({ osrmUrl: osrm.url });
+  rider = await sim.rider(0);
+  await sim.driver(1, PLACES.nearSergels);
+  owner = await sim.owner();
+});
+afterAll(async () => {
+  await sim.stop();
+  await osrm.close();
+});
+
+describe("an archived car type and Undo of a pricing publish", () => {
+  it("does not quote the archived car type", async () => {
+    const before = (await owner.get("/admin/config/pricing?zoneId=Z001")).body.document;
+    expect(before.categories.pet.enabled, "pet must be on before").toBe(true);
+    await sim.publish(owner, "pricing", "Z001", (doc) => ({ ...doc, categories: { ...doc["categories"], economy: { ...doc["categories"]["economy"], base: { amountMinor: 3100, currency: "SEK" } } } }));
+    const archived = await owner.post("/admin/categories/pet/archive", { reason: "test" });
+    expect(archived.status, JSON.stringify(archived.body)).toBe(200);
+    const history = (await owner.get("/admin/config/pricing/history?zoneId=Z001&limit=2")).body["items"] as Json[];
+    const [latest, previous] = history;
+    expect(previous!.document.categories.pet.enabled).toBe(true);
+    const undone = await owner.post("/admin/config/pricing/restore", { zoneId: "Z001", version: previous!.version, expectedVersion: latest!.version });
+    expect(undone.status, JSON.stringify(undone.body)).toBe(200);
+    const quotes = await rider.quote({});
+    expect(quotes.status, JSON.stringify(quotes.body)).toBe(200);
+    const ids = (quotes.body["quotes"] as Json[]).map((q) => q.categoryId);
+    expect(ids, "archived car type is quoted").not.toContain("pet");
+  });
+});
+
+describe("one surge change per zone at a time", () => {
+  it("two Starts with the same expectedVersion: only one is saved", async () => {
+    const start = sim.clock.now.toISOString();
+    const end = new Date(sim.clock.now.getTime() + 60 * 60_000).toISOString();
+    const flat = (m: number, v: number) => ({ expectedVersion: v, startAt: start, endAt: end, points: [{ atMin: 0, multiplier: m }, { atMin: 60, multiplier: m }] });
+    const results = await Promise.all([owner.put("/admin/zones/Z001/surge", flat(2, 0)), owner.put("/admin/zones/Z001/surge", flat(3, 0)), owner.put("/admin/zones/Z001/surge", flat(4, 0)), owner.put("/admin/zones/Z001/surge", flat(5, 0))]);
+    const statuses = results.map((r) => r.status);
+    const rows = await sim.db.selectFrom("surge_schedules").select(["version", "cap"]).where("zone_id", "=", "Z001").execute();
+    expect(statuses.filter((s) => s === 200).length, "more than one Start with the same expectedVersion was saved").toBe(1);
+    expect(rows.length).toBe(1);
+  });
+  it("Stop and Start at the same moment: not both 200", async () => {
+    const cur = (await owner.get("/admin/zones/Z001/surge")).body;
+    const v = cur.version as number;
+    const start = sim.clock.now.toISOString();
+    const end = new Date(sim.clock.now.getTime() + 60 * 60_000).toISOString();
+    const [stopRes, startRes] = await Promise.all([owner.post("/admin/zones/Z001/surge/end", { expectedVersion: v }), owner.put("/admin/zones/Z001/surge", { expectedVersion: v, startAt: start, endAt: end, points: [{ atMin: 0, multiplier: 2.5 }, { atMin: 60, multiplier: 2.5 }] })]);
+    expect([stopRes.status, startRes.status].filter((s) => s === 200).length, "Stop and Start both answered 200").toBe(1);
+  });
+});
