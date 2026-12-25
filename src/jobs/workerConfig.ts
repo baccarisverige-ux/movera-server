@@ -16,6 +16,7 @@ import { etaHandler, TRIP_ETA } from "../trips/eta.js";
 import type { Router } from "../maps/routing.js";
 import { MOVERA_SEND, moveraSendHandler } from "../support/moveraMessage.js";
 import { SUPPORT_CHORES, supportChoresHandler } from "../support/chores.js";
+import { SOS_SMS_LEFT, sosSmsLeftHandler } from "../safety/sosContactsSms.js";
 
 export { RESTART_ONCE_KINDS, LOUD_PARKED_KINDS } from "./parkedKinds.js";
 
@@ -43,6 +44,8 @@ export function buildWorkerConfig(router: Router, o: { timerLanes: number; dispa
   const handlers: Record<string, TimerHandler> = {
     ...maintenanceHandlers, ...dispatchHandlers, [RADAR_ZONE_REPEAT]: radarZoneRepeatHandler, ...rideHandlers, ...callHandlers, ...pricingHandlers,
     [ALERT_SWEEP]: alertSweepHandler, [MOVERA_SEND]: moveraSendHandler, [SUPPORT_CHORES]: supportChoresHandler,
+    // R1: on the general lanes, never behind housekeeping (a safety SMS).
+    [SOS_SMS_LEFT]: sosSmsLeftHandler,
   };
   handlers[TRIP_ETA] = etaHandler(router, traffic);
   handlers[RIDE_CHECK_SCAN] = rideCheckScanHandler(router);
