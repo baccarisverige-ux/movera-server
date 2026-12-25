@@ -186,6 +186,7 @@ describe("W1-14: a driver whose booked ride goes back is free", () => {
   const doors: Record<string, (d: Driver, tripId: string, expectedVersion: number) => Promise<{ status: number; body: Json }>> = {
     "his give-back": (d, tripId) => d.post(`/driver/reservations/${tripId}/release`, { reasonCode: "scheduled_other" }),
     "the admin's unassign": (_d, tripId, expectedVersion) => owner.post(`/admin/trips/${tripId}/reservation/unassign`, { expectedVersion, reason: "Test" }),
+    "the admin's reassign": (_d, tripId, expectedVersion) => owner.tripCommand(tripId, "reassign", { expectedVersion, reasonCode: "admin_operational", note: "Test" }),
   };
   for (const [name, door] of Object.entries(doors)) {
     it(`${name}: his current trip`, async () => {
