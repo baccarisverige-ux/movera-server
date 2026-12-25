@@ -562,7 +562,8 @@ async function payoutForAdmin(ex: Executor, who: Principal, payoutId: string, lo
   if (lock) q = q.forUpdate("payouts");
   const row = await q.executeTakeFirst();
   if (row === undefined) throw notFound("No such payout.", "payout_not_found");
-  if (row.zone_id && !adminCoversZone(who, row.zone_id)) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
+  // The list's rule (listPayouts): a payout without a zone is a Super admin's of all zones.
+  if (zonesOf(who) && (!row.zone_id || !adminCoversZone(who, row.zone_id))) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
   return row as PayoutRow;
 }
 
@@ -574,8 +575,9 @@ export async function createPayout(trx: Trx, who: Principal, body: { driverId: s
   if (typedTo.getTime() > now.getTime()) throw badRequest("A payout can only cover time that has passed.", "range_in_future");
   const driver = await trx.selectFrom("drivers").select(["driver_id", "zone_ids"]).where("driver_id", "=", body.driverId).forUpdate().executeTakeFirst();
   if (driver === undefined) throw notFound("No such driver.", "driver_not_found");
+  // The list's rule, as payoutForAdmin.
   const zone = driver.zone_ids[0];
-  if (zone && !adminCoversZone(who, zone)) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
+  if (zonesOf(who) && (!zone || !adminCoversZone(who, zone))) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
   // A driver paused because they left a company: the payout covers only the time in it (companyStop.ts).
   const { from, to } = await insideCompany(trx, body.driverId, typedFrom, typedTo);
   // v0.18.13 (audit M1): one payout per currency; the answer is the first, every one is in the audit.
