@@ -1,3 +1,4 @@
+import { sql } from "kysely";
 import type { Executor, Trx } from "../db/db.js";
 import { liveDocument } from "../config/service.js";
 import { contract } from "../contract/contract.js";
@@ -63,10 +64,23 @@ export async function removePair(trx: Trx, pairId: string, adminId: string, now:
   return row ? pairView(row) : null;
 }
 
-export async function listPairs(ex: Executor, filter: { riderId?: string | undefined; driverId?: string | undefined }) {
+/**
+ * The newest 200 active pairs of a rider or driver, of the admin's `zones` ("all": every zone). The zone rule is part of
+ * the question, before the limit: a pair belongs to its trip's zone when that trip is there, else to the driver's zones
+ * (the same rule as pairCovered in routes.ts).
+ */
+export async function listPairs(ex: Executor, filter: { riderId?: string | undefined; driverId?: string | undefined }, zones: readonly string[] | "all") {
   let q = ex.selectFrom("blocked_pairs").selectAll().where("removed_at", "is", null);
   if (filter.riderId) q = q.where("rider_id", "=", filter.riderId);
   if (filter.driverId) q = q.where("driver_id", "=", filter.driverId);
+  if (zones !== "all") {
+    const mine = sql`${sql.val([...zones])}::text[]`;
+    // One look-up by primary key per pair; trips.zone_id is never null, so null here means "no such trip".
+    q = q.where(sql<boolean>`COALESCE(
+      (SELECT t.zone_id = ANY(${mine}) FROM trips t WHERE t.trip_id = blocked_pairs.trip_id),
+      (SELECT d.zone_ids && ${mine} FROM drivers d WHERE d.driver_id = blocked_pairs.driver_id),
+      false)`);
+  }
   const rows = await q.orderBy("at", "desc").orderBy("pair_id", "desc").limit(200).execute();
   return { items: rows.map(pairView) };
 }

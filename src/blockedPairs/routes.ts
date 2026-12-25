@@ -8,6 +8,21 @@ import { runIdempotent } from "../http/idempotency.js";
 import { parseBody } from "../http/validate.js";
 import { audit } from "../admin/audit.js";
 import { blockPair, listPairs, removePair } from "./service.js";
+import type { Executor } from "../db/db.js";
+
+/**
+ * R7 (routes 48, 49; L's red test l_red_13_16_48_49): a blocked pair belongs to its trip's zone, or, without a trip, to
+ * the driver's zones. An admin lists and removes only the pairs of his own zones (a Super admin: all).
+ */
+async function pairCovered(ex: Executor, who: Principal, pair: { trip_id: string | null; driver_id: string }): Promise<boolean> {
+  if (who.zones.includes("*")) return true;
+  if (pair.trip_id !== null) {
+    const trip = await ex.selectFrom("trips").select("zone_id").where("trip_id", "=", pair.trip_id).executeTakeFirst();
+    if (trip) return adminCoversZone(who, trip.zone_id);
+  }
+  const driver = await ex.selectFrom("drivers").select("zone_ids").where("driver_id", "=", pair.driver_id).executeTakeFirst();
+  return (driver?.zone_ids ?? []).some((zoneId) => adminCoversZone(who, zoneId));
+}
 
 /** v0.18.43 §64 fix job 10 (contract.json#blockedPairs.admin / .undo): Admin › Trips › Block this pair; Support's undo. */
 const ID = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
@@ -49,6 +64,8 @@ export async function blockedPairRoutes(app: FastifyInstance, deps: BlockedPairD
     const { pairId } = parseBody(z.object({ pairId: ID }), request.params);
     await runIdempotent(deps.db, idem(request, who, {}), async (trx) => {
       const at = now();
+      const row = await trx.selectFrom("blocked_pairs").select(["trip_id", "driver_id"]).where("pair_id", "=", pairId).where("removed_at", "is", null).executeTakeFirst();
+      if (row && !(await pairCovered(trx, who, row))) throw new ApiError("forbidden", "This pair is outside your zones.", { reason: "zone_out_of_scope" });
       const pair = await removePair(trx, pairId, who.subjectId, at);
       if (!pair) throw new ApiError("not_found", "No such blocked pair.", { reason: "pair_not_found" });
       await audit(trx, { adminId: who.subjectId, action: "blocked_pair.remove", targetType: "rider", targetId: pair.riderId, detail: { pairId, driverId: pair.driverId }, at });
@@ -58,9 +75,9 @@ export async function blockedPairRoutes(app: FastifyInstance, deps: BlockedPairD
   });
 
   app.get(`${API_PREFIX}/admin/blocked-pairs`, async (request) => {
-    await authenticateAdmin(request, guard, "riders.read");
+    const who = await authenticateAdmin(request, guard, "riders.read");
     const q = parseBody(ListQuery, request.query);
     if (!q.riderId && !q.driverId) throw badRequest("Give riderId or driverId.", "person_missing");
-    return listPairs(deps.db, q);
+    return listPairs(deps.db, q, who.zones.includes("*") ? "all" : who.zones);
   });
 }
