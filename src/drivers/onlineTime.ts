@@ -1,5 +1,5 @@
 import { type RawBuilder, sql } from "kysely";
-import type { Executor, Trx } from "../db/db.js";
+import type { Trx } from "../db/db.js";
 
 /**
  * contract.json#driverOnlineTime (0.18.309): how long a driver was online, for GET /driver/earnings.
@@ -51,17 +51,13 @@ export async function closeQuarter(trx: Trx, driverId: string, facts: OnlineFact
 }
 
 /**
- * EarningsReport.onlineSeconds of [from, to): whole quarter hours only (never too high), the running one when the asked
- * time reaches now. Undefined when it began before the counting (the moment the migration ran).
+ * EarningsReport.onlineSeconds of [from, to), as one value inside the report's own statement (no query of its own): whole
+ * quarter hours only (never too high), the running one when the asked time reaches now. NULL when it began before the
+ * counting (the moment the migration ran).
  */
-export async function onlineSeconds(ex: Executor, driverId: string, from: Date, to: Date, now: Date): Promise<number | undefined> {
-  const row = (await sql<{ ms: string; known: boolean }>`
-    WITH q AS (
-      SELECT quarter, online_ms FROM driver_online_quarters WHERE driver_id = ${driverId} AND quarter >= ${from} AND quarter < ${to}
-      UNION ALL
-      SELECT online_quarter, online_ms FROM driver_locations WHERE driver_id = ${driverId} AND online_quarter >= ${from} AND online_quarter < ${to})
-    SELECT coalesce(sum(online_ms) FILTER (WHERE ${to >= now} OR quarter + interval '15 minutes' <= ${to}), 0) AS ms,
-           coalesce((SELECT applied_at <= ${from} FROM schema_migrations WHERE name = ${ONLINE_TIME_MIGRATION}), false) AS known
-      FROM q`.execute(ex)).rows[0]!;
-  return row.known ? Math.floor(Number(row.ms) / 1000) : undefined;
-}
+export const onlineSecondsSql = (driverId: string, from: Date, to: Date, now: Date) => sql<number | null>`
+  CASE WHEN EXISTS (SELECT 1 FROM schema_migrations WHERE name = ${ONLINE_TIME_MIGRATION} AND applied_at <= ${from}) THEN (
+    SELECT (coalesce(sum(q.online_ms) FILTER (WHERE ${to >= now} OR q.quarter + interval '15 minutes' <= ${to}), 0) / 1000)::int
+      FROM (SELECT quarter, online_ms FROM driver_online_quarters WHERE driver_id = ${driverId} AND quarter >= ${from} AND quarter < ${to}
+            UNION ALL
+            SELECT online_quarter, online_ms FROM driver_locations WHERE driver_id = ${driverId} AND online_quarter >= ${from} AND online_quarter < ${to}) q) END`;

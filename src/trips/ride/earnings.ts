@@ -1,6 +1,6 @@
 import { sql } from "kysely";
 import type { Executor } from "../../db/db.js";
-import { onlineSeconds } from "../../drivers/onlineTime.js";
+import { onlineSecondsSql } from "../../drivers/onlineTime.js";
 import { badRequest } from "../../http/errors.js";
 
 /* ---------------------------------------------------------------- earnings */
@@ -56,8 +56,11 @@ export async function driverEarnings(ex: Executor, driverId: string, input: { pe
            coalesce(r.rides_cancelled, 0) AS rides_cancelled, coalesce(r.rides_no_show, 0) AS rides_no_show
       FROM e FULL JOIN r USING (start)
      ORDER BY 1`.execute(ex);
-  // The other currencies he earned in over the same time (the app offers a switch: kr / €).
-  const others = await ex.selectFrom("earnings_entries").select("currency").distinct().where("driver_id", "=", driverId).where("at", ">=", from).where("at", "<", to).orderBy("currency").execute();
+  // The other currencies he earned in over the same time (the app offers a switch: kr / €), and in the same statement his
+  // online time in the whole asked time (contract.json#driverOnlineTime; absent when it began before the counting).
+  const { currencies, online } = (await sql<{ currencies: string[]; online: number | null }>`
+    SELECT ARRAY(SELECT DISTINCT currency FROM earnings_entries WHERE driver_id = ${driverId} AND at >= ${from} AND at < ${to}) AS currencies,
+           ${onlineSecondsSql(driverId, from, to, now)} AS online`.execute(ex)).rows[0]!;
   const money = (v: string | number) => ({ amountMinor: Number(v), currency: input.currency });
   const periods = [];
   for (const r of rows.rows) {
@@ -89,7 +92,5 @@ export async function driverEarnings(ex: Executor, driverId: string, input: { pe
       rideCounts: { completed: Number(r.rides_completed), cancelled: Number(r.rides_cancelled), noShow: Number(r.rides_no_show) },
     });
   }
-  // contract.json#driverOnlineTime: his online time in the whole asked time; absent when it began before the counting.
-  const online = await onlineSeconds(ex, driverId, from, to, now);
-  return { driverId, period: input.period, timeZone: tz, currency: input.currency, currencies: [...new Set([input.currency, ...others.map((o) => o.currency)])].sort(), periods, ...(online !== undefined ? { onlineSeconds: online } : {}) };
+  return { driverId, period: input.period, timeZone: tz, currency: input.currency, currencies: [...new Set([input.currency, ...currencies])].sort(), periods, ...(online !== null ? { onlineSeconds: online } : {}) };
 }
