@@ -19,6 +19,7 @@ const TO = "2026-11-09T00:00:00.000Z";
 
 const post = (url: string, headers: Record<string, string>, payload: object) => app.inject({ method: "POST", url: `/api/v1${url}`, headers: { ...headers, "content-type": "application/json", "idempotency-key": randomUUID() }, payload });
 const answer = (res: Awaited<ReturnType<typeof post>>) => [res.statusCode, res.json().code, res.json().reason];
+const read = (url: string, headers: Record<string, string>) => app.inject({ method: "GET", url: `/api/v1${url}`, headers });
 const create = (driverId: string, headers: Record<string, string>) => post("/admin/payouts", headers, { driverId, from: FROM, to: TO, approvalAware: true });
 /** What a refused action leaves as it was. */
 const state = async () => JSON.stringify([
@@ -27,13 +28,16 @@ const state = async () => JSON.stringify([
   await db().selectFrom("approvals").selectAll().orderBy("approval_id").execute(),
   await db().selectFrom("notifications").selectAll().execute(),
   await db().selectFrom("admin_audit").selectAll().execute(),
+  await db().selectFrom("payout_adjustments").selectAll().execute(),
+  await db().selectFrom("drivers").select(["driver_id", "payout_hold_at", "payout_hold_reason"]).orderBy("driver_id").execute(),
+  await db().selectFrom("card_alerts").selectAll().orderBy("alert_key").execute(),
 ]);
 
 let n = 0;
-async function driverWithMoney(zones: string[]): Promise<string> {
+async function driverWithMoney(zones: string[], amountMinor = 5000): Promise<string> {
   const id = await insertDriver(db());
   await db().updateTable("drivers").set({ zone_ids: zones, country: "SE" }).where("driver_id", "=", id).execute();
-  await db().insertInto("earnings_entries").values({ entry_id: `ern_nozone_${++n}`, driver_id: id, trip_id: null, kind: "bonus", currency: "SEK", amount_minor: 5000, gross_minor: null, commission_minor: null, cash_minor: 0, at: new Date("2026-11-04T10:00:00Z") } as never).execute();
+  await db().insertInto("earnings_entries").values({ entry_id: `ern_nozone_${++n}`, driver_id: id, trip_id: null, kind: "bonus", currency: "SEK", amount_minor: amountMinor, gross_minor: null, commission_minor: null, cash_minor: 0, at: new Date("2026-11-04T10:00:00Z") } as never).execute();
   return id;
 }
 
@@ -89,5 +93,75 @@ describe("POST /admin/payouts", () => {
   it("as before: a driver of the admin's zone gets his payout, one of another zone is refused", async () => {
     expect((await create(await driverWithMoney(["Z001"]), z001Admin)).statusCode).toBe(201);
     expect(answer(await create(await driverWithMoney(["Z002"]), z001Admin))).toEqual(REFUSED);
+  });
+});
+
+/** Each money action on one driver: what a Super admin of all zones may do, and an admin of some zones only for a driver of his zones. */
+const SEK = (amountMinor: number) => ({ amountMinor, currency: "SEK" });
+const ACTIONS: Record<string, { ok: number; prepare?: (id: string) => Promise<unknown>; run: (id: string, headers: Record<string, string>) => ReturnType<typeof post> }> = {
+  "pause payouts": { ok: 200, run: (id, h) => post(`/admin/drivers/${id}/payout-hold`, h, { held: true, reason: "test" }) },
+  "release payouts": { ok: 200, prepare: (id) => db().updateTable("drivers").set({ payout_hold_at: clock.now, payout_hold_reason: "test", payout_hold_by: "adm" }).where("driver_id", "=", id).execute(), run: (id, h) => post(`/admin/drivers/${id}/payout-hold`, h, { held: false, reason: "test" }) },
+  "add or take money": { ok: 201, run: (id, h) => post(`/admin/drivers/${id}/payout-adjustments`, h, { type: "bonus", amount: SEK(700), reason: "weekend", approvalAware: true }) },
+  "read the waiting money": { ok: 200, run: (id, h) => read(`/admin/drivers/${id}/payout-adjustments`, h) },
+  "driver paid Movera": { ok: 200, run: (id, h) => post(`/admin/drivers/${id}/paid-movera`, h, { expectedOwed: SEK(5000), amount: SEK(1000), reason: "bank" }) },
+};
+describe("money on one driver", () => {
+  for (const [name, action] of Object.entries(ACTIONS)) {
+    it(`${name}: a driver without a zone is a Super admin's of all zones; the admin's own zone and another zone as before`, async () => {
+      const [none, mine, other] = [await driverWithMoney([], -5000), await driverWithMoney(["Z001"], -5000), await driverWithMoney(["Z002"], -5000)];
+      for (const id of [none, mine, other]) await action.prepare?.(id);
+      const before = await state();
+      expect(answer(await action.run(none, z001Admin))).toEqual(REFUSED);
+      expect(answer(await action.run(other, z001Admin))).toEqual(REFUSED);
+      expect(await state()).toBe(before);
+      expect((await action.run(mine, z001Admin)).statusCode).toBe(action.ok);
+      expect((await action.run(none, superAdmin)).statusCode).toBe(action.ok);
+    });
+  }
+});
+
+describe("above the maximum of one admin", () => {
+  const maximum = async (on: boolean) => {
+    await db().deleteFrom("admin_approval_settings").execute();
+    await db().insertInto("admin_approval_settings").values({ id: 1, on_switch: on, max_minor: JSON.stringify({ SEK: 100 }), updated_at: clock.now }).execute();
+  };
+  it("a payout or an adjustment outside the admin's zones is refused at once, no request is filed; inside them it waits", async () => {
+    // A second Super admin of all zones, who could approve what waits.
+    await adminSession(app, db(), "super", { now: clock.now });
+    await maximum(true);
+    try {
+      const adjust = ACTIONS["add or take money"]!.run;
+      const outside = [await driverWithMoney([]), await driverWithMoney(["Z002"])];
+      const mine = await driverWithMoney(["Z001"]);
+      const before = await state();
+      for (const id of outside) {
+        expect(answer(await create(id, z001Admin))).toEqual(REFUSED);
+        expect(answer(await adjust(id, z001Admin))).toEqual(REFUSED);
+      }
+      expect(answer(await create("drv_none", z001Admin))).toEqual([404, "not_found", "driver_not_found"]);
+      expect(await state()).toBe(before);
+      expect((await create(mine, z001Admin)).statusCode).toBe(202);
+      expect((await adjust(mine, z001Admin)).statusCode).toBe(202);
+      expect((await create(outside[0]!, superAdmin)).statusCode).toBe(202);
+    } finally {
+      await maximum(false);
+    }
+  });
+});
+
+describe("card alerts", () => {
+  it("the list and closing agree: an alert without a zone is a Super admin's of all zones", async () => {
+    const alert = (alert_key: string, zone_id: string | null) => ({ alert_key, zone_id, trip_id: null, driver_id: null, title: "Card", detail: null, created_at: clock.now });
+    await db().insertInto("card_alerts").values([alert("al_none", null), alert("al_mine", "Z001"), alert("al_other", "Z002")]).execute();
+    const seen = async (headers: Record<string, string>) => ((await read("/admin/payments/card", headers)).json().alerts as { alertKey: string }[]).map((a) => a.alertKey).sort();
+    const close = (key: string, headers: Record<string, string>) => post(`/admin/payments/card-alerts/${key}/close`, headers, {});
+    expect(await seen(z001Admin)).toEqual(["al_mine"]);
+    expect(await seen(superAdmin)).toEqual(["al_mine", "al_none", "al_other"]);
+    const before = await state();
+    expect(answer(await close("al_none", z001Admin))).toEqual(REFUSED);
+    expect(answer(await close("al_other", z001Admin))).toEqual(REFUSED);
+    expect(await state()).toBe(before);
+    expect((await close("al_mine", z001Admin)).statusCode).toBe(200);
+    expect((await close("al_none", superAdmin)).statusCode).toBe(200);
   });
 });
