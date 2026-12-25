@@ -34,12 +34,12 @@ beforeEach(async () => {
   await database.db.deleteFrom("support_tickets").execute();
 });
 
-type Of = { side?: "rider" | "driver"; status?: string; waiting?: number | null; last: number; zone?: string; movera?: boolean; trip?: string; subject?: string; updated?: number };
+type Of = { side?: "rider" | "driver"; status?: string; waiting?: number | null; last: number; zone?: string; movera?: boolean; trip?: string; subject?: string; updated?: number; topic?: string };
 async function ticket(id: string, t: Of) {
   const side = t.side ?? "rider";
   await database.db
     .insertInto("support_tickets")
-    .values({ ticket_id: id, opened_by: t.movera ? "admin" : side, visible_to_person: true, origin: t.movera ? "movera" : "person", rider_id: side === "rider" ? rider : null, driver_id: side === "driver" ? driver : null, trip_id: t.trip ?? null, zone_id: t.zone ?? "Z001", country: "SE", category: "help", subject: t.subject ?? "Help", priority: "normal", status: t.status ?? "open", waiting_since: t.waiting == null ? null : ago(t.waiting), created_at: ago(600), updated_at: ago(t.updated ?? t.last), last_message_at: ago(t.last) } as never)
+    .values({ ticket_id: id, opened_by: t.movera ? "admin" : side, visible_to_person: true, origin: t.movera ? "movera" : "person", rider_id: side === "rider" ? rider : null, driver_id: side === "driver" ? driver : null, trip_id: t.trip ?? null, zone_id: t.zone ?? "Z001", country: "SE", category: t.topic ?? "help", subject: t.subject ?? "Help", priority: "normal", status: t.status ?? "open", waiting_since: t.waiting == null ? null : ago(t.waiting), created_at: ago(600), updated_at: ago(t.updated ?? t.last), last_message_at: ago(t.last) } as never)
     .execute();
 }
 let n = 0;
@@ -100,6 +100,41 @@ describe("order=newest", () => {
     // Both parts of today's order.
     await refused(`?order=newest&cursor=${(await list("?limit=2"))["nextCursor"]}`);
     await refused(`?order=newest&cursor=${(await list("?limit=4"))["nextCursor"]}`);
+  });
+});
+
+describe("order=newest: open safety tickets always on top", () => {
+  it("open and pending safety tickets first, newest first among themselves; solved and closed ones stand in the normal order", async () => {
+    await ticket("n1", { last: 1 });
+    await ticket("n2", { last: 2 });
+    await ticket("n3", { last: 3 });
+    await ticket("s_solved", { last: 4, topic: "safety", status: "resolved" });
+    await ticket("n5", { last: 5 });
+    await ticket("s_closed", { last: 6, topic: "safety", status: "closed" });
+    await ticket("s_old", { last: 500, topic: "safety", waiting: 500 });
+    await ticket("s_new", { last: 400, topic: "safety", status: "pending" });
+    const first = await list("?order=newest&limit=2");
+    expect(ids(first)).toEqual(["s_new", "s_old"]);
+    // How a row says it is a safety ticket.
+    expect((first["items"] as Json[]).map((t) => t["category"])).toEqual(["safety", "safety"]);
+    const all = ["s_new", "s_old", "n1", "n2", "n3", "s_solved", "n5", "s_closed"];
+    expect(await pages("&order=newest")).toEqual(all);
+    // The page border in the middle of the safety tickets.
+    const one = await list("?order=newest&limit=1");
+    expect(ids(one)).toEqual(["s_new"]);
+    expect(ids(await list(`?order=newest&limit=10&cursor=${one["nextCursor"]}`))).toEqual(all.slice(1));
+    // The default order is not changed: the longest waiting first, then the newest change.
+    expect(await pages("")).toEqual(["s_old", "n1", "n2", "n3", "s_solved", "n5", "s_closed", "s_new"]);
+  });
+
+  it("on each side and under each filter on its own", async () => {
+    await ticket("r1", { last: 1 });
+    await ticket("rs", { last: 90, topic: "safety" });
+    await ticket("d1", { side: "driver", last: 2 });
+    await ticket("ds", { side: "driver", last: 80, topic: "safety" });
+    expect(await pages("&order=newest&personKind=rider")).toEqual(["rs", "r1"]);
+    expect(await pages("&order=newest&personKind=driver")).toEqual(["ds", "d1"]);
+    expect(await pages("&order=newest&status=open")).toEqual(["ds", "rs", "r1", "d1"]);
   });
 });
 
