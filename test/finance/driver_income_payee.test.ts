@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_PHONES } from "../../src/auth/testPhones.js";
+import { schemaProblem } from "../../src/contract/schemas.js";
 import { seedDriver } from "../../src/drivers/service.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { adminSession } from "../support/admin.js";
@@ -8,7 +9,7 @@ import { insertDriver, insertRider, insertTrip } from "../support/seed.js";
 import { signIn, testWorld } from "../support/world.js";
 
 /**
- * v0.18.287 (contract.json#driverIncomeYear.payeeAtRide; EU DAC7): a driver who joined or left a company in the year. Each
+ * v0.18.287 (contract.json#driverIncomeYear.payee; EU DAC7): a driver who joined or left a company in the year. Each
  * ride stands under the company of THAT ride (the stamp of database step 0230), never under the company of today. What the
  * database cannot prove stays under today's payee and is marked (unstampedCheck). Fake values only.
  */
@@ -58,6 +59,7 @@ async function rows(...payees: string[]): Promise<Row[]> {
   for (const id of payees) {
     const res = await get(`/admin/finance/driver-income?year=2025&payeeId=${id}`, finance);
     expect(res.statusCode, res.body).toBe(200);
+    expect(schemaProblem("DriverIncomePage", res.json())).toBeNull();
     out.push(...(res.json().items as Row[]));
   }
   return out;

@@ -7,8 +7,8 @@ import { exponentOf, type CurrencyCode } from "../rules/money.js";
 /**
  * v0.18.153 P29 (contract.json#driverIncomeYear; owner 2026-11-21 "Don't only save ! Execute ! Add section in admin all what
  * need and in code and everywhere" + "Also another one ( yearly but with monthly details ) and can choose with monthly and
- * daily or monthly and dayly and even all trip per day also"; EU DAC7, lag 2022:1681): what each payee (the driver's fleet,
- * else the driver) earned through the app in a year, for the owner's accountant, and the driver's own statement.
+ * daily or monthly and dayly and even all trip per day also"; EU DAC7, lag 2022:1681): what each payee (the driver's fleet
+ * at the ride, else the driver) earned through the app in a year, for the owner's accountant, and the driver's own statement.
  *
  * Money comes ONLY from the earnings entries (the single money base: moneyBase, kpis.money, the kinds GET /driver/earnings
  * and GET /driver/trips use); no new formula. paid_to_movera entries are in no field. Each entry sits on the zone-local
@@ -36,8 +36,8 @@ export type IncomeScope = {
   /** null = every zone (an all-zones admin or the driver's own statement). */
   zones: string[] | null;
   payeeId?: string | undefined;
-  /** The driver's statement when he drives for a fleet he does not own: only his own entries. */
-  driverId?: string | undefined;
+  /** The driver's own statement: his own rows, plus every row of the company he owns (`fleetId`); nobody else's money. */
+  own?: { driverId: string; fleetId: string | null } | undefined;
 };
 
 /** 400 income_year_invalid / income_month_invalid / income_detail_too_big (contract driverIncomeYear.admin.errors). */
@@ -62,11 +62,36 @@ export async function checkCountry(ex: Executor, country: string | undefined): P
 const tzCase = sql.join(Object.entries(COUNTRY_TZ).map(([country, tz]) => sql`WHEN ${country} THEN ${tz}`), sql` `);
 
 /**
+ * v0.18.287 (contract.json#driverIncomeYear.payee): whose ride the entry `e` is (null = the driver himself), and
+ * whether that is only today's answer, to check by hand. Needs the joins d (the driver), fo (the company he owns) and t.
+ * - stamped (0230): the company he drove for at that moment, earned_fleet_id; the whole ride, also when he holds its cash
+ *   (payee_fleet_id says who gets the money Movera holds, not who sold the ride);
+ * - an owner is stamped like a driver alone: his company from the moment he had it (fleet_linked_at), before it himself;
+ * - not stamped (before 0230): never guessed. Today's payee; proven only since the present joining, or when he never had
+ *   a company. fleet_invitations is the only record of an earlier stay; an erased account may have lost it.
+ */
+const rideAt = sql`coalesce(t.ended_at, e.at)`;
+const hadCompany = sql`(d.fleet_id IS NOT NULL OR d.erased_at IS NOT NULL OR EXISTS (SELECT 1 FROM fleet_invitations fi WHERE fi.driver_id = d.driver_id AND fi.status = 'accepted'))`;
+const entryFleet = sql`CASE
+  WHEN e.payee_stamped AND e.earned_fleet_id IS NOT NULL THEN e.earned_fleet_id
+  WHEN e.payee_stamped AND (fo.fleet_id IS NULL OR ${rideAt} < d.fleet_linked_at) THEN NULL
+  ELSE d.fleet_id END`;
+const entryUnproven = sql`CASE
+  WHEN e.payee_stamped THEN e.earned_fleet_id IS NULL AND fo.fleet_id IS NOT NULL AND d.fleet_linked_at IS NULL
+  WHEN d.fleet_id IS NOT NULL THEN d.fleet_linked_at IS NULL OR ${rideAt} < d.fleet_linked_at
+  ELSE ${hadCompany} END`;
+/** A split payout says whose it is; with no company named, an owner's is not told apart from a driver's alone. */
+const splitKnown = sql`(p.payee_split AND (p.payee_fleet_id IS NOT NULL OR fo.fleet_id IS NULL))`;
+const ownFleet = sql`LEFT JOIN fleets fo ON fo.fleet_id = d.fleet_id AND fo.owner_driver_id = d.driver_id`;
+
+/**
  * Every money row in scope with its payee, zone and zone-local time (the rows the levels are summed from):
  * - each earnings entry at its OWN time (e.at, when it was credited; SHOULD-1, the DAC7 "paid or credited" period, the same
  *   periods as GET /driver/earnings), in the time zone of its trip's zone, else the driver's first zone, else his country;
  * - each PAID payout of the payee's drivers at its paid_at, as a row of kind payout that carries only paid_out =
  *   max(0, payouts.amount_minor) (SHOULD-2: what Movera paid out, never below 0; a payout the driver owed on pays nothing).
+ *   Its payee (v0.18.287): a split payout's own (0230), else the one proven payee of its entries; no entries, two payees or
+ *   an entry not proven = today's payee, to check by hand.
  * Both bounds of the time range sit on an index (earnings_at, migration 0132; payouts by paid_at is a small table).
  */
 function moneyRows(scope: IncomeScope, zones: string[] | null = scope.zones): RawBuilder<unknown> {
@@ -76,7 +101,7 @@ function moneyRows(scope: IncomeScope, zones: string[] | null = scope.zones): Ra
   const zoneFilter = zones === null ? sql`` : zones.length === 0 ? sql`AND false` : sql`AND x.zone_id IN (${sql.join(zones)})`;
   const monthFilter = scope.month === undefined ? sql`` : sql`AND to_char(x.local, 'YYYY-MM') = ${scope.month}`;
   const payeeFilter = scope.payeeId === undefined ? sql`` : sql`AND x.payee_id = ${scope.payeeId}`;
-  const driverFilter = scope.driverId === undefined ? sql`` : sql`AND x.driver_id = ${scope.driverId}`;
+  const ownFilter = !scope.own ? sql`` : scope.own.fleetId === null ? sql`AND x.driver_id = ${scope.own.driverId}` : sql`AND (x.driver_id = ${scope.own.driverId} OR x.payee_id = ${scope.own.fleetId})`;
   const driverTz = sql`coalesce(zd.time_zone, CASE d.country ${tzCase} END, 'Europe/Stockholm')`;
   return sql`
     SELECT x.* FROM (
@@ -87,10 +112,12 @@ function moneyRows(scope: IncomeScope, zones: string[] | null = scope.zones): Ra
              e.at AT TIME ZONE coalesce(zt.time_zone, ${driverTz}) AS local,
              coalesce(t.zone_id, d.zone_ids[1]) AS zone_id,
              t.payment_method,
-             CASE WHEN d.fleet_id IS NOT NULL THEN 'company' ELSE 'driver' END AS payee_kind,
-             coalesce(d.fleet_id, d.driver_id) AS payee_id
+             CASE WHEN ${entryFleet} IS NOT NULL THEN 'company' ELSE 'driver' END AS payee_kind,
+             coalesce(${entryFleet}, d.driver_id) AS payee_id,
+             ${entryUnproven} AS unproven
         FROM earnings_entries e
         JOIN drivers d ON d.driver_id = e.driver_id
+        ${ownFleet}
         LEFT JOIN trips t ON t.trip_id = e.trip_id
         LEFT JOIN zones zt ON zt.zone_id = t.zone_id
         LEFT JOIN zones zd ON zd.zone_id = d.zone_ids[1]
@@ -102,15 +129,26 @@ function moneyRows(scope: IncomeScope, zones: string[] | null = scope.zones): Ra
              p.paid_at AT TIME ZONE coalesce(zp.time_zone, ${driverTz}),
              coalesce(p.zone_id, d.zone_ids[1]),
              NULL,
-             CASE WHEN d.fleet_id IS NOT NULL THEN 'company' ELSE 'driver' END,
-             coalesce(d.fleet_id, d.driver_id)
+             CASE WHEN w.fleet IS NOT NULL THEN 'company' ELSE 'driver' END,
+             coalesce(w.fleet, d.driver_id),
+             w.unproven
         FROM payouts p
         JOIN drivers d ON d.driver_id = p.driver_id
+        ${ownFleet}
+        LEFT JOIN LATERAL (
+          SELECT count(DISTINCT coalesce(${entryFleet}, '')) = 1 AND NOT bool_or(${entryUnproven}) AS proven, max(${entryFleet}) AS fleet
+            FROM earnings_entries e LEFT JOIN trips t ON t.trip_id = e.trip_id
+           WHERE e.payout_id = p.payout_id AND e.kind <> 'paid_to_movera' AND ${hadCompany}
+        ) le ON true
+        CROSS JOIN LATERAL (
+          SELECT CASE WHEN ${splitKnown} THEN p.payee_fleet_id WHEN le.proven THEN le.fleet ELSE d.fleet_id END AS fleet,
+                 NOT ${splitKnown} AND le.proven IS NOT TRUE AND ${hadCompany} AS unproven
+        ) w
         LEFT JOIN zones zp ON zp.zone_id = p.zone_id
         LEFT JOIN zones zd ON zd.zone_id = d.zone_ids[1]
        WHERE p.status = 'paid' AND p.paid_at >= ${lo} AND p.paid_at < ${hi}
     ) x
-    WHERE extract(year FROM x.local) = ${scope.year} ${monthFilter} ${zoneFilter} ${payeeFilter} ${driverFilter}`;
+    WHERE extract(year FROM x.local) = ${scope.year} ${monthFilter} ${zoneFilter} ${payeeFilter} ${ownFilter}`;
 }
 
 const SUMS = sql`
@@ -129,7 +167,7 @@ const SUMS = sql`
   coalesce(sum(cash) FILTER (WHERE kind IN ('trip', 'tip')), 0) - coalesce(sum(amount) FILTER (WHERE kind = 'movera_credit'), 0) AS "cashCollectedByDriver",
   coalesce(sum(paid_out), 0) AS "paidOutByMovera"`;
 
-type Group = { payee_id: string; payee_kind: "company" | "driver"; currency: string; period: string; drivers: string[]; line_key?: string | null; trip_id?: string | null; zone_id?: string | null; payment_method?: string | null; local_time?: string; has_trip?: boolean; is_payout?: boolean } & Record<string, unknown>;
+type Group = { payee_id: string; payee_kind: "company" | "driver"; currency: string; period: string; drivers: string[]; check_entries: string; check_payouts: string; check_drivers: string[] | null; line_key?: string | null; trip_id?: string | null; zone_id?: string | null; payment_method?: string | null; local_time?: string; has_trip?: boolean; is_payout?: boolean } & Record<string, unknown>;
 
 const zero = (): Sums => ({ rides: 0, grossFares: 0, tips: 0, bonuses: 0, adjustments: 0, pickupPay: 0, feeShare: 0, moveraCommission: 0, moveraFees: 0, netEarnings: 0, cashCollectedByDriver: 0, paidOutByMovera: 0, moveraCredit: 0, cleaningFees: 0 });
 const sumsOf = (g: Record<string, unknown>): Sums => {
@@ -196,7 +234,9 @@ export async function incomeRows(ex: Executor, scope: IncomeScope, payees: reado
     : sql``;
   const tripGroup = scope.detail === "trips" ? sql`, coalesce(trip_id, entry_id), trip_id` : sql``;
   const groups = await sql<Group>`
-    SELECT payee_id, max(payee_kind) AS payee_kind, currency, ${level} AS period, array_agg(DISTINCT driver_id) AS drivers ${tripCols}, ${SUMS}
+    SELECT payee_id, max(payee_kind) AS payee_kind, currency, ${level} AS period, array_agg(DISTINCT driver_id) AS drivers,
+           count(*) FILTER (WHERE unproven AND kind <> 'payout') AS check_entries, count(*) FILTER (WHERE unproven AND kind = 'payout') AS check_payouts,
+           array_agg(DISTINCT driver_id) FILTER (WHERE unproven) AS check_drivers ${tripCols}, ${SUMS}
       FROM (${moneyRows(scope)}) y
      WHERE payee_id IN (${sql.join(ids)})
      GROUP BY payee_id, currency, ${level} ${tripGroup}
@@ -206,13 +246,16 @@ export async function incomeRows(ex: Executor, scope: IncomeScope, payees: reado
   const wanted = new Set(payees.map((p) => `${p.payeeId}|${p.currency}`));
   const rows = new Map<string, Record<string, unknown>>();
   for (const p of payees) rows.set(`${p.payeeId}|${p.currency}`, {});
-  const built = new Map<string, { kind: "company" | "driver"; drivers: Set<string>; year: Sums; quarters: Map<number, Sums>; months: Map<string, { sums: Sums; days: Map<string, { sums: Sums; trips: Record<string, unknown>[] }> }> }>();
+  const built = new Map<string, { kind: "company" | "driver"; drivers: Set<string>; check: { entries: number; payouts: number; drivers: Set<string> }; year: Sums; quarters: Map<number, Sums>; months: Map<string, { sums: Sums; days: Map<string, { sums: Sums; trips: Record<string, unknown>[] }> }> }>();
   for (const g of groups.rows) {
     const key = `${g.payee_id}|${g.currency}`;
     if (!wanted.has(key)) continue;
     let b = built.get(key);
-    if (!b) built.set(key, (b = { kind: g.payee_kind, drivers: new Set(), year: zero(), quarters: new Map(), months: new Map() }));
+    if (!b) built.set(key, (b = { kind: g.payee_kind, drivers: new Set(), check: { entries: 0, payouts: 0, drivers: new Set() }, year: zero(), quarters: new Map(), months: new Map() }));
     for (const d of g.drivers) b.drivers.add(d);
+    b.check.entries += Number(g.check_entries);
+    b.check.payouts += Number(g.check_payouts);
+    for (const d of g.check_drivers ?? []) b.check.drivers.add(d);
     const s = sumsOf(g);
     const month = g.period.slice(0, 7);
     const quarter = Math.floor((Number(month.slice(5, 7)) - 1) / 3) + 1;
@@ -247,7 +290,9 @@ export async function incomeRows(ex: Executor, scope: IncomeScope, payees: reado
       driverIds: [...b.drivers].sort(),
       // SHOULD-4: a zone-limited view of a payee who also has money outside those zones in the same period.
       ...(partial.has(`${p.payeeId}|${p.currency}`) ? { partial: true } : {}),
-      ...(scope.driverId !== undefined && b.kind === "company" ? { ownPartOnly: true } : {}),
+      ...(scope.own && b.kind === "company" && p.payeeId !== scope.own.fleetId ? { ownPartOnly: true } : {}),
+      // v0.18.287: rows under today's payee only because the database cannot prove the company of then: check by hand.
+      ...(b.check.drivers.size ? { unstampedCheck: { entries: b.check.entries, payouts: b.check.payouts, driverIds: [...b.check.drivers].sort() } } : {}),
       ...view(b.year, p.currency),
       quarters: [...b.quarters.entries()].sort(([a], [c]) => a - c).map(([quarter, s]) => ({ quarter, ...view(s, p.currency) })),
     };
@@ -298,11 +343,13 @@ async function payeeInfo(ex: Executor, groups: readonly Group[]): Promise<Map<st
   return out;
 }
 
-/** The driver's own payee: his fleet's whole row when he owns it, his own part of it when he only drives for it, else himself. */
-export async function ownPayee(ex: Executor, driverId: string): Promise<{ payeeId: string; driverId?: string }> {
-  const me = await ex.selectFrom("drivers as d").leftJoin("fleets as f", "f.fleet_id", "d.fleet_id").select(["d.fleet_id", "f.owner_driver_id"]).where("d.driver_id", "=", driverId).executeTakeFirst();
-  if (!me?.fleet_id) return { payeeId: driverId };
-  return me.owner_driver_id === driverId ? { payeeId: me.fleet_id } : { payeeId: me.fleet_id, driverId };
+/**
+ * The driver's own statement (v0.18.287: one row per payee he had in the year): his own rows, his own part of a company he
+ * drove for, and the whole row of the company he owns.
+ */
+export async function ownScope(ex: Executor, driverId: string): Promise<{ driverId: string; fleetId: string | null }> {
+  const owned = await ex.selectFrom("drivers as d").innerJoin("fleets as f", (j) => j.onRef("f.fleet_id", "=", "d.fleet_id").onRef("f.owner_driver_id", "=", "d.driver_id")).select("f.fleet_id").where("d.driver_id", "=", driverId).executeTakeFirst();
+  return { driverId, fleetId: owned?.fleet_id ?? null };
 }
 
 /**
@@ -326,7 +373,7 @@ export async function* incomeAllPages(ex: Executor, scope: IncomeScope, batch = 
 
 /* ------------------------------------------------------------------------------------------------------------ CSV */
 
-export const CSV_COLUMNS = ["level", "period", "payeeKind", "payeeId", "name", "orgNumber", "address", "country", "currency", "bankHolder", "bankLast4", "driverIds", "partial", "rides", ...MONEY_FIELDS, "localTime", "tripId", "zoneId", "paymentMethod", "lineKind"] as const;
+export const CSV_COLUMNS = ["level", "period", "payeeKind", "payeeId", "name", "orgNumber", "address", "country", "currency", "bankHolder", "bankLast4", "driverIds", "partial", "rides", ...MONEY_FIELDS, "localTime", "tripId", "zoneId", "paymentMethod", "lineKind", "unstampedCheck"] as const;
 
 /** A CSV cell: a text that could run as a spreadsheet formula (= + - @, tab, CR) gets a leading quote; quoted when needed. */
 export function csvCell(value: unknown, numeric = false): string {
@@ -348,11 +395,14 @@ export function csvLines(row: Record<string, unknown>): string[] {
   const currency = row["currency"] as string;
   const bank = row["bank"] as { holder: string; last4: string } | null;
   const head = [row["kind"], row["payeeId"], row["name"], row["orgNumber"], row["address"], row["country"], currency, bank?.holder ?? "", bank?.last4 ?? "", (row["driverIds"] as string[]).join(" "), row["partial"] === true ? "true" : ""];
+  // v0.18.287: the last column, on every line of the payee, so a filtered file still says it.
+  const check = row["unstampedCheck"] as { entries: number; payouts: number; driverIds: string[] } | undefined;
+  const checkText = check ? `${check.entries} entries ${check.payouts} payouts: ${check.driverIds.join(" ")}` : "";
   const line = (level: string, period: string, t: Record<string, unknown>, trip?: Record<string, unknown>) =>
     [
       csvCell(level), csvCell(period), ...head.map((v) => csvCell(v)), csvCell(t["rides"], true),
       ...MONEY_FIELDS.map((f) => csvCell(major((t[f] as Money).amountMinor, currency), true)),
-      csvCell(trip?.["localTime"] ?? ""), csvCell(trip?.["tripId"] ?? ""), csvCell(trip?.["zoneId"] ?? ""), csvCell(trip?.["paymentMethod"] ?? ""), csvCell(trip?.["lineKind"] ?? ""),
+      csvCell(trip?.["localTime"] ?? ""), csvCell(trip?.["tripId"] ?? ""), csvCell(trip?.["zoneId"] ?? ""), csvCell(trip?.["paymentMethod"] ?? ""), csvCell(trip?.["lineKind"] ?? ""), csvCell(checkText),
     ].join(",");
   const out = [line("year", "", row)];
   for (const q of row["quarters"] as Record<string, unknown>[]) out.push(line("quarter", `Q${q["quarter"]}`, q));
