@@ -18,7 +18,7 @@ export type DrivingLimits = { maxHoursPerDay: number; resetAfterOfflineHours: nu
 type LimitsDocument = { drivingLimits?: Partial<DrivingLimits> & { on?: boolean } };
 export type DrivingTime = { drivenMinutes: number; maxMinutes: number; reached: boolean; resetAfterOfflineHours: number; canDriveAt?: string };
 
-const DEFAULTS = (contract as unknown as { configDefaults: { drivingLimits: DrivingLimits & { on: boolean } } }).configDefaults.drivingLimits;
+const DEFAULTS = (contract as unknown as { configDefaults: { drivingLimits: Pick<DrivingLimits, "maxHoursPerDay" | "resetAfterOfflineHours"> } }).configDefaults.drivingLimits;
 const DAY_MS = 24 * 3600_000;
 const TERMINAL = ["completed", "cancelled_by_rider", "cancelled_by_driver", "cancelled_by_admin", "cancelled_by_system", "no_show", "expired", "failed"];
 
@@ -27,11 +27,12 @@ const num = (value: unknown, min: number, max: number, fallback: number) => (typ
 /** The limits in force: 0 hours when the limit is switched off. */
 export function drivingLimitsOf(doc: LimitsDocument | null | undefined): DrivingLimits {
   const d = doc?.drivingLimits ?? {};
-  const on = typeof d.on === "boolean" ? d.on : DEFAULTS.on;
+  // Only an explicit false changes anything (also with a contract copy from before v0.18.288, which has no default here).
+  const on = d.on !== false;
   return {
     maxHoursPerDay: on ? num(d.maxHoursPerDay, 0, 24, DEFAULTS.maxHoursPerDay) : 0,
     resetAfterOfflineHours: num(d.resetAfterOfflineHours, 1, 24, DEFAULTS.resetAfterOfflineHours),
-    blockOnline: typeof d.blockOnline === "boolean" ? d.blockOnline : DEFAULTS.blockOnline,
+    blockOnline: d.blockOnline !== false,
   };
 }
 
