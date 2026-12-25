@@ -15,7 +15,7 @@ import { readOwnTrip } from "./commands.js";
 
 type TripPathRules = { maxPoints: number };
 const RULES = (contract as unknown as { tripPath: TripPathRules }).tripPath;
-const TRACE_KEEP_MS = (contract as unknown as { liveDrivers: { traceKeepDays: number } }).liveDrivers.traceKeepDays * 24 * 3600_000;
+export const TRACE_KEEP_MS = (contract as unknown as { liveDrivers: { traceKeepDays: number } }).liveDrivers.traceKeepDays * 24 * 3600_000;
 /** The same filters as the driven distance (trips/ride.ts): a usable fix, parked jitter, a wild fix. */
 const MAX_ACCURACY_M = 50;
 const MIN_STEP_KM = 0.025;

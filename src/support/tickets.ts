@@ -397,9 +397,15 @@ async function ticketForAdmin(ex: Executor, who: Principal, ticketId: string, lo
   return row as TicketRow;
 }
 
-export async function adminTicket(ex: Executor, who: Principal, ticketId: string, now: Date = new Date()) {
+/** The ticket for a staff member who may open it: in his zones, and his to open (support/access.ts). Every staff read starts here. */
+export async function ticketToOpen(ex: Executor, who: Principal, ticketId: string): Promise<TicketRow> {
   const row = await ticketForAdmin(ex, who, ticketId);
   await assertMayOpen(ex, who, row);
+  return row;
+}
+
+export async function adminTicket(ex: Executor, who: Principal, ticketId: string, now: Date = new Date()) {
+  await ticketToOpen(ex, who, ticketId);
   return afterCommand(ex, who, ticketId, now);
 }
 
