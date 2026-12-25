@@ -336,7 +336,7 @@ describe("a chat with danger ends only when a staff member ends it", () => {
     ai.next = [ASKS];
     const id = await open({ text: `${DANGER.en} ${++nr}` });
     for (const state of ["thinking", "offered"]) {
-      const listed = ((await anna.get("/admin/tickets?status=open&limit=50")).body["items"] as Json[]).find((t) => t["ticketId"] === id)!;
+      const listed = ((await anna.get("/admin/tickets?status=open&limit=50&order=newest")).body["items"] as Json[]).find((t) => t["ticketId"] === id)!;
       expect([listed["aiState"], listed["unreadForAdmin"], typeof listed["waitingSince"]]).toEqual([state, true, "string"]);
       const now = await counts();
       expect([now["open"], now["unread"]]).toEqual([before["open"] + 1, before["unread"] + 1]);

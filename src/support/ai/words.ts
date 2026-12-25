@@ -36,10 +36,25 @@ export function emergencyLine(numbers: readonly EmergencyNumber[], lang: Lang): 
   return [call.replace("{number}", numbers[0]!.number), body, ...numbers.slice(1).map((n) => `${n.label[lang]}${colon}${n.number}`)].join("\n");
 }
 
+/** A text of the AI as it wrote it: without the server's emergency line in front and without the server's question under it. */
+export function aiWordsOf(text: string): string {
+  const parts = text.split("\n\n");
+  if (LANGS.some((l) => parts[0]!.split("\n")[1] === EMERGENCY[l].body)) parts.shift();
+  if (LANGS.some((l) => [WORDS.question[l], WORDS.wantPerson[l]].includes(parts.at(-1)!))) parts.pop();
+  return parts.join("\n\n");
+}
+
 const only = (text: string) => text.normalize("NFC").toLowerCase().replace(/[^\p{L}]+/gu, " ").trim();
 /** A whole message that is only Yes or No, in any of the three languages (an app without the buttons); else null. */
 export function yesOrNo(text: string): boolean | null {
   const said = only(text);
   if (LANGS.some((l) => only(WORDS.yes[l]) === said)) return true;
   return LANGS.some((l) => only(WORDS.no[l]) === said) ? false : null;
+}
+/** So many words after which a sentence that begins with Yes is no longer only an answer. */
+const YES_WORDS = 6;
+/** Under "Do you want to talk to an agent?": also a short sentence that begins with Yes ("Yes please", "Ja tack, gärna"). */
+export function wantsPerson(text: string): boolean {
+  const words = only(text).split(" ");
+  return words.length <= YES_WORDS && LANGS.some((l) => only(WORDS.yes[l]) === words[0]);
 }

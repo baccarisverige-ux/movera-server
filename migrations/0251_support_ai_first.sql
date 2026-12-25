@@ -4,7 +4,7 @@
 -- a Super admin switches it on.
 
 ALTER TABLE support_tickets
-  -- thinking (it writes), talking (his turn), asked (is it solved? Yes / No), handed (a person has it), solved (he said Yes).
+  -- thinking (it writes), talking (his turn), asked (is it solved? Yes / No), offered (in danger: do you want a person? Yes / No), handed (a person has it), solved (he said Yes).
   ADD COLUMN IF NOT EXISTS ai_state text,
   ADD COLUMN IF NOT EXISTS ai_since timestamptz,
   -- Danger was seen in it: staff are called although the AI has it.
@@ -13,11 +13,11 @@ ALTER TABLE support_tickets
   ADD COLUMN IF NOT EXISTS handed_reason text;
 ALTER TABLE support_tickets DROP CONSTRAINT IF EXISTS support_tickets_ai_state_check;
 ALTER TABLE support_tickets ADD CONSTRAINT support_tickets_ai_state_check
-  CHECK (ai_state IS NULL OR ai_state IN ('thinking', 'talking', 'asked', 'handed', 'solved')) NOT VALID;
+  CHECK (ai_state IS NULL OR ai_state IN ('thinking', 'talking', 'asked', 'offered', 'handed', 'solved')) NOT VALID;
 ALTER TABLE support_tickets VALIDATE CONSTRAINT support_tickets_ai_state_check;
 
 -- The chats the AI has now: read every 30 seconds.
-CREATE INDEX CONCURRENTLY IF NOT EXISTS support_tickets_ai_has ON support_tickets (ai_since) WHERE ai_state IN ('thinking', 'talking', 'asked');
+CREATE INDEX CONCURRENTLY IF NOT EXISTS support_tickets_ai_has ON support_tickets (ai_since) WHERE ai_state IN ('thinking', 'talking', 'asked', 'offered');
 
 -- One row per call, booked before the call is made: the limits count here, and one message is never asked twice.
 -- No text of anybody is kept here.

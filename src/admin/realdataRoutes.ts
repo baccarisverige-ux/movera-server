@@ -331,12 +331,12 @@ export async function realDataRoutes(app: FastifyInstance, deps: RealDataDeps): 
     const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 201, body: await giveFeedback(trx, { actor: who.actor as "rider" | "driver", subjectId: who.subjectId }, ticketId, body, now()) }));
     return reply.status(result.status).send(result.body);
   });
-  // 0.18.323 (contract.json#supportDesk.aiFirst): Yes or No under the AI's full answer.
+  // 0.18.323 (contract.json#supportDesk.aiFirst): Yes or No to the server's open question under the AI's answer.
   app.post(`${API_PREFIX}/support/tickets/:ticketId/solved`, async (request) => {
     const who = await authenticate(request, guard, ["rider", "driver"]);
     const ticketId = param(request, "ticketId");
-    const body = parseBody(z.object({ solved: z.boolean() }).strict(), request.body);
-    const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await answerSolved(trx, { actor: who.actor as "rider" | "driver", subjectId: who.subjectId }, ticketId, body.solved, now()) }));
+    const body = parseBody(z.union([z.object({ solved: z.boolean() }).strict(), z.object({ person: z.boolean() }).strict()]), request.body);
+    const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await answerSolved(trx, { actor: who.actor as "rider" | "driver", subjectId: who.subjectId }, ticketId, body, now()) }));
     return result.body;
   });
   app.get(`${API_PREFIX}/support/topics`, async (request) => {

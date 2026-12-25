@@ -52,7 +52,7 @@ export interface SupportTicketsTable {
   handed_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   handed_reason: ColumnType<string | null, string | null | undefined, string | null>;
 }
-export type AiState = "thinking" | "talking" | "asked" | "handed" | "solved";
+export type AiState = "thinking" | "talking" | "asked" | "offered" | "handed" | "solved";
 
 /** 0.18.323 (migration 0251): one call of the AI, booked before it is made. Never any text. */
 export interface SupportAiCallsTable {

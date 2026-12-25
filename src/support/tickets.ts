@@ -15,7 +15,7 @@ import * as desk from "./desk.js";
 import { CLAIM_OVER, givenTo } from "./claims.js";
 import { pokeAlerts } from "../alerts/detector.js";
 import { pushSupportAnswer } from "./answerPush.js";
-import { AI_HANDED, AI_MESSAGE, aiHas, aiStarts, callStaff, aiStateFor, handOver, heChose, heWrote } from "./ai/flow.js";
+import { type Answer, AI_HANDED, AI_MESSAGE, aiHas, aiStarts, callStaff, aiStateFor, handOver, heChose, heWrote } from "./ai/flow.js";
 import { AI_NAME } from "./ai/words.js";
 import { greet, sendAuto, unreadForPerson } from "./autoMessages.js";
 import { assertMayOpen, holderDetails, mayOpen, mayOpenSql, type Staff, staffOf } from "./access.js";
@@ -207,8 +207,8 @@ export async function openTicket(trx: Trx, who: Who, body: { tripId?: string; ca
   await desk.assertTopicOn(trx, zoneId, body.category, country);
   const ticketCountry = (await desk.countryOfZone(trx, zoneId)) ?? country;
   // 0.18.323: the AI answers first where it is on; then nobody of the staff gets it, waits or is called before the hand-over.
-  const askAi = await aiStarts(trx, who, { ...body, country: ticketCountry }, now);
-  const assignee = askAi ? null : await desk.autoAssignee(trx, zoneId, body.category, country, (role) => (isAdminRole(role) ? permissionsOf(role) : []));
+  const ai = await aiStarts(trx, who, { ...body, country: ticketCountry }, now);
+  const assignee = ai.begin ? null : await desk.autoAssignee(trx, zoneId, body.category, country, (role) => (isAdminRole(role) ? permissionsOf(role) : []));
   const ticketId = newId("tkt", now.getTime());
   const row = await trx
     .insertInto("support_tickets")
@@ -232,11 +232,12 @@ export async function openTicket(trx: Trx, who: Who, body: { tripId?: string; ca
     .returningAll()
     .executeTakeFirstOrThrow();
   const first = await trx.insertInto("ticket_messages").values({ message_id: newId("tmg", now.getTime()), ticket_id: ticketId, sender: who.actor, admin_id: null, text: body.text, at: now }).returning("n").executeTakeFirstOrThrow();
-  if (askAi) {
-    await askAi(row as TicketRow, first.n);
+  if (ai.begin) {
+    await ai.begin(row as TicketRow, first.n);
     return ownTicket(trx, who, ticketId, now);
   }
   if (assignee) await audit(trx, { adminId: null, action: "ticket.assign", targetType: "ticket", targetId: ticketId, zoneId, detail: { before: null, after: assignee, reason: "topic" }, at: now });
+  await ai.number?.(row as TicketRow);
   await sendAuto(trx, row as TicketRow, "person_wrote", now);
   await desk.refreshWaiting(trx, ticketId);
   // v0.18.23: the "Support ticket waiting" admin alert at once.
@@ -296,11 +297,11 @@ export async function writeOwnTicket(trx: Trx, who: Who, ticketId: string, text:
   return ownTicket(trx, who, ticketId);
 }
 
-/** 0.18.323 (contract.json#supportDesk.aiFirst.solvedCall): his answer to "Is your problem solved?". */
-export async function answerSolved(trx: Trx, who: Who, ticketId: string, solved: boolean, now: Date) {
+/** 0.18.323 (contract.json#supportDesk.aiFirst.solvedCall): his answer to the server's open question. */
+export async function answerSolved(trx: Trx, who: Who, ticketId: string, answer: Answer, now: Date) {
   const row = await trx.selectFrom("support_tickets").selectAll().where("ticket_id", "=", ticketId).where(ownColumn(who), "=", who.subjectId).where((eb) => eb.or([eb("opened_by", "!=", "admin"), eb("visible_to_person", "=", true)])).forUpdate().executeTakeFirst();
   if (row === undefined) throw notFound("No such ticket.", "ticket_not_found");
-  await heChose(trx, row, solved, now);
+  await heChose(trx, row, answer, now);
   return ownTicket(trx, who, ticketId, now);
 }
 

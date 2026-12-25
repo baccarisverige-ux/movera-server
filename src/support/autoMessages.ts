@@ -90,7 +90,7 @@ async function due(trx: Trx, country: string, m: AutoMessage, onSince: Date, now
      WHERE coalesce(z.country, s.country, ${desk.SUPPORT_FALLBACK_COUNTRY}) = ${country}
        AND s.opened_by <> 'admin' AND s.category <> ${DELETION_CATEGORY}
        AND ${support
-         ? sql`s.status = 'open' AND coalesce(s.ai_state, '') NOT IN ('thinking', 'talking', 'asked') AND s.waiting_since <= ${since} AND s.waiting_since >= ${onSince}`
+         ? sql`s.status = 'open' AND coalesce(s.ai_state, '') NOT IN ('thinking', 'talking', 'asked', 'offered') AND s.waiting_since <= ${since} AND s.waiting_since >= ${onSince}`
          : sql`s.status = 'pending' AND (SELECT l.sender = 'support' AND l.at <= ${since} AND l.at >= ${onSince} FROM ticket_messages l WHERE l.ticket_id = s.ticket_id AND l.auto IS NULL ORDER BY l.n DESC LIMIT 1)`}
        AND NOT EXISTS (SELECT 1 FROM ticket_auto_sent a WHERE a.ticket_id = s.ticket_id AND a.key = k.key)
      ORDER BY s.last_message_at, s.ticket_id
