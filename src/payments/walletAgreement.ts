@@ -82,12 +82,14 @@ export async function recordWalletAgreement(trx: Trx, input: { riderId: string; 
 }
 
 /**
- * Charges without a new wallet sheet (hold renewal, a route change's extra hold, extras, debt retry): allowed for a
- * wallet only with an accepted agreement of ANY version for that rider + wallet type. A card is always allowed here.
- * P3's debt retry calls this before an off-session wallet charge (one line, at integration).
+ * Charges and holds without a new wallet sheet (hold renewal, a late hold, the rest at the end, the daily and the next-ride
+ * try of a debt). Owner 2026-12-25: a wallet is NEVER charged automatically while the agreement is switched off: off means
+ * nobody was asked, so there is no yes. With the agreement on: an accepted one of ANY version for that rider + wallet type.
+ * A card is always allowed here.
  */
 export async function walletOffSessionAllowed(ex: Executor, riderId: string, method: string | null | undefined): Promise<boolean> {
-  if (!isWalletMethod(method) || !walletAgreementRequired()) return true;
+  if (!isWalletMethod(method)) return true;
+  if (!walletAgreementRequired()) return false;
   const row = await ex.selectFrom("wallet_agreements").select("text_version").where("rider_id", "=", riderId).where("wallet_type", "=", method).limit(1).executeTakeFirst();
   return row !== undefined;
 }

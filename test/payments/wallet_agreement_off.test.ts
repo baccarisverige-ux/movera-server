@@ -68,9 +68,9 @@ describe("contract v0.18.229: walletAgreement.required false = turned off", () =
     expect((await rows()).map((r) => r.wallet_type)).toEqual(["google_pay"]);
   });
 
-  it("off-session wallet charges do not wait for an agreement row", async () => {
+  it("off means nobody was asked: no wallet charge without the rider (owner 2026-12-25); a card as before", async () => {
     await db().deleteFrom("wallet_agreements").where("rider_id", "=", rider.id).execute();
-    expect(await walletOffSessionAllowed(db(), rider.id, "apple_pay")).toBe(true);
+    expect(await walletOffSessionAllowed(db(), rider.id, "apple_pay")).toBe(false);
     expect(await walletOffSessionAllowed(db(), rider.id, "card")).toBe(true);
     expect(typeof recordCardHold).toBe("function");
   });

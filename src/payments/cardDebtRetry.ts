@@ -11,6 +11,7 @@ import { alertOnce } from "./cardEvents.js";
 import { queueRefundOn } from "./cardRefund.js";
 import { LEASE_MS, notBackedOff, plannedOp, stripeOnce, type OpAnswer, type OpRow } from "./cardOps.js";
 import { CardDeclined, type StripeCardApi } from "./stripe.js";
+import { tripWalletOffSessionAllowed } from "./walletAgreement.js";
 import "./cardSchema.js";
 
 /**
@@ -279,7 +280,7 @@ const dailyRule = (debt: Pick<DebtRow, "status" | "payment_method_id" | "last_tr
  * used up, card stopped or missing, paused, card payments off, another charge of the debt still out at Stripe). A try that
  * got no answer: when the job sends it again. Never in the past.
  */
-export type NextTryDebt = Pick<DebtRow, "debt_id" | "payment_method_id" | "retries" | "status" | "created_at" | "last_try_at" | "paid_by"> & { zone_id: string | null };
+export type NextTryDebt = Pick<DebtRow, "debt_id" | "trip_id" | "payment_method_id" | "retries" | "status" | "created_at" | "last_try_at" | "paid_by"> & { zone_id: string | null };
 export async function nextDailyTries(ex: Executor, debts: readonly NextTryDebt[], now: Date): Promise<Map<string, Date>> {
   const next = new Map<string, Date>();
   const open = debts.filter((d) => d.status === "open" && d.payment_method_id !== null);
@@ -291,6 +292,7 @@ export async function nextDailyTries(ex: Executor, debts: readonly NextTryDebt[]
   const waits = new Map((await ex.selectFrom("card_job_failures").select(["ref_id", "next_try_at"]).where("ref_id", "in", ids).execute()).map((f) => [f.ref_id, f.next_try_at.getTime()]));
   const zones = new Map<string | null, RetrySettings>();
   for (const d of open) {
+    if (!(await tripWalletOffSessionAllowed(ex, d.trip_id))) continue; // dailyTry's rule
     const settings = zones.get(d.zone_id) ?? (await retrySettingsOfZone(ex, d.zone_id));
     zones.set(d.zone_id, settings);
     const mine = rows.filter((r) => r.debt_id === d.debt_id);
@@ -316,6 +318,8 @@ export async function dailyTry(db: Db, card: StripeCardApi, debt: DebtRow, now: 
   if (inFlight && (inFlight.payload as { kind?: string } | null)?.kind && (inFlight.payload as { kind?: string }).kind !== "daily") return false; // finished by the unrecorded pass with its own kind
   if (!inFlight) {
     if ((liveClaim(debt.paid_by, now) && !debt.paid_by?.endsWith(`:${keyOf(debt.debt_id, k)}`)) || !debt.payment_method_id) return false;
+    // Owner 2026-12-25: the debt of an Apple Pay / Google Pay ride is never charged automatically; the rider pays it herself.
+    if (!(await tripWalletOffSessionAllowed(db, debt.trip_id))) return false;
     const zone = (await db.selectFrom("trips").select("zone_id").where("trip_id", "=", debt.trip_id).executeTakeFirst())?.zone_id ?? null;
     const settings = await retrySettingsOfZone(db, zone);
     const rows = await db.selectFrom("rider_card_debt_tries").select(["payment_method_id", "off_session", "result", "decline_code", "advice_code", "at"]).where("debt_id", "=", debt.debt_id).execute();

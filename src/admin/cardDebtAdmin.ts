@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { tripWalletOffSessionAllowed } from "../payments/walletAgreement.js";
 import { sql } from "kysely";
 import { z } from "zod";
 import { adminCoversZone, authenticateAdmin, type Principal } from "../auth/guard.js";
@@ -142,7 +143,7 @@ export async function disputeCardDebt(db: Db, who: Principal, tripId: string, bo
       const stopped = stoppedCards(rows);
       const settings = await retrySettingsOfZone(trx, d.zone_id ?? null);
       const pm = d.payment_method_id ?? "";
-      after = d.retries + rows.length < settings.maxTries && !stopped.hard.includes(pm) && !stopped.offSession.includes(pm) ? "open" : "next_payment";
+      after = (await tripWalletOffSessionAllowed(trx, tripId)) && d.retries + rows.length < settings.maxTries && !stopped.hard.includes(pm) && !stopped.offSession.includes(pm) ? "open" : "next_payment";
       await trx.updateTable("rider_card_debts").set({ status: after, disputed_reason: null, disputed_at: null, disputed_by: null }).where("debt_id", "=", d.debt_id).execute();
       // The credit waited while the debt was disputed (debtWallet.creditPaysDebt).
       await creditPaysCardDebt(trx, d.rider_id, d.currency, now);
