@@ -256,3 +256,33 @@ describe("the debt", () => {
     expect((await b.row()).status).toBe("paid");
   });
 });
+
+describe("what the price tells the rider about an older debt (Quote.cardDebt: \"It is charged together with this ride\")", () => {
+  const told = async (paymentMethod?: string) => {
+    const body = { pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], categoryIds: ["economy"], ...(paymentMethod ? { paymentMethod } : {}) };
+    await rider.get("/rider/profile"); // an expired token is refreshed first, like the app
+    const res = await sim.request("POST", "/quotes", rider.token, body, { headers: { "x-contract-version": "0.18.228" } });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    return (res.body["quotes"] as Json[])[0]!["cardDebt"];
+  };
+  it.each(WALLETS)("%s: not told, and not taken", async (method) => {
+    const old = [await debt("card", "next_payment"), await debt(method, "next_payment")];
+    expect(await told(method)).toBeUndefined();
+    await ended(method, 1_100, 1_200);
+    await cardSweep(db(), sim.clock.now);
+    expect(sent("charge")).toBe(0);
+    for (const d of old) expect((await d.row()).status).toBe("next_payment");
+  });
+  it("card: told, and taken, a wallet ride's debt too", async () => {
+    const old = [await debt("card", "next_payment"), await debt("apple_pay", "next_payment")];
+    expect(await told("card")).toEqual({ amountMinor: 1_400, currency: "SEK" });
+    await ended("card", 1_100, 1_200);
+    await cardSweep(db(), sim.clock.now);
+    expect(fake.ops("charge").map((c) => c["amountMinor"])).toEqual([700, 700]);
+    for (const d of old) expect((await d.row()).status).toBe("paid");
+  });
+  it.each([undefined, "cash"])("method %s: as before", async (method) => {
+    await debt("card", "next_payment");
+    expect(await told(method)).toEqual({ amountMinor: 700, currency: "SEK" });
+  });
+});
