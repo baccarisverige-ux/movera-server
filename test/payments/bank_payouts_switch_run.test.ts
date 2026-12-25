@@ -452,14 +452,52 @@ describe("a payout without a zone follows the zone the driver is in now", () => 
 describe("heldBalance: the sum the switch holds back", () => {
   const held = async () => (await driverPayoutAccount(db(), a.id, sim.clock.now)).heldBalance.amountMinor;
 
-  it("zone off: what waits, with the earnings that are in no payout yet; on: 0 as before", async () => {
+  it("zone off: the payouts that wait; the earnings of the running period, in no payout, are not in it; on: 0 as before", async () => {
     await payout(a, 5000);
     await db().insertInto("earnings_entries").values({ entry_id: newId("ern"), driver_id: a.id, trip_id: null, kind: "bonus", currency: "SEK", amount_minor: 700, at: sim.clock.now }).execute();
     const before = await held();
     await zone("Z001", true);
     const on = await held();
     await db().deleteFrom("earnings_entries").where("driver_id", "=", a.id).where("amount_minor", "=", "700" as never).execute();
-    expect([before, on]).toEqual([5700, 0]);
+    expect([before, on]).toEqual([5000, 0]);
+  });
+  it("after what the driver owes from earlier periods, taken once over two payouts: the very sum that is sent when the zone goes on", async () => {
+    await payout(a, -1200);
+    await payout(a, 1000);
+    await payout(a, 5000);
+    const waits = await held();
+    await zone("Z001", true);
+    await transferRun(db(), sim.clock.now);
+    const sent = fake.ops("transfer").reduce((sum, t) => sum + Number(t["amountMinor"]), 0);
+    expect([waits, sent]).toEqual([4800, 4800]);
+  });
+  it("without a ride share that is held: the very sum that is sent", async () => {
+    const tripId = await insertTrip(db(), rider.id, { status: "completed", driverId: a.id });
+    await db().updateTable("trips").set({ card_available_on: later(30 * 24 * H) }).where("trip_id", "=", tripId).execute();
+    const id = await payout(a, 5000);
+    await db().insertInto("earnings_entries").values({ entry_id: newId("ern"), driver_id: a.id, trip_id: tripId, payout_id: id, kind: "trip", currency: "SEK", amount_minor: 2000, at: sim.clock.now } as never).execute();
+    const waits = await held();
+    await zone("Z001", true);
+    await transferRun(db(), sim.clock.now);
+    expect([waits, fake.ops("transfer").map((t) => t["amountMinor"])]).toEqual([3000, [3000]]);
+  });
+  it.each(["paused by an admin", "a company's driver"])("%s: the whole waiting sum as before, zone on or off", async (who) => {
+    await payout(a, -1200);
+    await payout(a, 5000);
+    const off = await db().transaction().execute(async (trx) => {
+      if (who.startsWith("paused")) await trx.updateTable("drivers").set({ payout_hold_at: sim.clock.now, payout_hold_reason: "check", payout_hold_by: "test" }).where("driver_id", "=", a.id).execute();
+      else {
+        const fleetId = newId("flt");
+        await trx.insertInto("fleets").values({ fleet_id: fleetId, name: "Test Taxi AB", owner_driver_id: b.id, org_number: "000000-0000", address: "Gatan 1", country: "SE", city_id: "stockholm", zone_id: "Z001", status: "approved", created_at: sim.clock.now, updated_at: sim.clock.now } as never).execute();
+        await trx.updateTable("drivers").set({ fleet_id: fleetId, fleet_linked_at: later(-400 * 24 * H) }).where("driver_id", "=", a.id).execute();
+      }
+      return (await driverPayoutAccount(trx, a.id, sim.clock.now)).heldBalance.amountMinor;
+    });
+    await zone("Z001", true);
+    const on = await held();
+    await db().updateTable("drivers").set({ payout_hold_at: null, payout_hold_reason: null, payout_hold_by: null, fleet_id: null, fleet_linked_at: null }).where("driver_id", "=", a.id).execute();
+    expect(off).toBe(5000);
+    expect(on).toBe(5000);
   });
   it("each payout by its own zone: only the one that waits counts", async () => {
     await zone("Z001", true);
