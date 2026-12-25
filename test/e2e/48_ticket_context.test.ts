@@ -169,8 +169,10 @@ describe("0.18.306: only who may open the conversation (contract 0.18.308)", () 
 describe("0.18.306: the ride", () => {
   it("safety, ride check, refund, reviews both ways, flag, note", async () => {
     const r = (await ok(context(agent, ticketId)))["ride"];
-    expect(r["safetyCases"]).toMatchObject({ state: "present", items: [{ incidentId: "inc_ctx1", kind: "sos", status: "resolved", raisedBy: "rider" }] });
-    expect(r["rideChecks"]).toMatchObject({ state: "present", items: [{ checkId: "chk1", trigger: "long_stop", answer: "need_help", side: "rider" }] });
+    // The conversation is free: the safety part is a Super admin's until somebody takes it.
+    const safety = (await ok(context(owner, ticketId)))["ride"];
+    expect(safety["safetyCases"]).toMatchObject({ state: "present", items: [{ incidentId: "inc_ctx1", kind: "sos", status: "resolved", raisedBy: "rider" }] });
+    expect(safety["rideChecks"]).toMatchObject({ state: "present", items: [{ checkId: "chk1", trigger: "long_stop", answer: "need_help", side: "rider" }] });
     expect(r["refunds"]).toMatchObject({ state: "present", items: [{ refundId: "ref_ctx1", amount: { amountMinor: 1500, currency: "SEK" }, status: "done", reasonCode: "goodwill" }] });
     expect(r["cleaningClaim"]).toEqual({ state: "none" });
     expect((r["reviews"]["items"] as Json[]).map((x) => [x["from"], x["stars"], x["comment"]]).sort()).toEqual([["driver", 5, "Very kind."], ["rider", 2, "Drove too fast."]]);
@@ -283,7 +285,7 @@ describe("0.18.306: the persons", () => {
   it("a part that cannot be read says so; the others are still answered", async () => {
     await sql`ALTER TABLE refunds RENAME TO refunds_away`.execute(sim.db);
     try {
-      const r = (await ok(context(agent, ticketId)))["ride"];
+      const r = (await ok(context(owner, ticketId)))["ride"];
       expect(r["refunds"]).toEqual({ state: "not_readable", why: "failed" });
       expect(r["safetyCases"]["state"]).toBe("present");
     } finally {
@@ -368,5 +370,71 @@ describe("0.18.306: what others reported about a person", () => {
     expect((body["driver"]["rating"]["reviews"] as Json[]).map((r) => [r["firstName"], r["stars"], r["words"]]).sort()).toEqual([["Olle", 5, "Good ride."], ["Rita", 2, "Drove too fast."]]);
     expect(body["driver"]["warnings"]).toEqual({ state: "none" });
     expect(body["rider"]["warnings"]).toMatchObject({ state: "present", count: 1, items: [{ kind: "warning", reason: "Be on time." }] });
+  });
+});
+
+describe("0.18.306: the safety part (SOS, Ride Check) of the ride, for who holds the conversation", () => {
+  const PARTS = ["safetyCases", "rideChecks"] as const;
+  const HIDDEN = [{ state: "not_readable", why: "no_right" }, { state: "not_readable", why: "no_right" }];
+  const safetyOf = async (who: Admin, id: string) => {
+    await sim.advance(1); // each read has its own second in the log
+    const r = (await ok(context(who, id)))["ride"];
+    return PARTS.map((name) => r[name] as Json);
+  };
+  const shown = async (who: Admin, id: string) => {
+    const seen = await safetyOf(who, id);
+    expect(seen).toMatchObject([{ state: "present", items: [{ incidentId: "inc_ctx1" }] }, { state: "present", items: [{ checkId: "chk1" }] }]);
+    expect(JSON.stringify(seen)).not.toMatch(/59\.12|closing words/);
+  };
+  const loggedParts = async (who: Admin, id: string) =>
+    ((await logs("support.ticket_context_viewed")).filter((r) => r.admin_id === who.id && r.target_id === id).at(-1)!.detail as { parts: string[] }).parts.filter((p) => p.startsWith("ride."));
+  const NAMED = ["ride.safetyCases", "ride.rideChecks"];
+
+  let holder: Admin;
+  let colleague: Admin;
+  let id: string;
+  beforeAll(async () => {
+    holder = await sim.admin("support", ["Z001"]);
+    colleague = await sim.admin("support", ["Z001"]);
+    id = await write(rider, "payment", "I paid twice.", tripId);
+  });
+
+  it("question 1, a free conversation: hidden for support staff, shown to a Super admin; the log names the part only when it was shown", async () => {
+    expect(await safetyOf(holder, id)).toEqual(HIDDEN);
+    expect(await loggedParts(holder, id)).toEqual([]);
+    await shown(owner, id);
+    expect(await loggedParts(owner, id)).toEqual(NAMED);
+  });
+
+  it("the holder with the support role and a Super admin see it, and the log names it; a colleague who does not hold the conversation gets nothing", async () => {
+    expect((await holder.post(`/admin/tickets/${id}/claim`, {})).status).toBe(200);
+    await shown(holder, id);
+    expect(await loggedParts(holder, id)).toEqual(NAMED);
+    await shown(owner, id);
+    const refused = await context(colleague, id);
+    expect([refused.status, refused.body["reason"]]).toEqual([403, "ticket_held_by_other"]);
+    // Holding this conversation shows nothing in another one on the same ride.
+    expect(await safetyOf(holder, ticketId)).toEqual(HIDDEN);
+  });
+
+  it("question 2, an ended conversation: hidden for who held it, shown to a Super admin", async () => {
+    expect((await holder.post(`/admin/tickets/${id}/solve`, {})).status).toBe(200);
+    expect(await safetyOf(holder, id)).toEqual(HIDDEN);
+    expect(await loggedParts(holder, id)).toEqual([]);
+    await shown(owner, id);
+  });
+
+  it("question 3, a role that reads safety cases anyway (incidents.read): shown in a free conversation and in an ended one it took part in", async () => {
+    await shown(ops, ticketId);
+    const mine = await write(rider, "lost_item", "I left my bag.", tripId);
+    expect((await ops.post(`/admin/tickets/${mine}/claim`, {})).status).toBe(200);
+    expect((await ops.post(`/admin/tickets/${mine}/solve`, {})).status).toBe(200);
+    await shown(ops, mine);
+  });
+
+  it("question 4, the reports about a person: the safety kinds are listed for who may open the conversation, also from another ride", async () => {
+    // driverTicket is about otherTrip and free; the safety case and the ride check are of tripId.
+    const items = (await ok(reports(colleague, driverTicket)))["driver"]["reports"]["items"] as Json[];
+    expect(items.filter((x) => ["safety_case", "need_help"].includes(x["kind"] as string)).map((x) => [x["kind"], x["tripId"]]).sort()).toEqual([["need_help", tripId], ["safety_case", tripId]]);
   });
 });
