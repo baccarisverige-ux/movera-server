@@ -30,6 +30,7 @@ import { driverTimes, freeByTime, leaveAtOf, planOf, reservationSettings, rideTy
 import { pokeAlerts } from "../alerts/detector.js";
 import { bookedNotStarted, cancelForBlockedRider, riderIsBlocked, tellBlockedRider } from "./blockedRider.js";
 import { BOOKED_LATE_REASON, takeBackDecision } from "./takeBack.js";
+import { checkLatePause, latePauseFields, latePauseOf } from "./latePause.js";
 
 /**
  * v0.18.17 Book later (CONTRACT.md §41, contract.json#bookLater; owner 2026-11-03 Q1–Q7). Everything a booked ride
@@ -459,24 +460,26 @@ async function itemOf(ex: Executor, trip: TripRow, s: ReservationSettings): Prom
 }
 
 /** GET /driver/reservations?scope=open|accepted (contract.json#bookLater.driver.list). */
-export async function driverReservations(ex: Executor, driverId: string, scope: "open" | "accepted", now: Date): Promise<{ items: Record<string, unknown>[]; nextCursor: null }> {
-  const driver = await ex.selectFrom("drivers").select(["zone_ids", "preferred_area_ids"]).where("driver_id", "=", driverId).executeTakeFirstOrThrow();
+export async function driverReservations(ex: Executor, driverId: string, scope: "open" | "accepted", now: Date): Promise<{ items: Record<string, unknown>[]; nextCursor: null; lateCancels?: number; pausedUntil?: string }> {
+  const driver = await ex.selectFrom("drivers").select(["driver_id", "zone_ids", "preferred_area_ids"]).where("driver_id", "=", driverId).executeTakeFirstOrThrow();
   // v0.18.172 (contract.json#preferredAreas.order): a ride is preferred when its pickup lies in one of his active areas.
   const inPreferred = await preferredMatcher(ex, driver.preferred_area_ids ?? []);
+  // v0.18.292 (contract.json#bookLater.driver.latePause): his late cancels and, while it runs, the end of the pause.
+  const pause = latePauseFields(await latePauseOf(ex, driver, now));
   if (scope === "accepted") {
     const rows = await ex.selectFrom("trips").selectAll().where("driver_id", "=", driverId).where("kind", "=", "scheduled").where("status", "=", "accepted").orderBy("scheduled_at").execute();
     const items = [];
     // v0.18.32 (bookedRideSeen.leaveNowName): his own accepted rides carry the rider's first name for the leave-now popup.
     // v0.18.172: his own rides keep their time order; they carry inPreferredArea for the label only.
     for (const row of rows) items.push({ ...(await itemOf(ex, row, await settingsFor(ex, row.zone_id))), riderFirstName: riderFirstNameOf(row), ...(row.guest_name ? { guestName: row.guest_name } : {}), inPreferredArea: inPreferred(row.pickup as { lat: number; lng: number }) });
-    return { items, nextCursor: null };
+    return { items, nextCursor: null, ...pause };
   }
   const zones = driver.zone_ids;
   const settings = new Map<string, ReservationSettings>();
   for (const zoneId of zones) settings.set(zoneId, await settingsFor(ex, zoneId));
   const on = zones.filter((z) => settings.get(z)!.on);
   if (zones.length > 0 && on.length === 0) throw new ApiError("forbidden", "Booked rides are off in your zone.", { reason: "reservations_off" });
-  if (on.length === 0) return { items: [], nextCursor: null };
+  if (on.length === 0 || pause.pausedUntil) return { items: [], nextCursor: null, ...pause };
   const rows = await ex.selectFrom("trips").selectAll().where("kind", "=", "scheduled").where("status", "=", "requested").where("zone_id", "in", on).where("scheduled_at", ">", now).orderBy("scheduled_at").limit(200).execute();
   const items = [];
   for (const row of rows) {
@@ -487,7 +490,7 @@ export async function driverReservations(ex: Executor, driverId: string, scope: 
   }
   // v0.18.172 (contract.json#preferredAreas.order): preferred first, then the rest, each group keeping the scheduled_at
   // order above (a stable sort). Visibility is unchanged: the same rides as before (the same 200 rows), only reordered.
-  return { items: [...items.filter((i) => i.inPreferredArea), ...items.filter((i) => !i.inPreferredArea)], nextCursor: null };
+  return { items: [...items.filter((i) => i.inPreferredArea), ...items.filter((i) => !i.inPreferredArea)], nextCursor: null, ...pause };
 }
 
 async function lockScheduled(trx: Trx, tripId: string): Promise<TripRow> {
@@ -505,6 +508,7 @@ export async function acceptReservation(trx: Trx, driverId: string, tripId: stri
   if (trip.status !== "requested") throw new ApiError("conflict", "Another driver took this ride.", { reason: "reservation_taken" });
   if (expectedVersion !== undefined) expectVersion(trip, expectedVersion, "driver");
   const driver = await trx.selectFrom("drivers").selectAll().where("driver_id", "=", driverId).forUpdate().executeTakeFirstOrThrow();
+  await checkLatePause(trx, driver, now);
   if (s.hideClashing && (await clashes(trx, driverId, trip, s))) throw new ApiError("conflict", "This ride is too close to another booked ride you have.", { reason: "reservation_clash" });
   if (driver.account_status !== "active" || (await listedDrivers(trx, trip, { ...s, hideClashing: false }, now, { onlyDriverId: driverId })).length === 0) {
     throw new ApiError("not_found", "This ride is not in your list.", { reason: "reservation_not_open" });
