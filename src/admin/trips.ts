@@ -149,14 +149,44 @@ async function checkBonus(ex: Executor, trip: TripRow, amount: Money, scope: Bon
 }
 
 /**
- * v0.18.90 BQ-M21 (contract.json#moneyBase.lostDriverPaid): the lost-driver payment is checked and kept on the trip
- * BEFORE the trip's command, so the command's projection and stored event already take it off what Movera keeps.
+ * v0.18.90 BQ-M21 (contract.json#moneyBase.lostDriverPaid): the lost-driver payment (checked by bonusNow) is kept on the
+ * trip BEFORE the trip's command, so the command's projection and stored event already take it off what Movera keeps.
  */
 async function keepLostDriverPay(trx: Trx, trip: TripRow, bonus: Money | undefined) {
   if (!bonus) return;
+  await trx.updateTable("trips").set({ lost_driver_paid_minor: sql`lost_driver_paid_minor + ${bonus.amountMinor}` }).where("trip_id", "=", trip.trip_id).execute();
+}
+
+async function checkLostDriverPay(trx: Trx, trip: TripRow, bonus: Money) {
   if (!trip.driver_id) throw badRequest("This trip has no driver to pay.", "no_driver");
   await checkBonus(trx, trip, bonus);
-  await trx.updateTable("trips").set({ lost_driver_paid_minor: sql`lost_driver_paid_minor + ${bonus.amountMinor}` }).where("trip_id", "=", trip.trip_id).execute();
+}
+
+/**
+ * v0.18.298 (contract.json#adminApproval.partB.bonusInside): a bonus inside assign / radar group / cancel / reassign meets
+ * the money gate here, after the version and the bonus rules were checked. true = give it now; false = it waits for a
+ * second admin (filed by the gate) and the action goes on without it. The routes pass the gate (moneyApprovals.ts).
+ */
+export type HeldBonus = { amount: Money; applyTo?: BonusScope; lostDriverId?: string };
+export type BonusGate = (trip: TripRow, bonus: HeldBonus) => Promise<boolean>;
+
+async function bonusNow(trip: TripRow, body: { driverBonus?: Money; bonusGate?: BonusGate }, check: (amount: Money) => Promise<void>, about: Omit<HeldBonus, "amount">): Promise<Money | undefined> {
+  if (!body.driverBonus) return undefined;
+  await check(body.driverBonus);
+  return !body.bonusGate || (await body.bonusGate(trip, { amount: body.driverBonus, ...about })) ? body.driverBonus : undefined;
+}
+
+/**
+ * v0.18.298: a waiting cancel / reassign bonus was approved: the driver who LOST the trip is paid, whoever has the trip
+ * now and whether or not it ended (the Driver bonus button would pay the next driver, or refuse an ended trip).
+ */
+export async function adminLostDriverBonus(trx: Trx, who: Principal, tripId: string, body: { expectedVersion: number; amount: Money; lostDriverId: string }, now: Date): Promise<TripRow> {
+  const trip = await lockForAdmin(trx, who, tripId, body.expectedVersion);
+  await checkBonus(trx, trip, body.amount);
+  const updated = await touchTrip(trx, trip, { lost_driver_paid_minor: Number(trip.lost_driver_paid_minor ?? 0) + body.amount.amountMinor }, now);
+  await payLostDriver(trx, { ...updated, driver_id: body.lostDriverId }, body.amount, now);
+  await audit(trx, { adminId: who.subjectId, action: "trip.driver_bonus", targetType: "trip", targetId: tripId, zoneId: trip.zone_id, detail: { amount: body.amount, lostDriverId: body.lostDriverId }, at: now });
+  return updated;
 }
 
 /** Movera's money for the driver who lost the trip (owner decisions 32, 33): a bonus entry, at once (after keepLostDriverPay). */
@@ -167,49 +197,53 @@ async function payLostDriver(trx: Trx, trip: TripRow, bonus: Money | undefined, 
   await resumTripDay(trx, trip.trip_id, now);
 }
 
+/** The audit line of an action whose bonus waits says so. */
+const heldDetail = (body: { driverBonus?: Money }, given: Money | undefined) => (body.driverBonus && !given ? { driverBonusWaiting: body.driverBonus } : {});
+
 /* ---------------------------------------------------------------- cancel, reassign */
 
-type ReasonBody = { expectedVersion: number; reasonCode: string; note: string; driverBonus?: Money };
+type ReasonBody = { expectedVersion: number; reasonCode: string; note: string; driverBonus?: Money; bonusGate?: BonusGate };
 
 export async function adminCancel(trx: Trx, who: Principal, tripId: string, body: ReasonBody, now: Date): Promise<TripRow> {
   if (!ADMIN_REASONS.includes(body.reasonCode)) throw badRequest(`${body.reasonCode} is not an admin reason.`, "invalid_reason_code");
   const trip = await lockForAdmin(trx, who, tripId, body.expectedVersion);
   // The rider pays nothing (owner decision 33); the admin's note stays in the audit.
   const cancellation = { actor: "admin", reasonCode: body.reasonCode, at: now.toISOString(), fee: null };
-  await keepLostDriverPay(trx, trip, body.driverBonus);
+  const driverBonus = await bonusNow(trip, body, (amount) => checkLostDriverPay(trx, trip, amount), { lostDriverId: trip.driver_id! });
+  await keepLostDriverPay(trx, trip, driverBonus);
   // S5 J6 (owner 2026-11-13): an end without a paid ride follows only the cancel-fee rules; the admin's change is dropped.
   const cancelled = await applyCommand(trx, trip, { command: "cancel", actor: "admin", now, set: { ...FREE_END_COLUMNS, cancellation: JSON.stringify(cancellation), ended_by_command: "cancel", ended_at: now, search_step: null, driver_adjustments_minor: 0 } });
   await stopSearch(trx, cancelled, now);
-  await payLostDriver(trx, trip, body.driverBonus, now);
+  await payLostDriver(trx, trip, driverBonus, now);
   await releaseDriver(trx, trip.driver_id, now);
-  await audit(trx, { adminId: who.subjectId, action: "trip.cancel", targetType: "trip", targetId: tripId, zoneId: trip.zone_id, detail: { reasonCode: body.reasonCode, note: body.note, from: trip.status, driverId: trip.driver_id, driverBonus: body.driverBonus ?? null }, at: now });
+  await audit(trx, { adminId: who.subjectId, action: "trip.cancel", targetType: "trip", targetId: tripId, zoneId: trip.zone_id, detail: { reasonCode: body.reasonCode, note: body.note, from: trip.status, driverId: trip.driver_id, driverBonus: driverBonus ?? null, ...heldDetail(body, driverBonus) }, at: now });
   return cancelled;
 }
 
 export async function adminReassign(trx: Trx, who: Principal, tripId: string, body: ReasonBody, now: Date): Promise<TripRow> {
   if (!ADMIN_REASONS.includes(body.reasonCode)) throw badRequest(`${body.reasonCode} is not an admin reason.`, "invalid_reason_code");
   const trip = await lockForAdmin(trx, who, tripId, body.expectedVersion);
-  await keepLostDriverPay(trx, trip, body.driverBonus);
-  await payLostDriver(trx, trip, body.driverBonus, now);
+  const driverBonus = await bonusNow(trip, body, (amount) => checkLostDriverPay(trx, trip, amount), { lostDriverId: trip.driver_id! });
+  await keepLostDriverPay(trx, trip, driverBonus);
+  await payLostDriver(trx, trip, driverBonus, now);
   // v0.18.50 §72 (L6): a booked ride a driver holds goes back to the list like Unassign (he is not barred from it).
   const back = trip.kind === "scheduled" && trip.status === "accepted" && trip.next_after_trip_id === null
     ? await reassignHeldBooked(trx, trip, now)
     : await backToDispatch(trx, trip, { command: "reassign", actor: "admin", now });
-  await audit(trx, { adminId: who.subjectId, action: "trip.reassign", targetType: "trip", targetId: tripId, zoneId: trip.zone_id, detail: { reasonCode: body.reasonCode, note: body.note, from: trip.status, driverId: trip.driver_id, driverBonus: body.driverBonus ?? null }, at: now });
+  await audit(trx, { adminId: who.subjectId, action: "trip.reassign", targetType: "trip", targetId: tripId, zoneId: trip.zone_id, detail: { reasonCode: body.reasonCode, note: body.note, from: trip.status, driverId: trip.driver_id, driverBonus: driverBonus ?? null, ...heldDetail(body, driverBonus) }, at: now });
   return back;
 }
 
 /* ---------------------------------------------------------------- assign, radar group, bonus */
 
-type OfferBody = { expectedVersion: number; note?: string; driverBonus?: Money; priority?: boolean; applyTo?: BonusScope };
+type OfferBody = { expectedVersion: number; note?: string; driverBonus?: Money; priority?: boolean; applyTo?: BonusScope; bonusGate?: BonusGate };
 
 /** The kinds a send's money is for: what the admin chose, else the kind of this send (exclusive or radar). */
 const sendScope = (body: OfferBody, kind: "assigned" | "radar"): BonusScope => body.applyTo ?? (kind === "radar" ? "radar" : "exclusive");
 
-async function withBonus(trx: Trx, trip: TripRow, body: OfferBody, scope: BonusScope): Promise<TripRow> {
-  if (!body.driverBonus && body.priority === undefined) return trip;
-  if (body.driverBonus) await checkBonus(trx, trip, body.driverBonus, scope);
-  await trx.updateTable("trips").set(addBonus(trip, body.driverBonus?.amountMinor ?? 0, scope, body.priority)).where("trip_id", "=", trip.trip_id).execute();
+async function withBonus(trx: Trx, trip: TripRow, bonus: Money | undefined, priority: boolean | undefined, scope: BonusScope): Promise<TripRow> {
+  if (!bonus && priority === undefined) return trip;
+  await trx.updateTable("trips").set(addBonus(trip, bonus?.amountMinor ?? 0, scope, priority)).where("trip_id", "=", trip.trip_id).execute();
   return trx.selectFrom("trips").selectAll().where("trip_id", "=", trip.trip_id).executeTakeFirstOrThrow();
 }
 
@@ -217,12 +251,14 @@ async function offerTo(trx: Trx, who: Principal, tripId: string, driverIds: stri
   let trip = await lockForAdmin(trx, who, tripId, body.expectedVersion);
   // Locked once a driver accepted (contract.json#adminDispatch.lockedStatuses): the transition table says so.
   const scope = sendScope(body, kind);
-  trip = await withBonus(trx, trip, body, scope);
+  const before = trip;
+  const driverBonus = await bonusNow(before, body, (amount) => checkBonus(trx, before, amount, scope), { applyTo: scope });
+  trip = await withBonus(trx, before, driverBonus, body.priority, scope);
   trip = await applyCommand(trx, trip, { command: "assign", actor: "admin", now });
   // Same path as "Add money": every open offer of the trip shows the new money / Priority badge at once (offer_updated).
-  if (body.driverBonus || body.priority !== undefined) await refreshOpenOffers(trx, trip, now, scope);
+  if (driverBonus || body.priority !== undefined) await refreshOpenOffers(trx, trip, now, scope);
   const sent = await sendAdminOffers(trx, trip, driverIds, kind, now, extra.seconds);
-  await audit(trx, { adminId: who.subjectId, action: kind === "assigned" ? "trip.assign" : "trip.radar_group", targetType: "trip", targetId: tripId, zoneId: trip.zone_id, detail: { driverIds, note: body.note ?? null, driverBonus: body.driverBonus ?? null, ...(body.driverBonus || body.priority !== undefined ? { applyTo: scope } : {}), priority: body.priority ?? null, groupId: sent.groupId, sentTo: sent.offers.map((o) => o["driverId"]), refreshed: sent.kept.map((o) => o["driverId"]), skipped: sent.skipped, ...(extra.detail ?? {}) }, at: now });
+  await audit(trx, { adminId: who.subjectId, action: kind === "assigned" ? "trip.assign" : "trip.radar_group", targetType: "trip", targetId: tripId, zoneId: trip.zone_id, detail: { driverIds, note: body.note ?? null, driverBonus: driverBonus ?? null, ...heldDetail(body, driverBonus), ...(driverBonus || body.priority !== undefined ? { applyTo: scope } : {}), priority: body.priority ?? null, groupId: sent.groupId, sentTo: sent.offers.map((o) => o["driverId"]), refreshed: sent.kept.map((o) => o["driverId"]), skipped: sent.skipped, ...(extra.detail ?? {}) }, at: now });
   // A driver who already saw the trip keeps that offer: it is listed with the new ones (no shape change; the admin counts
   // the offers outside groupId as refreshed).
   return { trip, ...sent, offers: [...sent.offers, ...sent.kept] };
@@ -332,7 +368,7 @@ async function sendWithMoney(trx: Trx, trip: TripRow, scope: BonusScope, now: Da
   return done;
 }
 
-export async function adminDriverBonus(trx: Trx, who: Principal, tripId: string, body: { expectedVersion: number; amount: Money; priority?: boolean; note?: string; applyTo?: BonusScope }, now: Date): Promise<TripRow & { moneySend?: MoneySend }> {
+export async function adminDriverBonus(trx: Trx, who: Principal, tripId: string, body: { expectedVersion: number; amount: Money; priority?: boolean; note?: string; applyTo?: BonusScope; moneyOnly?: boolean }, now: Date): Promise<TripRow & { moneySend?: MoneySend }> {
   const trip = await lockForAdmin(trx, who, tripId, body.expectedVersion);
   if (["cancelled_by_rider", "cancelled_by_driver", "cancelled_by_admin", "cancelled_by_system", "expired", "failed", "no_show"].includes(trip.status)) {
     throw new ApiError("invalid_transition", "This trip is over; pay a lost driver with the cancel or reassign bonus.", { reason: "trip_over", projection: tripProjection(trip, "admin") });
@@ -358,10 +394,11 @@ export async function adminDriverBonus(trx: Trx, who: Principal, tripId: string,
     await resumTripDay(trx, tripId, now);
   }
   await refreshOpenOffers(trx, updated, now, scope);
-  // Only a caller that chose a kind gets the immediate send (older callers: money only, as before).
+  // Only a caller that chose a kind gets the immediate send (older callers: money only, as before). moneyOnly (v0.18.298): a
+  // bonus that waited beside an assign / radar send; its offers already went out, so the approval never sends another.
   let current = updated;
   let moneySend: MoneySend | undefined;
-  if (!taken && body.applyTo && ["searching", "offered"].includes(updated.status)) {
+  if (!taken && body.applyTo && !body.moneyOnly && ["searching", "offered"].includes(updated.status)) {
     // Live test 2026-11-01: nobody free → no offer went out, so the trip keeps its waiting status (searching) for the
     // automatic dispatch; it becomes offered only when an offer was really sent.
     moneySend = await sendWithMoney(trx, updated, scope, now);

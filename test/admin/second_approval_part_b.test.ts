@@ -282,7 +282,7 @@ describe("a driver bonus inside assign, radar group, cancel and reassign (M24, R
   const tripRow = (tripId: string) => db().selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
   const bonusEntries = async (tripId: string) => (await db().selectFrom("earnings_entries").select(["driver_id", "amount_minor"]).where("trip_id", "=", tripId).where("kind", "=", "bonus").execute()).map((e) => [e.driver_id, Number(e.amount_minor)]);
   const waiting = (tripId: string) => db().selectFrom("approvals").select(["approval_id", "action", "status", "amount_minor", "currency", "zone_id"]).where("target_id", "=", tripId).execute();
-  const openOffers = (tripId: string) => db().selectFrom("offers").select(["driver_id", "kind"]).where("trip_id", "=", tripId).where("state", "=", "open").execute();
+  const openOffers = (tripId: string) => db().selectFrom("offers").select(["driver_id", "kind"]).where("trip_id", "=", tripId).where("status", "=", "open").execute();
   type Inside = "assign" | "radar-group" | "cancel" | "reassign";
   /** A trip the action can run on: searching for the sends, taken by the driver for cancel / reassign. */
   const tripFor = async (path: Inside) => (path === "assign" || path === "radar-group" ? (await rider.book()).tripId : (await bookAndAccept(sim, rider, driver)).tripId);
@@ -330,7 +330,7 @@ describe("a driver bonus inside assign, radar group, cancel and reassign (M24, R
     await setting(true, LIMIT);
     const tripId = await tripFor("assign");
     const id = String(((await send("assign", tripId, 15_000, { approvalAware: true })).body["bonusApproval"] as Json)["approvalId"]);
-    await db().updateTable("offers").set({ state: "expired" }).where("trip_id", "=", tripId).execute();
+    await db().updateTable("offers").set({ status: "expired" }).where("trip_id", "=", tripId).execute();
     expect((await second.post(`/admin/approvals/${id}/approve`, {})).status).toBe(200);
     expect(await openOffers(tripId)).toEqual([]);
     expect(Number((await tripRow(tripId)).driver_bonus_minor)).toBe(15_000);
