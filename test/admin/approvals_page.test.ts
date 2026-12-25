@@ -94,7 +94,7 @@ async function paidRide(zone = "Z001"): Promise<{ tripId: string; rider: string;
   await db().updateTable("riders").set({ first_name: "Rut" }).where("rider_id", "=", rider).execute();
   await db().updateTable("drivers").set({ first_name: "Dan", zone_ids: [zone], country: "SE" }).where("driver_id", "=", driver).execute();
   const tripId = await insertTrip(db(), rider, { driverId: driver, status: "completed" });
-  await db().updateTable("trips").set({ zone_id: zone, payment_method: "cash", payment_status: "captured", completed_at: clock.now } as never).where("trip_id", "=", tripId).execute();
+  await db().updateTable("trips").set({ zone_id: zone, payment_method: "cash", payment_status: "captured" }).where("trip_id", "=", tripId).execute();
   return { tripId, rider, driver };
 }
 const versionOf = async (tripId: string) => (await db().selectFrom("trips").select("version").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).version;
@@ -205,6 +205,7 @@ describe("GET /admin/approvals/{approvalId}: one request's details", () => {
     const id = await waiting(await approveRun(1), null);
     await db().updateTable("approvals").set({ payload: sql`payload - 'payoutIds'` as never }).where("approval_id", "=", id).execute();
     expect((await details(id, allZones)).body["payouts"]).toEqual({ items: [], total: [SEK(5000)], complete: false });
+    clock.now = new Date(clock.now.getTime() + 60_000); // no other run was approved at this moment
     expect((await decide(id, "approve", allZones)).statusCode).toBe(200);
     expect((await details(id, allZones)).body["payouts"]).toMatchObject({ total: [SEK(5000)], complete: true, items: [{ amount: SEK(5000) }] });
   });
