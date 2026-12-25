@@ -158,7 +158,7 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
   };
   const view = async (trip: Promise<Parameters<typeof tripProjection>[0]>) => ({ status: 200, body: tripProjection(await trip, "admin") });
 
-  // v0.18.298 (contract.json#adminApproval.partB.bonusInside): the driver bonus inside these four meets the money gate; the
+  // v0.18.298 (contract.json#adminApproval.partB.actions.bonusInside): the driver bonus inside these four meets the money gate; the
   // action itself never waits. bonusApproval in the answer = the bonus waits for a second admin.
   const withBonusInside = <B extends z.ZodObject>(path: BonusInside, schema: B, run: (trx: Trx, who: Principal, tripId: string, body: never) => Promise<object>) =>
     command(path, "trips.intervene", schema.extend(GATE), async (trx, who, id, raw) => {

@@ -163,7 +163,7 @@ async function checkLostDriverPay(trx: Trx, trip: TripRow, bonus: Money) {
 }
 
 /**
- * v0.18.298 (contract.json#adminApproval.partB.bonusInside): a bonus inside assign / radar group / cancel / reassign meets
+ * v0.18.298 (contract.json#adminApproval.partB.actions.bonusInside): a bonus inside assign / radar group / cancel / reassign meets
  * the money gate here, after the version and the bonus rules were checked. true = give it now; false = it waits for a
  * second admin (filed by the gate) and the action goes on without it. The routes pass the gate (moneyApprovals.ts).
  */
