@@ -47,6 +47,8 @@ export interface SupportTicketsTable {
   ai_state: ColumnType<AiState | null, AiState | null | undefined, AiState | null>;
   /** Since when it is in this state; while `thinking`: since his newest message. */
   ai_since: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** Danger was seen: staff are called although the AI has it. */
+  ai_danger: Generated<boolean>;
   handed_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   handed_reason: ColumnType<string | null, string | null | undefined, string | null>;
 }

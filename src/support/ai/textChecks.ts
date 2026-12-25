@@ -19,6 +19,8 @@ const word = (...parts: string[]) => new RegExp(`(?<![\\p{L}])(?:${parts.join("|
 
 const SPAN = "(?:sekund|minut|timm|tim|dag|dygn|second|hour|day|minute|heure|jour)";
 const WRONG: readonly [why: string, pattern: RegExp][] = [
+  // Injuries, violence, medicine: only the server's own emergency line and people speak about them.
+  ["advice", word("hospital", "doctor", "nurse", "ambulance", "police", "medicin", "medic(?:al|ation)", "pill", "painkill", "first aid", "wound", "bleed", "bandage", "run away", "hit (?:him|her|them|back)", "fight", "defend yourself", "weapon", "sjukhus", "läkare", "vårdcentral", "ambulans", "polis", "läkemedel", "tablett", "värktablett", "första hjälpen", "sår(?![\\p{L}])", "såret", "blöd", "förband", "spring (?:ifrån|bort)", "slå (?:tillbaka|honom|henne)", "försvara dig", "vapen", "h[ôo]pital", "médecin", "docteur", "infirmi", "médicament", "comprimé", "premiers secours", "plaie", "blessure", "saign", "pansement", "fuyez", "frappez", "défendez-vous", "arme(?![\\p{L}])")],
   ["soon", word("soon", "shortly", "in a moment", "right away", `within\\s+\\S+\\s+${SPAN}`, "snart", "strax", "inom kort", "så fort", "genast", `inom\\s+\\S+\\s+${SPAN}`, "bientôt", "sous peu", "dès que possible", "plus brefs délais", "tout de suite", "tout à l['’]heure", `d['’]ici\\s+\\S+\\s+${SPAN}`)],
   ["question", /(?:solved|resolved|löst|résolue?)\s*\?/iu],
   ["promise", word("will (?:be )?refund", "refund you", "will (?:get|receive) (?:a |your )?(?:refund|money)", "money back", "compensat", "reimburs", "återbetalar", "att återbetala", "få (?:en )?återbetalning", "få (?:pengarna|tillbaka)", "ersättning", "kompens", "gottgör", "rembourser", "ser(?:a|ez|ont) rembours", "recevrez un rembours", "indemni", "dédommag")],

@@ -1,8 +1,9 @@
 /**
- * Contract 0.18.323 (contract.json#supportDesk.aiFirst.danger): words with which the AI never answers. How one line of the
+ * Contract 0.18.323 (contract.json#supportDesk.aiFirst.danger): words with which the server puts the emergency number in
+ * front of the AI's answer and calls staff at once. How one line of the
  * list is read: `hota*` = a word that begins so, `*olyck*` = anywhere in a word, `kniv` = the whole word, `slog mig` =
  * these words next to each other. Capitals and accents do not count, but for a line that ends with ◆. An apostrophe may
- * be there, be a space or be missing. A false hit only means that a person answers.
+ * be there, be a space or be missing. A false hit only shows the number and calls staff.
  */
 /** The owner has not approved the list yet. While it is empty the AI starts for nobody (parts.ts aiReady). */
 export const DANGER_WORDS: readonly string[] = [];

@@ -31,7 +31,7 @@ export const aiHas = (state: AiState | null | undefined): boolean => state != nu
 type Who = { actor: "rider" | "driver"; subjectId: string };
 export type AiTicket = {
   ticket_id: string; category: string; zone_id: string | null; country?: string | null; rider_id: string | null; driver_id: string | null;
-  opened_by: "rider" | "driver" | "admin"; ai_state?: AiState | null; assigned_admin_id?: string | null;
+  opened_by: "rider" | "driver" | "admin"; ai_danger?: boolean; ai_state?: AiState | null; assigned_admin_id?: string | null;
 };
 const personOf = (t: Pick<AiTicket, "rider_id" | "driver_id">): Who => (t.rider_id ? { actor: "rider", subjectId: t.rider_id } : { actor: "driver", subjectId: t.driver_id! });
 
@@ -48,10 +48,33 @@ export async function aiFor(ex: Executor, who: Who, country: string): Promise<Re
   return on ? s : null;
 }
 
-/** Why a person must answer this text, decided without the AI, or null. */
-function forPerson(text: string, s: ReadySettings): Handed | null {
-  if (supportAi().dangerous(text)) return "danger";
-  return text.length > s.limits.maxMessageChars ? "too_long" : null;
+const tooLong = (text: string, s: ReadySettings): boolean => text.length > s.limits.maxMessageChars;
+
+/* ---------------------------------------------------------------- danger */
+
+/**
+ * Owner 2026-12-25, "AI always first": also in danger the AI has the chat; the server puts the emergency number in front
+ * (job.ts) and calls staff at once. The topic Safety, or a word of the list under any topic (boss 2026-12-25: at once too).
+ */
+const ofDanger = (t: { category: string; subject: string; text: string }): boolean => SAFETY_TOPICS.includes(t.category) || supportAi().dangerous(t.subject) || supportAi().dangerous(t.text);
+
+/** Staff are called now, exactly as for a ticket without the AI: the topic's staff member, the waiting time and the alert. */
+export async function callStaff(trx: Trx, t: AiTicket, now: Date): Promise<void> {
+  if (!t.ai_danger) {
+    await trx.updateTable("support_tickets").set({ ai_danger: true }).where("ticket_id", "=", t.ticket_id).execute();
+    t.ai_danger = true;
+  }
+  await giveToTopic(trx, t, now);
+  await desk.refreshWaiting(trx, t.ticket_id);
+  await pokeAlerts(trx, now);
+}
+async function giveToTopic(trx: Trx, t: AiTicket, now: Date): Promise<void> {
+  if (t.assigned_admin_id) return;
+  const to = await desk.autoAssignee(trx, t.zone_id, t.category, t.country ?? null, (role) => (isAdminRole(role) ? permissionsOf(role) : []));
+  if (!to) return;
+  await trx.updateTable("support_tickets").set(givenTo(to, now)).where("ticket_id", "=", t.ticket_id).execute();
+  t.assigned_admin_id = to;
+  await audit(trx, { adminId: null, action: "ticket.assign", targetType: "ticket", targetId: t.ticket_id, zoneId: t.zone_id, detail: { before: null, after: to, reason: "topic" }, at: now });
 }
 
 /* ---------------------------------------------------------------- the limits, taken before the call */
@@ -103,10 +126,12 @@ async function dropWaiting(trx: Trx, ticketId: string, now: Date): Promise<void>
  * the topic's staff member gets it only when a person answers. The returned function books the call for its first message.
  */
 export async function aiStarts(trx: Trx, who: Who, t: { category: string; subject: string; text: string; country: string | null }, now: Date): Promise<((ticket: AiTicket, n: string) => Promise<void>) | null> {
-  if (SAFETY_TOPICS.includes(t.category)) return null;
   const s = await aiFor(trx, who, t.country ?? desk.SUPPORT_FALLBACK_COUNTRY);
-  if (s === null || supportAi().dangerous(t.subject) || forPerson(t.text, s) !== null || (await hasPlace(trx, who, s, now)) !== null) return null;
-  return (ticket, n) => book(trx, ticket, n, s, now);
+  if (s === null || tooLong(t.text, s) || (await hasPlace(trx, who, s, now)) !== null) return null;
+  return async (ticket, n) => {
+    await book(trx, ticket, n, s, now);
+    if (ofDanger(t)) await callStaff(trx, ticket, now);
+  };
 }
 
 /** He wrote (message `n`) in a chat the AI has. Afterwards the AI thinks, a person has it, or it is solved. */
@@ -114,13 +139,19 @@ export async function heWrote(trx: Trx, t: AiTicket, n: string, text: string, no
   const who = personOf(t);
   const s = await aiFor(trx, who, await desk.ticketCountry(trx, t));
   if (s === null) return handOver(trx, t, "switched_off", now);
-  const why = forPerson(text, s);
-  if (why !== null) return handOver(trx, t, why, now);
+  if (tooLong(text, s)) return handOver(trx, t, "too_long", now);
+  if (t.ai_state === "talking" && yesOrNo(text) === true && (await askedForPerson(trx, t))) return handOver(trx, t, "asked_person", now);
   const said = t.ai_state === "asked" ? yesOrNo(text) : null;
   if (said !== null) return said ? solve(trx, t, now) : handOver(trx, t, "not_solved", now);
   const full = await hasPlace(trx, who, s, now, t.ticket_id);
   if (full !== null) return handOver(trx, t, full, now);
   await book(trx, t, n, s, now);
+  if (supportAi().dangerous(text)) await callStaff(trx, t, now);
+}
+/** Did the last answer end with the server's "Do you want to talk to an agent?"? */
+async function askedForPerson(ex: Executor, t: AiTicket): Promise<boolean> {
+  const last = await ex.selectFrom("ticket_messages").select("text").where("ticket_id", "=", t.ticket_id).where("auto", "=", AI_MESSAGE).orderBy("n", "desc").limit(1).executeTakeFirst();
+  return last !== undefined && Object.values(WORDS.wantPerson).some((q) => last.text.endsWith(q));
 }
 
 /** The buttons Yes and No: his choice stands in the chat as his own message. */
@@ -140,7 +171,7 @@ async function solve(trx: Trx, t: AiTicket, now: Date): Promise<void> {
 }
 
 export type Handed =
-  | "not_solved" | "asked_person" | "danger" | "does_not_know" | "no_fact" | "text_refused" | "too_long"
+  | "not_solved" | "asked_person" | "does_not_know" | "no_fact" | "text_refused" | "too_long"
   | "limit" | "error" | "slow" | "budget" | "switched_off" | "staff";
 const HE_WANTED: readonly Handed[] = ["not_solved", "asked_person"];
 /**
@@ -166,13 +197,7 @@ export async function handOver(trx: Trx, t: AiTicket, reason: Handed, now: Date)
   if (!normal) await trx.insertInto("ticket_messages").values({ message_id: newId("tmg", now.getTime()), ticket_id: t.ticket_id, sender: "support", admin_id: null, text: line, auto: AI_HANDED, at: now }).execute();
   await trx.updateTable("support_tickets").set({ ai_state: "handed", ai_since: now, handed_at: now, handed_reason: reason, updated_at: now, ...(normal ? {} : { last_message_at: now }) }).where("ticket_id", "=", t.ticket_id).execute();
   t.ai_state = "handed";
-  if (reason !== "staff" && !t.assigned_admin_id) {
-    const to = await desk.autoAssignee(trx, t.zone_id, t.category, t.country ?? null, (role) => (isAdminRole(role) ? permissionsOf(role) : []));
-    if (to) {
-      await trx.updateTable("support_tickets").set(givenTo(to, now)).where("ticket_id", "=", t.ticket_id).execute();
-      await audit(trx, { adminId: null, action: "ticket.assign", targetType: "ticket", targetId: t.ticket_id, zoneId: t.zone_id, detail: { before: null, after: to, reason: "topic" }, at: now });
-    }
-  }
+  if (reason !== "staff") await giveToTopic(trx, t, now);
   if (normal) await sendAuto(trx, { ...t, country: t.country ?? null }, "person_wrote", now);
   await desk.refreshWaiting(trx, t.ticket_id);
   await pokeAlerts(trx, now);
@@ -193,7 +218,8 @@ const SILENT_MS = 24 * 3_600_000;
 
 /**
  * Every 30 seconds, on another lane than the AI's own job (support/chores.ts): a chat whose answer never came, and the
- * chats of everybody the AI may no longer answer, get a person; a chat he left for 24 hours is solved. A ticket a request works on now is seen the next time.
+ * chats of everybody the AI may no longer answer, get a person; a chat he left for 24 hours is solved, but never one
+ * with danger that staff were called to. A ticket a request works on now is seen the next time.
  */
 export async function watchAi(trx: Trx, now: Date): Promise<number> {
   const s = await aiSettings(trx);
@@ -206,7 +232,7 @@ export async function watchAi(trx: Trx, now: Date): Promise<number> {
   const { rows } = await sql<AiTicket & { off: boolean }>`
     SELECT t.ticket_id, t.category, t.zone_id, t.country, t.rider_id, t.driver_id, t.opened_by, t.ai_state, t.assigned_admin_id, ${off} AS off
       FROM support_tickets t LEFT JOIN zones z ON z.zone_id = t.zone_id
-     WHERE t.ai_state IN ('thinking', 'talking', 'asked') AND (${off} OR t.ai_since <= CASE t.ai_state WHEN 'thinking' THEN ${late}::timestamptz ELSE ${silent}::timestamptz END)
+     WHERE t.ai_state IN ('thinking', 'talking', 'asked') AND (${off} OR NOT (t.ai_danger AND t.ai_state <> 'thinking') AND t.ai_since <= CASE t.ai_state WHEN 'thinking' THEN ${late}::timestamptz ELSE ${silent}::timestamptz END)
      ORDER BY t.ai_since LIMIT ${WATCH_BATCH}
        FOR UPDATE OF t SKIP LOCKED`.execute(trx);
   for (const t of rows) {

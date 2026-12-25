@@ -32,7 +32,7 @@ const open = async (extra: Json, who: Rider | Driver = rider): Promise<string> =
 const read = async (id: string) => (await rider.get(`/support/tickets/${id}`)).body;
 const row = (id: string) => sim.db.selectFrom("support_tickets").selectAll().where("ticket_id", "=", id).executeTakeFirstOrThrow();
 const texts = (t: Json, auto: string) => (t["messages"] as Json[]).filter((m) => m["auto"] === auto).map((m) => m["text"] as string);
-const alerted = async (id: string) => (await findCauses(sim.db, new Date(sim.clock.now.getTime() + 60_000))).filter((c) => c.key === `ticket_open:${id}`).map((c) => c.title.text ?? c.title);
+const alerted = async (id: string) => (await findCauses(sim.db, new Date(sim.clock.now.getTime() + 60_000))).filter((c) => c.key === `ticket_open:${id}`).map((c) => c.title.t);
 const LINE = "Call 112 now\nIf someone is hurt or in danger, call emergency services.";
 
 beforeAll(async () => {
@@ -73,7 +73,7 @@ describe("the words", () => {
 describe("the AI answers first, with the emergency number in front", () => {
   it("topic Safety: staff are called at once, as today, and the AI answers", async () => {
     const id = await open({ category: "safety" });
-    expect(await alerted(id)).toEqual(["Safety ticket from {0}"].map(() => expect.anything()));
+    expect(await alerted(id)).toEqual(["Safety ticket from {0}"]);
     const r = await row(id);
     expect([r.ai_state, r.waiting_since, r.priority]).toEqual(["thinking", r.created_at, "high"]);
     ai.next = [ASKS];
@@ -120,7 +120,7 @@ describe("the AI answers first, with the emergency number in front", () => {
     expect(await alerted(id)).toHaveLength(1);
   });
   it("the place in the staff list is not changed for another topic", async () => {
-    const id = await open({ text: DANGER.en });
+    const id = await open({ text: `${DANGER.en} ${++nr}` });
     expect((await row(id)).priority).toBe("normal");
   });
   it("the topic Safety set by staff: staff are called, the AI keeps it", async () => {
@@ -135,7 +135,7 @@ describe("the AI answers first, with the emergency number in front", () => {
 
 describe("a person takes over", () => {
   const danger = async () => {
-    const id = await open({ text: DANGER.en });
+    const id = await open({ text: `${DANGER.en} ${++nr}` });
     ai.next = [ASKS];
     await runAi(sim);
     return id;

@@ -15,7 +15,7 @@ import * as desk from "./desk.js";
 import { CLAIM_OVER, givenTo } from "./claims.js";
 import { pokeAlerts } from "../alerts/detector.js";
 import { pushSupportAnswer } from "./answerPush.js";
-import { AI_HANDED, AI_MESSAGE, aiHas, aiStarts, aiStateFor, handOver, heChose, heWrote } from "./ai/flow.js";
+import { AI_HANDED, AI_MESSAGE, aiHas, aiStarts, callStaff, aiStateFor, handOver, heChose, heWrote } from "./ai/flow.js";
 import { AI_NAME } from "./ai/words.js";
 import { greet, sendAuto, unreadForPerson } from "./autoMessages.js";
 import { assertMayOpen, holderDetails, mayOpen, mayOpenSql, type Staff, staffOf } from "./access.js";
@@ -72,6 +72,7 @@ type TicketRow = {
   ai_state?: AiState | null;
   handed_at?: Date | null;
   handed_reason?: string | null;
+  ai_danger?: boolean;
   /** v0.18.299: inbox.ts stageOf, the staff's reads only. */
   stage?: Stage;
 };
@@ -476,9 +477,8 @@ const TAKES_FROM_AI: ReadonlySet<DeskCommand["verb"]> = new Set(["claim", "assig
 export async function adminDeskCommand(trx: Trx, who: Principal, ticketId: string, command: DeskCommand, now: Date) {
   const row = await ticketForAdmin(trx, who, ticketId, true);
   if (command.verb !== "claim" && command.verb !== "leave") await assertMine(trx, who, row);
-  // 0.18.323: a staff member who takes it or ends it ends the AI's part first; so does the topic Safety.
+  // 0.18.323: a staff member who takes it or ends it ends the AI's part first.
   if (command.verb === "reopen" || (aiHas(row.ai_state) && TAKES_FROM_AI.has(command.verb))) await handOver(trx, row, "staff", now);
-  else if (command.verb === "topic" && aiHas(row.ai_state) && SAFETY_TOPICS.includes(command.category)) await handOver(trx, row, "danger", now);
   const r = { ...row, country: row.country ?? null, assigned_admin_id: row.assigned_admin_id ?? null, incident_id: row.incident_id ?? null };
   switch (command.verb) {
     case "claim":
@@ -494,7 +494,11 @@ export async function adminDeskCommand(trx: Trx, who: Principal, ticketId: strin
       if (command.adminId === null) await pokeAlerts(trx, now);
       else await join(trx, row, command.adminId, now);
       break;
-    case "topic": await desk.setTopic(trx, who, r, command.category, now); break;
+    case "topic":
+      await desk.setTopic(trx, who, r, command.category, now);
+      // 0.18.323: Safety calls staff also while the AI has it.
+      if (aiHas(row.ai_state) && SAFETY_TOPICS.includes(command.category)) await callStaff(trx, { ...row, category: command.category }, now);
+      break;
     case "waiting": await desk.setWaiting(trx, who, r, command.waiting, now); break;
     case "solve": await desk.solve(trx, who, r, command.note, now); break;
     case "note": await desk.saveNote(trx, who, r, command.note, now); break;

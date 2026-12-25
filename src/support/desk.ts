@@ -213,6 +213,7 @@ export type DeskRow = {
   worked_by?: string[];
   /** 0.18.323 (migration 0251). */
   ai_state?: string | null;
+  ai_danger?: boolean;
   handed_at?: Date | null;
 };
 
@@ -245,7 +246,7 @@ export async function deskExtras(ex: Executor, rows: readonly DeskRow[], now: Da
     const s = settings.get(limitsCountry(r))!;
     const topic = s.topics.find((t) => t.code === r.category) ?? s.topics[s.topics.length - 1]!;
     // 0.18.323: the staff's time begins when a person gets it, not in the AI's part.
-    const from = r.handed_at ?? (r.ai_state === "thinking" || r.ai_state === "talking" || r.ai_state === "asked" ? now : r.created_at);
+    const from = r.ai_danger ? r.created_at : r.handed_at ?? (r.ai_state === "thinking" || r.ai_state === "talking" || r.ai_state === "asked" ? now : r.created_at);
     const replyDue = new Date(from.getTime() + topic.firstReplyMin * 60_000);
     const solveDue = new Date(from.getTime() + topic.solveHours * 3_600_000);
     const done = r.status === "resolved" || r.status === "closed";
@@ -334,15 +335,15 @@ export async function assertTopicOn(ex: Executor, zoneId: string | null, categor
 /**
  * v0.18.112 BQ-A04 (contract.json#supportDesk.inboxOrder.waitingSince, migration 0112): while the ticket is open, the
  * time of the first rider / driver message with no support answer after it (ticket_messages.n gives the order); else
- * NULL. An automatic message is never an answer (v0.18.231). 0.18.323: nobody waits for staff while the AI has the ticket;
+ * NULL. An automatic message is never an answer (v0.18.231). 0.18.323: nobody waits for staff while the AI has the ticket, but in danger;
  * after the hand-over he waits from then. Called after every message and status change, so the inbox reads it from one indexed column.
  */
 export async function refreshWaiting(trx: Executor, ticketId: string): Promise<void> {
   await trx
     .updateTable("support_tickets")
     .set({
-      waiting_since: sql<Date | null>`CASE WHEN support_tickets.status = 'open' AND coalesce(support_tickets.ai_state, '') NOT IN ('thinking', 'talking', 'asked') THEN (
-        SELECT greatest(min(m.at), support_tickets.handed_at) FROM ticket_messages m
+      waiting_since: sql<Date | null>`CASE WHEN support_tickets.status = 'open' AND (support_tickets.ai_danger OR coalesce(support_tickets.ai_state, '') NOT IN ('thinking', 'talking', 'asked')) THEN (
+        SELECT greatest(min(m.at), CASE WHEN NOT support_tickets.ai_danger THEN support_tickets.handed_at END) FROM ticket_messages m
         WHERE m.ticket_id = support_tickets.ticket_id AND m.sender <> 'support'
           AND m.n > coalesce((SELECT max(s.n) FROM ticket_messages s WHERE s.ticket_id = support_tickets.ticket_id AND s.sender = 'support' AND s.auto IS NULL), 0)
         HAVING count(*) > 0

@@ -7,6 +7,8 @@ ALTER TABLE support_tickets
   -- thinking (it writes), talking (his turn), asked (is it solved? Yes / No), handed (a person has it), solved (he said Yes).
   ADD COLUMN IF NOT EXISTS ai_state text,
   ADD COLUMN IF NOT EXISTS ai_since timestamptz,
+  -- Danger was seen in it: staff are called although the AI has it.
+  ADD COLUMN IF NOT EXISTS ai_danger boolean NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS handed_at timestamptz,
   ADD COLUMN IF NOT EXISTS handed_reason text;
 ALTER TABLE support_tickets DROP CONSTRAINT IF EXISTS support_tickets_ai_state_check;
@@ -64,4 +66,4 @@ CREATE TABLE IF NOT EXISTS support_ai_settings (
 -- DROP TABLE IF EXISTS support_ai_calls;
 -- DROP INDEX CONCURRENTLY IF EXISTS support_tickets_ai_has;
 -- ALTER TABLE support_tickets DROP CONSTRAINT IF EXISTS support_tickets_ai_state_check;
--- ALTER TABLE support_tickets DROP COLUMN IF EXISTS handed_reason, DROP COLUMN IF EXISTS handed_at, DROP COLUMN IF EXISTS ai_since, DROP COLUMN IF EXISTS ai_state;
+-- ALTER TABLE support_tickets DROP COLUMN IF EXISTS handed_reason, DROP COLUMN IF EXISTS handed_at, DROP COLUMN IF EXISTS ai_danger, DROP COLUMN IF EXISTS ai_since, DROP COLUMN IF EXISTS ai_state;

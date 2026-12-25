@@ -715,7 +715,7 @@ async function metricValues(ctx: Ctx): Promise<(metric: string, zoneId: string) 
   const failed = await sql<{ zone_id: string; n: string }>`
     SELECT zone_id, count(*) AS n FROM trips WHERE payment_status = 'failed' AND updated_at >= ${new Date(ctx.now.getTime() - DAY)} GROUP BY zone_id`.execute(ctx.ex);
   const sos = await sql<{ zone_id: string; n: string }>`SELECT zone_id, count(*) AS n FROM incidents WHERE kind = 'sos' AND status = 'open' GROUP BY zone_id`.execute(ctx.ex);
-  const tickets = await sql<{ zone_id: string; n: string }>`SELECT zone_id, count(*) AS n FROM support_tickets WHERE status = 'open' AND coalesce(ai_state, '') NOT IN ('thinking', 'talking', 'asked') GROUP BY zone_id`.execute(ctx.ex);
+  const tickets = await sql<{ zone_id: string; n: string }>`SELECT zone_id, count(*) AS n FROM support_tickets WHERE status = 'open' AND (ai_danger OR coalesce(ai_state, '') NOT IN ('thinking', 'talking', 'asked')) GROUP BY zone_id`.execute(ctx.ex);
   const by = (rows: { zone_id: string; n: string }[]) => new Map(rows.map((r) => [r.zone_id, Number(r.n)]));
   const maps: Record<string, Map<string, number>> = {
     free_drivers: by(free.rows), riders_waiting: by(waiting.rows), failed_payments: by(failed.rows), open_sos: by(sos.rows), open_tickets: by(tickets.rows),
