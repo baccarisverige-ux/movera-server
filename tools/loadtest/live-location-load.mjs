@@ -3,7 +3,8 @@
 // sizes. Prints what it WOULD do and stops; it runs only with --run.
 //
 //   npm run build && LOADTEST_ADMIN_URL="postgres://…@127.0.0.1:5432/movera" \
-//   node tools/loadtest/live-location-load.mjs --out-dir /tmp/live-load [--run]
+//   node tools/loadtest/live-location-load.mjs --out-dir /tmp/live-load \
+//   --rider-app <checkout> --driver-app <checkout> [--run]
 //
 // Every ride shares from both phones, one position per 8 s each (7.5 calls a minute per phone). Each run is
 // phone-load.mjs, with its own guards: a private database that is made and dropped here, never a hosted one.
@@ -13,8 +14,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { compareWithApps } from "./appSource.mjs";
 import { checkTarget, LoadtestGuardError, redact } from "./guards.mjs";
-import { verdict } from "./liveLocationVerdict.mjs";
+import { edgeUse, verdict } from "./liveLocationVerdict.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DB = "movera_loadtest_live_location";
@@ -41,6 +43,12 @@ try {
     process.exit(0);
   }
   checkTarget(process.env.LOADTEST_ADMIN_URL, DB, process.env);
+  // The phones must do what the apps do today, else the run proves the tool against itself only.
+  const dirs = { rider: arg("rider-app"), driver: arg("driver-app") };
+  if (!dirs.rider || !dirs.driver) throw new LoadtestGuardError("--rider-app and --driver-app (checkouts of the two apps) are needed: every period is compared with their source");
+  const apps = compareWithApps(dirs, arg("app-ref", "origin/main"));
+  if (apps.problems.length) throw new LoadtestGuardError(`the cadence table is not what the apps do: ${apps.problems.join("; ")}`);
+  console.log(`${apps.timers} timers have the period in the apps' source (rider ${apps.commits.rider.slice(0, 8)}, driver ${apps.commits.driver.slice(0, 8)})`);
   fs.mkdirSync(outDir, { recursive: true });
   let pass = true;
   for (const size of SIZES) {
@@ -56,14 +64,15 @@ try {
     }
     const v = verdict(reports.off, reports.on);
     pass &&= v.pass;
-    fs.writeFileSync(path.join(outDir, `${size.name}-verdict.json`), JSON.stringify({ commit: head, ...v }, null, 2));
+    fs.writeFileSync(path.join(outDir, `${size.name}-verdict.json`), JSON.stringify({ commit: head, apps: apps.commits, ...v }, null, 2));
     console.log(`\n${size.name}: ${v.pass ? "PASSED" : "NOT PASSED"} (95 of 100 answers within: off ${v.p95.off} ms, on ${v.p95.on} ms)`);
     for (const c of v.checks) console.log(`  ${c.ok ? "ok " : "NOT"} ${c.name}: ${JSON.stringify(c.got)} (bar ${JSON.stringify(c.bar)})`);
-    console.log("  shown, not judged:");
+    const old = v.shown.oldCallCountCheck;
+    console.log(`  old call-count check, shown only: off ${old.off ? "ok" : "NOT PASSED"}, on ${old.on ? "ok" : "NOT PASSED"} (${old.why})`);
     for (const share of ["off", "on"]) {
-      console.log(`    too many requests (429), sharing ${share}: ${JSON.stringify(v.shown.tooManyRequests[share])}`);
-      console.log(`    the old call count check (one even rate, within 10 %), sharing ${share}: ${v.shown.oldCallCountCheck[share] ? "ok" : "NOT"}`);
-      for (const [name, t] of Object.entries(v.shown.timers[share])) console.log(`    sharing ${share}, ${name}: ${t.sent} ticks sent, ${t.due} due, ${t.calls} calls, ${t.edge} at the edge, ${t.visits} visits`);
+      const edge = edgeUse(reports[share]);
+      console.log(`  sharing ${share}: ${edge.used} of ${edge.visits} visits used the edge of ${edge.edgeMs} ms (this run's longest timer delay)`);
+      for (const [name, t] of Object.entries(v.shown.timers[share])) console.log(`    ${name}: ${t.sent} ticks sent, ${t.due} due, ${t.calls} calls, ${t.visits} visits${t.edge.length ? `, edge: ${t.edge.map((e) => `visit ${e.visit} (${e.msBeforeEnd} ms)`).join(", ")}` : ""}`);
     }
   }
   process.exit(pass ? 0 : 1);

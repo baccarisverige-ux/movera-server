@@ -19,10 +19,10 @@ describe("cadence table (tools/loadtest/cadences.mjs)", () => {
   it("cites the app code for every number", () => {
     for (const row of cadenceRows()) expect(row.source, `${row.app}.${row.state} ${row.id}`).toMatch(/^(rider|driver) \S+\.dart:\d+/);
   });
-  it("matches the audited request budgets (R09 §3.1, GM3 §3.2)", () => {
+  it("is the apps of 2026-12-24 (the numbers of 2026-11-10 are in the cadence file's head)", () => {
     const total = (app: "rider" | "driver", state: string) => Math.round(sum(budgetPerMinute(app, state)) * 100) / 100;
-    expect({ home: total("rider", "home"), choose: total("rider", "choose"), finding: total("rider", "finding"), late: total("rider", "finding_late"), waiting: total("rider", "waiting"), receipt: total("rider", "receipt") }).toEqual({ home: 8.83, choose: 19.5, finding: 7.5, late: 11.5, waiting: 13.5, receipt: 7.5 });
-    expect({ offline: total("driver", "offline_home"), idle: total("driver", "online_idle"), pickup: total("driver", "to_pickup"), trip: total("driver", "on_trip") }).toEqual({ offline: 7, idle: 14, pickup: 9.67, trip: 9.67 });
+    expect({ home: total("rider", "home"), choose: total("rider", "choose"), finding: total("rider", "finding"), late: total("rider", "finding_late"), waiting: total("rider", "waiting"), receipt: total("rider", "receipt") }).toEqual({ home: 5, choose: 25, finding: 0, late: 4, waiting: 0, receipt: 0 });
+    expect({ offline: total("driver", "offline_home"), idle: total("driver", "online_idle"), pickup: total("driver", "to_pickup"), trip: total("driver", "on_trip") }).toEqual({ offline: 1, idle: 9, pickup: 7.67, trip: 7.67 });
   });
 });
 
@@ -45,12 +45,12 @@ describe("short local run: measured counts per phone state = cadence table ± 10
   it("every timer sends exactly the ticks an app timer gives in the time it ran", () => {
     const rows = Object.entries(report.timers);
     expect(rows.length).toBeGreaterThan(8);
-    for (const [name, t] of rows) expect({ sent: t.sent, edge: t.edge, problems: t.problems }, name).toEqual({ sent: t.due, edge: 0, problems: [] });
+    for (const [name, t] of rows) expect({ sent: t.sent, edge: t.edge, problems: t.problems }, name).toEqual({ sent: t.due, edge: [], problems: [] });
   });
-  it("reacts to every rider_trip_changed with the app's 2 GETs", () => {
+  it("reacts to every rider_trip_changed with the app's GETs", () => {
     const r = report.reactions["rider.rider_trip_changed"]!;
     expect(r.events).toBeGreaterThan(1000);
-    expect(r.perEvent).toBe(2);
+    expect(r.requests).toBe(r.expected);
   });
   it("refreshes tokens like the apps: every phone refreshes, no request stays 401", () => {
     expect(report.extra["rider.refresh"]).toBeGreaterThan(0);

@@ -77,7 +77,7 @@ class Phone {
       if (keep.has(key)) continue;
       this.clock.cancel(t.handle);
       this.timers.delete(key);
-      this.counter.timers.stopped(this.app, key, { from: t.from, end: now, sent: t.fired, answers: t.answers });
+      this.counter.timers.stopped(this.app, key, { from: t.from, end: now, ticks: t.ticks, answers: t.answers });
     }
     for (const e of entries) if (!this.timers.has(timerKey(e))) this.startTimer(e, now);
     for (const e of ON_ENTER[this.app][state] ?? []) void this.send(e.id, e.method, typeof e.path === "function" ? e.path(this.ctx) : e.path, this.bodyFor(e));
@@ -86,14 +86,14 @@ class Phone {
   /** App Timer.periodic: the first tick one period after start. Planned times stay on the grid (open model). */
   startTimer(first, from) {
     const key = timerKey(first);
-    const t = { handle: null, every: first.every, from, fired: 0, answers: [] };
+    const t = { handle: null, every: first.every, from, ticks: [], answers: [] };
     this.timers.set(key, t);
     const tick = (planned) => {
       t.handle = this.clock.at(planned, () => {
         if (this.gone || this.timers.get(key) !== t) return;
         // the request of the CURRENT state for this timer (one app timer, its branch follows the screen)
         const entry = (CADENCES[this.app][this.state] ?? []).find((e) => timerKey(e) === key) ?? first;
-        t.fired++;
+        t.ticks.push(planned);
         const paths = entry.batch ?? [entry.path(this.ctx)];
         for (const p of paths)
           void this.send(entry.id, entry.method, p, entry.body ? this.bodyFor(entry) : undefined, planned).then((r) => {
@@ -147,7 +147,7 @@ class Phone {
   }
   leave() {
     if (this.gone) return;
-    this.enter(null);
+    this.enter(null); // no state: every timer still running stops here and goes into the check
     this.gone = true;
     for (const name of [...this.streams.keys()]) this.closeStream(name);
     this.onLeave?.();

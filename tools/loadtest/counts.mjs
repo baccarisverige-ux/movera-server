@@ -1,6 +1,7 @@
 // Measured request counts per app and phone state, compared with the cadence table (global plan step 60 proof:
 // "G0 counts = request budgets within 10 %"). A count is filed under the state the phone was in when it SENT.
 import { CADENCES, REACTIONS, budgetPerMinute } from "./cadences.mjs";
+import { BAR } from "./liveLocationVerdict.mjs";
 import { TimerCheck } from "./timerCheck.mjs";
 
 const quantile = (a, p) => {
@@ -10,17 +11,17 @@ const quantile = (a, p) => {
 };
 
 export class Counter {
-  /** `edgeMs`: 0 in simulated time, EDGE_MS (timerCheck.mjs) with a real clock. */
-  constructor({ edgeMs = 0 } = {}) {
+  constructor() {
     this.requests = new Map(); // app|state|id → n
     this.stayMs = new Map(); // app|state → ms
     this.events = new Map(); // app|state|kind → n
     this.status = {};
     this.errors = {}; // app id → status, for every answer that is not 2xx
+    this.maxLagMs = 0; // the longest of them, never cut
     this.lagMs = []; // planned send time → actual send (does the TOOL keep up?)
     this.latencyMs = []; // planned send time → answer (open model: includes the tool's own delay)
     this.extra = {}; // refreshes, sign-outs, failed steps …
-    this.timers = new TimerCheck(edgeMs); // every timer's ticks against what the app's timer gives, visit by visit
+    this.timers = new TimerCheck(); // every timer's ticks against what the app's timer gives, visit by visit
   }
   request(app, state, id, { status, lagMs = 0, latencyMs = 0, reason } = {}) {
     const k = `${app}|${state}|${id}`;
@@ -30,6 +31,7 @@ export class Counter {
       const e = `${app} ${id} → ${status}${reason ? ` ${reason}` : ""}`;
       this.errors[e] = (this.errors[e] ?? 0) + 1;
     }
+    this.maxLagMs = Math.max(this.maxLagMs, lagMs);
     if (this.lagMs.length < 200_000) this.lagMs.push(lagMs);
     if (this.latencyMs.length < 200_000) this.latencyMs.push(latencyMs);
   }
@@ -50,6 +52,7 @@ export class Counter {
    * cadence table and the deviation. A state is gated when it has at least `minPhoneMinutes`.
    */
   report({ tolerance = 0.1, minPhoneMinutes = 5 } = {}) {
+    const timerEdgeMs = Math.min(this.maxLagMs, BAR.maxToolLagMs); // this run's own longest delay, never above the tool's bar
     const states = {};
     let pass = true;
     let gated = 0;
@@ -82,10 +85,14 @@ export class Counter {
     for (const [app, kinds] of Object.entries(REACTIONS)) {
       for (const [kind, rule] of Object.entries(kinds)) {
         let events = 0;
-        for (const [k, n] of this.events) if (k.startsWith(`${app}|`) && k.endsWith(`|${kind}`)) events += n;
+        let expected = 0; // the app's requests for each event, in the state the phone was in
+        for (const [k, n] of this.events) if (k.startsWith(`${app}|`) && k.endsWith(`|${kind}`)) {
+          events += n;
+          expected += n * rule.requests(k.split("|")[1]).length;
+        }
         let sent = 0;
         for (const [k, n] of this.requests) if (k.startsWith(`${app}|`) && k.split("|")[2].startsWith("reaction ")) sent += n;
-        reactions[`${app}.${kind}`] = { events, requests: sent, perEvent: events ? round2(sent / events) : null, budgetPerEvent: rule.perEvent, capSeconds: rule.minGapSeconds };
+        reactions[`${app}.${kind}`] = { events, requests: sent, expected, perEvent: events ? round2(sent / events) : null, budgetPerEvent: rule.perEvent, capSeconds: rule.minGapSeconds };
       }
     }
     // Everything else the phones sent (on-enter reads, bookings, accepts, trip steps, refresh) per app and state.
@@ -105,9 +112,10 @@ export class Counter {
       other,
       status: this.status,
       errors: this.errors,
-      toolLagMs: { p50: quantile(this.lagMs, 50), p95: quantile(this.lagMs, 95), max: quantile(this.lagMs, 100) },
+      toolLagMs: { p50: quantile(this.lagMs, 50), p95: quantile(this.lagMs, 95), max: Math.round(this.maxLagMs) },
       latencyFromPlannedMs: { p50: quantile(this.latencyMs, 50), p95: quantile(this.latencyMs, 95) },
-      timers: this.timers.report(this.stayMs, this.requests),
+      timerEdgeMs,
+      timers: this.timers.report(this.stayMs, this.requests, timerEdgeMs),
       extra: this.extra,
     };
   }

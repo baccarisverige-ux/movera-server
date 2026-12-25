@@ -5,14 +5,15 @@
 // 1, 2, 4 … 30 s (driver api_dispatch_repository.dart:332, api_driver_realtime.dart:79-80).
 import { randomUUID } from "node:crypto";
 
-export function httpTransport(port, counter, { timeoutMs = 10_000 } = {}) {
+export function httpTransport(port, counter, { timeoutMs = 10_000, address } = {}) {
+  const from = address ? { "x-forwarded-for": address } : {};
   const base = `http://127.0.0.1:${Number(port)}/api/v1`;
   return {
     async request(method, path, body, token, key) {
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), timeoutMs);
       try {
-        const headers = { accept: "application/json" };
+        const headers = { accept: "application/json", ...from };
         if (token) headers.authorization = `Bearer ${token}`;
         if (body !== undefined) headers["content-type"] = "application/json";
         // The same Idempotency-Key when the app sends a request again (after a refresh or a lost answer).
@@ -35,7 +36,7 @@ export function httpTransport(port, counter, { timeoutMs = 10_000 } = {}) {
         while (!closed) {
           ctl = new AbortController();
           try {
-            const r = await fetch(base + path, { headers: { authorization: `Bearer ${auth.access}`, accept: "text/event-stream" }, signal: ctl.signal });
+            const r = await fetch(base + path, { headers: { authorization: `Bearer ${auth.access}`, accept: "text/event-stream", ...from }, signal: ctl.signal });
             counter.bump("streams.opened");
             if (r.status === 401 && (await auth.refreshOnce())) continue;
             if (r.ok && r.body) {

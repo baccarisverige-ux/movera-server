@@ -29,7 +29,6 @@ import pg from "pg";
 import { realClock, poissonArrivals, seededRandom } from "./clock.mjs";
 import { cadenceRows } from "./cadences.mjs";
 import { Counter, summaryLines } from "./counts.mjs";
-import { EDGE_MS } from "./timerCheck.mjs";
 import { checkPhoneLimits, checkTarget, dropAllowed, LoadtestGuardError, redact, serverEnv } from "./guards.mjs";
 import { Auth, DriverPhone, RiderPhone } from "./phones.mjs";
 import { httpTransport } from "./transport.mjs";
@@ -133,7 +132,7 @@ try {
   /* ------------------------------------------------------------ server */
   server = spawn(process.execPath, [path.join(DIST, "main.js")], {
     // guard (c): allow-listed inherited variables only
-    env: serverEnv(process.env, { DATABASE_URL: urlFor(DB), PORT: String(PORT), HOST: "127.0.0.1", MOVERA_ENV: "development", JWT_SECRET: JWT, MIGRATE_ON_START: "false", LOG_LEVEL: "warn", OSRM_URL: "", FIREBASE_SERVICE_ACCOUNT: "" }),
+    env: serverEnv(process.env, { DATABASE_URL: urlFor(DB), PORT: String(PORT), HOST: "127.0.0.1", MOVERA_ENV: "development", JWT_SECRET: JWT, MIGRATE_ON_START: "false", LOG_LEVEL: "warn", TRUST_PROXY_HOPS: "1", OSRM_URL: "", FIREBASE_SERVICE_ACCOUNT: "" }),
     stdio: ["ignore", "ignore", "pipe"],
   });
   let serverErr = "";
@@ -150,11 +149,16 @@ try {
   if (!healthy) throw new Error(`the server never became healthy on 127.0.0.1:${PORT}: ${redact(serverErr)}`);
 
   /* ------------------------------------------------------------ phones */
-  const counter = new Counter({ edgeMs: EDGE_MS });
-  const transport = httpTransport(PORT, counter);
+  const counter = new Counter();
+  // Every phone has its own address, as in real life (the server believes one proxy in front of it, as in production). From
+  // one address all riders would share the limit of ONE address (perAddressPerMinute, riders/nearbyRoads/limits.ts).
+  let phoneNo = 0;
+  const nextAddress = () => `10.${(++phoneNo >> 16) & 255}.${(phoneNo >> 8) & 255}.${phoneNo & 255}`;
   const phones = new Set();
   const zonesSeen = { rider: {}, driver: {} };
   const phone = (Kind, app, account, dwell) => {
+    account.address ??= nextAddress();
+    const transport = httpTransport(PORT, counter, { address: account.address });
     const auth = new Auth({ access: account.access, refresh: account.refresh, transport, counter, app });
     const p = new Kind({ clock: realClock, rng, counter, transport, auth, zone: account.zone, dwell });
     zonesSeen[app][account.zone.zoneId] = (zonesSeen[app][account.zone.zoneId] ?? 0) + 1;
