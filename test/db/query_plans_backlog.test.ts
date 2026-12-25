@@ -222,6 +222,18 @@ beforeAll(async () => {
         FROM generate_series(0, 299999) g`);
     await c.query(`INSERT INTO driver_cancels (trip_id, driver_id, reason_code, from_status, at)
       SELECT 't' || (g * 15 + 1), 'd' || (g % 3000), 'other', 'accepted', ${at} - g * interval '12 minutes' FROM generate_series(0, 19999) g`);
+    // Booked rides (v0.18.290, the base of the cancellation rate): 15,000 finished ones, 5 per driver over 180 days, every
+    // third one through an offer he took; and 3,000 given back before the pickup (no driver on the trip any more).
+    await c.query(`INSERT INTO trips (trip_id, rider_id, driver_id, zone_id, kind, category_id, status, pickup, dropoff, currency, fare_minor, booked_fare_minor, payment_method,
+                                      created_at, updated_at, scheduled_at, accepted_at, arrived_at, boarded_at, ended_at)
+      SELECT 'tb' || g, 'r' || (g % 20000), CASE WHEN g < 15000 THEN 'd' || (g % 3000) END, 'Z003', 'scheduled', 'economy', CASE WHEN g < 15000 THEN 'completed' ELSE 'expired' END, ${place}, ${place}, 'SEK', 10000, 10000, 'card',
+             x.at - interval '1 day', x.at, x.at - interval '40 minutes', CASE WHEN g < 15000 THEN x.at - interval '1 day' END, x.at - interval '45 minutes', x.at - interval '40 minutes', x.at
+        FROM generate_series(0, 17999) g, LATERAL (SELECT ${at} - (g % 15000) * interval '1036 seconds' - interval '1 hour' AS at) x`);
+    await c.query(`INSERT INTO offers (offer_id, trip_id, driver_id, kind, status, round, sent_at, expires_at, pickup_eta_seconds, pickup_meters, fare_minor, driver_earnings_minor, currency)
+      SELECT 'ob' || g, 'tb' || g, 'd' || (g % 3000), 'reservation', 'claimed', 1, ${at} - g * interval '1036 seconds' - interval '25 hours', ${at} - g * interval '1036 seconds' - interval '25 hours', 300, 2000, 10000, 8000, 'SEK'
+        FROM generate_series(0, 14999, 3) g`);
+    await c.query(`INSERT INTO driver_cancels (trip_id, driver_id, reason_code, from_status, at)
+      SELECT 'tb' || (15000 + g), 'd' || g, 'other', 'accepted', ${at} - g * interval '80 minutes' FROM generate_series(0, 2999) g`);
     // Notifications: 2 per finished trip for the rider (one "almost there"), plus driver rows.
     await c.query(`INSERT INTO notifications (notification_id, audience, subject_id, kind, title, body, trip_id, data, created_at, bell)
       SELECT 'n' || g, CASE WHEN g % 4 = 3 THEN 'driver' ELSE 'rider' END, CASE WHEN g % 4 = 3 THEN 'd' || (g % 3000) ELSE 'r' || (g % 20000) END, 'trip_moment', 'T', 'B',
@@ -293,6 +305,13 @@ describe("hot queries at backlog size (global plan step 64, T4)", () => {
   // B1.12 is NOT proven at this size: ~17 offers per driver in 30 days is an index lookup per driver here.
   it("score aggregate of the round's drivers over 30 days of offers (dispatch/runtime/candidates.ts:245)", async () => {
     await noProblems(() => inTrx((trx) => candidatesFor(trx, searchTrip.row, null, now)), (s) => s.includes("count(*) FILTER (WHERE status = 'claimed')"));
+  });
+  // v0.18.290 (W1-15): the base of the cancellation rate is read in every round, for all its drivers at once.
+  it("cancellation rate: the booked rides of the round's drivers (drivers/performance.ts)", async () => {
+    await noProblems(() => inTrx((trx) => candidatesFor(trx, searchTrip.row, null, now)), (s) => s.includes("accepted_at >"));
+  });
+  it("cancellation rate: the cancels of the round's drivers and the booked rides they gave back (drivers/performance.ts)", async () => {
+    await noProblems(() => inTrx((trx) => candidatesFor(trx, searchTrip.row, null, now)), (s) => s.includes("driver_cancels"));
   });
   it("B1.11 fixed (0091): one driver's counted driving seconds (drivers/drivingTime.ts)", async () => {
     await noProblems(() => countedSeconds(traced, "d300", new Date(now.getTime() - 24 * 3600_000), now));
