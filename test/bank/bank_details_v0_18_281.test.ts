@@ -475,4 +475,14 @@ describe("keys, logs and the erase", () => {
     expect(await db().selectFrom("driver_contact_changes").selectAll().execute()).toEqual([]);
     expect(await db().selectFrom("outbound_notices").selectAll().execute()).toEqual([]);
   });
+  it("the erase leaves another person's waiting notices to a number the driver had before, and removes the bank notice written to it", async () => {
+    const old = "+46700000001";
+    await db().deleteFrom("outbound_notices").execute();
+    await db().insertInto("driver_contact_changes").values({ driver_id: member.id, what: "phone", old_value: old, changed_at: sim.clock.now }).execute();
+    const notice = (kind: string) => ({ channel: "sms" as const, to_address: old, kind, language: "sv", status: "pending_provider" as const, created_at: sim.clock.now });
+    await db().insertInto("outbound_notices").values([notice("phone_changed"), notice("bank_save_refused")]).execute();
+    await scheduleForErase(db(), member.id, sim.clock.now);
+    await eraseAccount(db(), member.id, sim.clock.now);
+    expect((await db().selectFrom("outbound_notices").select("kind").execute()).map((r) => r.kind)).toEqual(["phone_changed"]);
+  });
 });
