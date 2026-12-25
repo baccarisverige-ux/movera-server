@@ -20,7 +20,7 @@ type Spec = { kind: string; deepLink: string; arrivingSeconds: number; texts: Re
 export const RIDER_TRIP_PUSH: Spec = (contract as unknown as { riderTripPush: Spec }).riderTripPush;
 
 /**
- * v0.18.303 (contract.json#silentOnRide.riderPush; words PROPOSED, the owner decides them): the driver's phone is silent
+ * v0.18.303 (contract.json#silentOnRide.riderPush.texts; words PROPOSED, the owner decides them): the driver's phone is silent
  * before pickup, and is back. Sent only with the zone's silentRideOn. The words stand here until the contract copy has them.
  */
 const SILENT_RIDE_TEXTS: Record<"driver_lost" | "driver_back", { title: Texts; body: Texts }> = {
