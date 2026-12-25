@@ -114,10 +114,16 @@ export async function startPhoneChange(deps: AuthDeps, who: Who, phone: string, 
   await recentSignIn(deps.db, who, now);
   // P1 step 2d: at 5 wrong codes this hour the start is refused BEFORE anything is counted or sent (no SMS, no cost),
   // with the real wait. The lock is the account's own: the same answer for every number (also one that has an account).
-  const tries = await phoneWrongTries(deps.db, who, now);
-  if (tries.wrong >= OTP.maxAttempts) throw tooManyWrong(tries.freeAt, now);
-  await startsLeft(deps.db, who, "phone", now);
-  await recordStart(deps.db, who, "phone", now);
+  // The counts and the new start are one transaction under a per-account lock, as for the e-mail start below, so the starts
+  // of one account queue here and STARTS_PER_HOUR is exact (also across server copies). The lock ends with this
+  // transaction, before the number is looked up or any SMS is sent.
+  await deps.db.transaction().execute(async (trx) => {
+    await sql`SELECT pg_advisory_xact_lock(hashtext(${`phone_start:${changeSubjectOf(who)}`}))`.execute(trx);
+    const tries = await phoneWrongTries(trx, who, now);
+    if (tries.wrong >= OTP.maxAttempts) throw tooManyWrong(tries.freeAt, now);
+    await startsLeft(trx, who, "phone", now);
+    await recordStart(trx, who, "phone", now);
+  });
   if (await phoneHasAccount(deps.db, phone)) {
     // The same answer as a sent code (no code is sent): nobody learns that this number has an account.
     // v0.18.133: nor from the answer time, now that a real code is an SMS handed to the SMS company first.
