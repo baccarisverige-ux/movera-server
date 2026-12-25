@@ -39,6 +39,27 @@ describe("an archived car type and Undo of a pricing publish", () => {
     const asked = await rider.quote({ categoryIds: ["pet"] });
     expect([asked.status, asked.body["reason"]]).toEqual([400, "category_not_offered"]);
   });
+  it("does not list the archived car type in the pickup times", async () => {
+    const at = PLACES.nearSergels;
+    const answer = await rider.get(`/rider/pickup-eta?lat=${at.lat}&lng=${at.lng}`);
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    const ids = (answer.body["categories"] as Json[]).map((c) => c.categoryId);
+    expect(ids).toContain("economy");
+    expect(ids, "archived car type has a pickup time").not.toContain("pet");
+  });
+  it("does not offer the archived car type as an upgrade", async () => {
+    await sim.publish(owner, "dispatch", "Z001", (doc) => ({ ...doc, upgradeOffer: { on: true, validitySeconds: 30, ladder: { economy: "pet" } } }));
+    const { tripId } = await rider.book({ categoryId: "economy" });
+    const offered = await rider.post(`/trips/${tripId}/upgrade-quote`, { context: "cancel_sheet" });
+    expect([offered.status, offered.body["reason"], offered.body["toCategoryId"]], "archived car type is offered as an upgrade").toEqual([409, "upgrade_not_offered", undefined]);
+    // The next car type up skips it too: with every other dearer type off, there is nothing left to offer.
+    await sim.publish(owner, "dispatch", "Z001", (doc) => ({ ...doc, upgradeOffer: { on: true, validitySeconds: 30, ladder: { economy: "next" } } }));
+    await sim.db.updateTable("categories").set({ archived_at: sim.clock.now }).where("category_id", "<>", "economy").where("archived_at", "is", null).execute();
+    const next = await rider.post(`/trips/${tripId}/upgrade-quote`, { context: "cancel_sheet" });
+    await sim.db.updateTable("categories").set({ archived_at: null }).where("category_id", "not in", ["economy", "pet"]).execute();
+    expect([next.status, next.body["reason"], next.body["toCategoryId"]], "the next car type up is an archived one").toEqual([409, "upgrade_not_offered", undefined]);
+    expect((await rider.command(tripId, "cancel", { reasonCode: "plans_changed" })).status).toBe(200);
+  });
 });
 
 describe("one surge change per zone at a time", () => {
