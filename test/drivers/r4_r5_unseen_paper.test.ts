@@ -111,3 +111,48 @@ describe("R4 / R5: what still works", () => {
   });
 });
 
+
+describe("A 2 (owner 2026-12-25): a paper with a file is approved only by an admin who opened that file", () => {
+  const approve = (id: string, headers = sup.headers) => call(app, "POST", `/admin/documents/${id}/review`, headers, { decision: "approved", expiresAt: "2029-01-01T00:00:00Z" });
+
+  it("a document: Approve without opening is refused with not_opened; opened, it is approved", async () => {
+    const id = (await upload("profile_photo", "a2-key-k-00000011", 3)).json().documentId as string;
+    const refused = await approve(id);
+    expect([refused.statusCode, refused.json().reason], refused.body).toEqual([409, "not_opened"]);
+    expect(await statusOf(id)).toBe("in_review");
+    expect(await fileSeen(id)).toBe(3);
+    expect((await approve(id)).statusCode).toBe(200);
+    expect(await statusOf(id)).toBe("approved");
+  });
+
+  it("another admin's opening does not count, and an opening saved without a version neither", async () => {
+    const id = (await upload("driving_license", "a2-key-l-00000012", 5)).json().documentId as string;
+    const other = await adminSession(app, database.db, "super", { now: clock.now });
+    expect(await fileSeen(id)).toBe(5);
+    expect((await approve(id, other.headers)).json().reason).toBe("not_opened");
+    await database.db.updateTable("admin_audit").set({ detail: JSON.stringify({ driverId, type: "driving_license" }) }).where("action", "=", "document.file").where("target_id", "=", id).execute();
+    expect((await approve(id)).json().reason).toBe("not_opened");
+    expect(await statusOf(id)).toBe("in_review");
+  });
+
+  it("a renewal: Approve without opening its file is refused", async () => {
+    const renewal = (await upload("national_id", "a2-key-m-00000013", 6)).json();
+    const other = await adminSession(app, database.db, "super", { now: clock.now });
+    expect(renewal.renewalOf).toBeTruthy();
+    expect((await approve(renewal.documentId as string, other.headers)).json().reason).toBe("not_opened");
+    expect((await app.inject({ method: "GET", url: `/api/v1/admin/documents/${renewal.documentId}/file`, headers: other.headers })).statusCode).toBe(200);
+    expect((await approve(renewal.documentId as string, other.headers)).statusCode).toBe(200);
+  });
+
+  it("the bank paper: refused until opened; Reject needs no opening", async () => {
+    const other = await adminSession(app, database.db, "super", { now: clock.now });
+    const bank = (decision: string) => call(app, "POST", `/admin/drivers/${driverId}/bank/review`, other.headers, { decision, note: "n" });
+    const id = (await upload("bank_statement", "a2-key-n-00000014", 8)).json().documentId as string;
+    expect((await bank("approved")).json().reason).toBe("not_opened");
+    expect((await bank("rejected")).statusCode).toBe(200);
+    expect(await statusOf(id)).toBe("rejected");
+    expect((await upload("bank_statement", "a2-key-o-00000015", 9)).statusCode).toBe(201);
+    expect((await app.inject({ method: "GET", url: `/api/v1/admin/documents/${id}/file`, headers: other.headers })).statusCode).toBe(200);
+    expect((await bank("approved")).statusCode).toBe(200);
+  });
+});
