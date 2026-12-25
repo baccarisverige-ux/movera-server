@@ -14,14 +14,12 @@ import { call, signIn, testWorld } from "../support/world.js";
 let database: TestDatabase;
 let app: FastifyInstance;
 const clock = { now: new Date("2026-11-25T09:00:00Z") };
-let sup: { headers: Record<string, string> };
 let driverId = "";
 let H: Record<string, string> = {};
 
 beforeAll(async () => {
   database = await freshDatabase();
   app = await testWorld(database.db, database.url, clock);
-  sup = await adminSession(app, database.db, "super", { now: clock.now });
   H = (await signIn(app, TEST_PHONES[0]!, "driver")).headers;
   const res = await call(app, "POST", "/driver/onboarding", H, signup({ firstName: "Sarah", lastName: "Benali", dateOfBirth: "1988-04-01", email: "sarah@example.fr", country: "FR", cityId: "paris", language: "fr", accountType: "driver", termsAccepted: true }));
   expect(res.statusCode, res.body).toBe(200);
@@ -31,16 +29,6 @@ afterAll(async () => {
   await app.close();
   await database.drop();
 });
-
-/** A small PNG whose 21st byte tells the two files apart. */
-const png = (fill: number) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(200, fill)]);
-function upload(type: string, key: string, fill: number) {
-  const b = "----l-red";
-  const payload = Buffer.concat([Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="type"\r\n\r\n${type}\r\n`), Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="file"; filename="doc.png"\r\nContent-Type: image/png\r\n\r\n`), png(fill), Buffer.from(`\r\n--${b}--\r\n`)]);
-  return app.inject({ method: "POST", url: "/api/v1/driver/documents", headers: { ...H, "content-type": `multipart/form-data; boundary=${b}`, "idempotency-key": key }, payload });
-}
-const fileSeen = async (id: string) => (await app.inject({ method: "GET", url: `/api/v1/admin/documents/${id}/file`, headers: sup.headers })).rawPayload[20];
-const statusOf = async (id: string) => (await database.db.selectFrom("documents").select("status").where("document_id", "=", id).executeTakeFirstOrThrow()).status;
 
 describe("R7: blocked pairs keep to the admin's zones", () => {
   it("routes 48 and 49: an admin of another zone cannot list or remove a block", async () => {
