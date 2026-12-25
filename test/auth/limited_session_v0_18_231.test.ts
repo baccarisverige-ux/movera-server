@@ -182,7 +182,7 @@ describe("the server decides, on every request", () => {
       "POST /admin/support/ai/testers": { actors: ["admin"], permission: "settings.edit" },
       "POST /admin/support/ai/testers/remove": { actors: ["admin"], permission: "settings.edit" },
     });
-    const open = new Set([...RULES.open, ...RULES.runningRide.open.filter((r) => !r.includes("{"))].map((r) => r.replace(/\{(\w+)\}/g, ":$1")));
+    const open = new Set([...RULES.open, "POST /support/tickets/{ticketId}/solved" /* 0.18.323 */, ...RULES.runningRide.open.filter((r) => !r.includes("{"))].map((r) => r.replace(/\{(\w+)\}/g, ":$1")));
     await rider.get("/rider/profile"); // a token older than 15 minutes is refreshed first, like the app
     await moderate("banned");
     let refused = 0;

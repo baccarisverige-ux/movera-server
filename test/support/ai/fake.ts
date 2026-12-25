@@ -15,7 +15,7 @@ export class FakeAi implements AiClient {
     const said = this.next.shift() ?? ASKS;
     if (typeof said === "object" && "fails" in said) throw new AiFailure(said.fails);
     const reply = typeof said === "function" ? await said(request) : said;
-    return { kind: "asks", language: "en", text: "", facts: [], usage: { input: 1000, output: 100 }, ...reply };
+    return { kind: "asks", text: "", facts: [], usage: { input: 1000, output: 100 }, ...reply };
   }
 }
 export const ASKS: Partial<AiReply> = { kind: "asks", text: "Did you wait for the car?" };

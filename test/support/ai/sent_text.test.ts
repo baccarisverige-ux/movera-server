@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dangerMatcher, hasArabicLetters } from "../../../src/support/ai/danger.js";
+import { dangerMatcher } from "../../../src/support/ai/danger.js";
 import { cleanWords, withoutRideLines } from "../../../src/support/ai/sent.js";
 import { wrongWithText } from "../../../src/support/ai/textChecks.js";
 
@@ -100,8 +100,4 @@ describe("the danger words (the list itself waits for the owner)", () => {
   it.each(["Han hotade mig", "HOTAR", "en trafikolycka", "han hade en kniv.", "han slog  mig!", "det var våld", "I cant breathe", "I can’t breathe", "I can t breathe", "elle est blessee", "ring 112", "j'ai appelé le 15"])("found: %s", (t) => expect(hit(t)).toBe(true));
   it.each(["en knivig fråga", "vald bil", "slog upp mig", "1120 kr", "dans 15 minutes", "hej"])("not found: %s", (t) => expect(hit(t)).toBe(false));
   it("an empty list finds nothing", () => expect(dangerMatcher([])("hotad")).toBe(false));
-  it("Arabic letters are seen", () => {
-    expect(hasArabicLetters("مرحبا")).toBe(true);
-    expect(hasArabicLetters("Bonjour")).toBe(false);
-  });
 });

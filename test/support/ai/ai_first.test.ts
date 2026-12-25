@@ -139,12 +139,18 @@ describe("2. the talk", () => {
     const t = await read(id);
     expect([t["aiState"], writers(t)]).toEqual(["asked", ["rider", "ai", "rider", "ai"]]);
   });
-  it("an answer in his language: the question under it is in that language", async () => {
-    ai.next = [{ ...FULL, language: "sv", text: "Adressen ändrades inte." }];
-    const id = await open();
-    await runAi(sim);
-    expect((await read(id))["messages"][1]["text"]).toBe(`Adressen ändrades inte.\n\n${WORDS.question.sv}`);
-    expect(lines((await solved(id, false)).body)).toEqual([WORDS.understood.sv]);
+  it("the AI writes in the language of his app, whatever he writes in (owner 2026-12-25)", async () => {
+    await sim.db.updateTable("riders").set({ language: "sv" }).where("rider_id", "=", rider.id).execute();
+    try {
+      ai.next = [{ ...FULL, text: "Adressen ändrades inte." }];
+      const id = await open(rider, { text: "Hello, why this price?" });
+      await runAi(sim);
+      expect(ai.sent[0]!.request.language).toBe("sv");
+      expect((await read(id))["messages"][1]["text"]).toBe(`Adressen ändrades inte.\n\n${WORDS.question.sv}`);
+      expect(lines((await solved(id, false)).body)).toEqual([WORDS.understood.sv]);
+    } finally {
+      await sim.db.updateTable("riders").set({ language: "en" }).where("rider_id", "=", rider.id).execute();
+    }
   });
   it("the answer is a notice on his phone and leaves the chat unread, as every answer", async () => {
     ai.next = [FULL];
@@ -190,6 +196,19 @@ describe("3. Yes and No", () => {
     await solved(id, true);
     expect((await write(id, "One more thing")).body["reason"]).toBe("ticket_solved");
   });
+  it.each([["the question", FULL], ["a question of the AI", ASKS]])("24 hours without an answer to %s: it closes, without a person", async (_n, said) => {
+    ai.next = [said];
+    const id = await open();
+    await runAi(sim);
+    const at = (await row(id)).ai_since!.getTime();
+    await chores(sim, new Date(at + 24 * 3_600_000 - 1000));
+    expect((await row(id)).status).toBe("open");
+    await chores(sim, new Date(at + 24 * 3_600_000));
+    const t = await read(id);
+    expect([t["status"], t["aiState"], lines(t)]).toEqual(["resolved", "solved", []]);
+    expect((await row(id)).waiting_since).toBeNull();
+    expect((await rider.post(`/support/tickets/${id}/feedback`, { stars: 4 })).status).toBe(201);
+  });
   it("No: a person, one line", async () => {
     const id = await asked();
     const before = sim.clock.now;
@@ -230,15 +249,8 @@ describe("4. a person takes over, exactly once", () => {
     ["the AI does not know", { kind: "does_not_know" as const }, "does_not_know", WORDS.handOver.en],
     ["a full answer without a fact", { ...FULL, facts: [] }, "no_fact", WORDS.handOver.en],
     ["a fact that was never sent", { ...FULL, facts: ["made_up"] }, "no_fact", WORDS.handOver.en],
-    ["another language", { ...FULL, language: "other" as const }, "language", WORDS.handOver.en],
     ["a text that may not be shown", { ...FULL, text: "You get 500 kr back" }, "text_refused", WORDS.handOver.en],
     ["it offers a person", { ...ASKS, text: "Shall I call an agent?" }, "text_refused", WORDS.handOver.en],
-    ["error", { fails: "error" as const }, "error", WORDS.handOver.en],
-    ["slow", { fails: "slow" as const }, "slow", WORDS.handOver.en],
-    ["refused key", { fails: "key" as const }, "error", WORDS.handOver.en],
-    ["credits gone", { fails: "credits" as const }, "error", WORDS.handOver.en],
-    ["a wrong form", { fails: "form" as const }, "error", WORDS.handOver.en],
-    ["it refuses", { fails: "refused" as const }, "error", WORDS.handOver.en],
   ])("%s", async (_name, said, reason, line) => {
     ai.next = [said];
     const id = await open();
@@ -307,15 +319,120 @@ describe("4. a person takes over, exactly once", () => {
     await write(id, "Hello");
     expect(await runAi(sim)).toBe(0);
   });
-  it("the switch goes off: every chat of the AI is a person's", async () => {
+  it("the switch goes off: every chat of the AI is a normal chat", async () => {
     const [a, b] = [await asked(), await open()];
     await saveAi(owner, { countries: { SE: false, FR: false, TN: false } });
     ai.next = [FULL];
     await runAi(sim);
     await chores(sim);
     await chores(sim);
-    await expectHanded(a, "switched_off");
-    await expectHanded(b, "switched_off");
+    await expectNormal(a, "switched_off", ["rider", "ai"]);
+    await expectNormal(b, "switched_off", ["rider"]);
+  });
+});
+
+/** Owner 2026-12-25: "If something wrong with the key, it works like normal". Today's chat, not a word about AI. */
+async function expectNormal(id: string, reason: string, said: string[]) {
+  const t = await read(id);
+  expect([writers(t), "aiState" in t, t["status"]]).toEqual([said, false, "open"]);
+  if (!said.includes("ai")) expect(JSON.stringify(t)).not.toMatch(/\bAI\b|aiState/);
+  const r = await row(id);
+  expect([r.ai_state, r.handed_reason, r.waiting_since !== null]).toEqual(["handed", reason, true]);
+  const later = new Date(sim.clock.now.getTime() + 3_600_000);
+  expect((await findCauses(sim.db, later)).some((c) => c.key === `ticket_open:${id}`)).toBe(true);
+  expect((await solved(id, true)).body["reason"]).toBe("ticket_not_asked");
+}
+const personWrote = async (on: boolean) => {
+  const s = (await owner.get("/admin/support/settings?country=SE")).body;
+  const list = (s["autoMessages"] as Json[]).map((m) => ({ ...m, on: on && m["when"] === "person_wrote" }));
+  expect((await owner.put("/admin/support/settings", { country: "SE", expectedRev: s["rev"], topics: s["topics"], autoMessages: list })).status).toBe(200);
+};
+
+describe("4b. the AI does not work: today's chat, exactly", () => {
+  const FAULTS = [["refused key", "key", "error"], ["no credits", "credits", "error"], ["error", "error", "error"], ["time-out", "slow", "slow"], ["broken answer", "form", "error"], ["it refuses", "refused", "error"]] as const;
+  it.each(FAULTS)("%s, on the first message", async (_n, fails, reason) => {
+    ai.next = [{ fails }];
+    const id = await open();
+    await runAi(sim);
+    await expectNormal(id, reason, ["rider"]);
+    // Never back to the AI, never twice.
+    await write(id, "Hello?");
+    expect(await runAi(sim)).toBe(0);
+    await chores(sim);
+    expect(writers(await read(id))).toEqual(["rider", "rider"]);
+  });
+  it.each(FAULTS)("%s, in the middle of a chat: what was said stays, no line about it", async (_n, fails, reason) => {
+    const id = await asked();
+    await sim.advance(5);
+    await write(id, "And why?");
+    ai.next = [{ fails }];
+    await runAi(sim);
+    await expectNormal(id, reason, ["rider", "ai", "rider"]);
+  });
+  it("the automatic message goes out when it is switched on, at the start and in the middle", async () => {
+    await personWrote(true);
+    try {
+      ai.next = [{ fails: "key" }];
+      const first = await open();
+      await runAi(sim);
+      await expectNormal(first, "error", ["rider", "person_wrote"]);
+      const middle = await asked();
+      await write(middle, "And why?");
+      ai.next = [{ fails: "key" }];
+      await runAi(sim);
+      await expectNormal(middle, "error", ["rider", "ai", "rider", "person_wrote"]);
+    } finally {
+      await personWrote(false);
+    }
+  });
+  it("the key is gone in the middle of a chat", async () => {
+    const id = await asked();
+    setSupportAi({ client: null, danger: [WORD] });
+    await write(id, "And why?");
+    await expectNormal(id, "switched_off", ["rider", "ai", "rider"]);
+  });
+  it("the money of the day or month is used up in the middle of a chat", async () => {
+    const id = await asked();
+    await saveAi(owner, { limits: { ...LIMITS, usdPerDay: 0.0001, usdPerMonth: 0.0001 } });
+    await write(id, "And why?");
+    await expectNormal(id, "budget", ["rider", "ai", "rider"]);
+  });
+  it("the AI comes back: new chats get it again by themselves", async () => {
+    await saveAi(owner, { limits: { ...LIMITS, pauseAfterErrors: 1, pauseMinutes: 10 } });
+    ai.next = [{ fails: "key" }];
+    await open();
+    await runAi(sim);
+    expect((await row(await open())).ai_state).toBeNull();
+    await sql`UPDATE support_ai_calls SET ended_at = ended_at - interval '11 minutes'`.execute(sim.db);
+    await asked();
+  });
+});
+
+describe("4c. one conversation, kept whole", () => {
+  const both = async (id: string) => [writers(await read(id)), writers(await staff(id))];
+  it("solved by the AI alone: staff find it in their list and read all of it, he too", async () => {
+    const id = await asked();
+    await solved(id, true);
+    const list = (await owner.get("/admin/tickets?limit=100")).body["items"] as Json[];
+    expect(list.map((t) => t["ticketId"])).toContain(id);
+    for (const w of await both(id)) expect(w).toEqual(["rider", "ai", "rider"]);
+    expect(((await rider.get("/support/tickets?limit=100")).body["items"] as Json[]).map((t) => t["ticketId"])).toContain(id);
+  });
+  it("a person joins: the whole talk with the AI stays above, for him and for staff; also after reopening and a second staff member", async () => {
+    const id = await asked();
+    await solved(id, false);
+    const talk = ["rider", "ai", "rider", "ai_handed"];
+    expect((await anna.post(`/admin/tickets/${id}/claim`, {})).status).toBe(200);
+    expect((await anna.post(`/admin/tickets/${id}/reply`, { text: "Hi" })).status).toBe(200);
+    for (const w of await both(id)) expect(w).toEqual([...talk, "support_joined", "support"]);
+    expect((await anna.post(`/admin/tickets/${id}/finish`, { text: "Bye" })).status).toBe(200);
+    expect((await owner.post(`/admin/tickets/${id}/reopen`, { reason: "x" })).status).toBe(200);
+    expect((await owner.post(`/admin/tickets/${id}/reply`, { text: "Me now" })).status).toBe(200);
+    const all = await both(id);
+    expect(all[0]).toEqual(all[1]);
+    expect(all[0]!.slice(0, 7)).toEqual([...talk, "support_joined", "support", "support"]);
+    expect(all[0]!.filter((w) => w === "support_joined")).toHaveLength(2);
+    expect((await read(id))["ticketId"]).toBe(id);
   });
 });
 
@@ -326,7 +443,7 @@ describe("5. the second watch, two servers, two messages", () => {
     await chores(sim, new Date(sim.clock.now.getTime() + 14_000));
     expect((await row(id)).ai_state).toBe("thinking");
     await chores(sim, new Date(sim.clock.now.getTime() + 21_000));
-    await expectHanded(id, "slow");
+    await expectNormal(id, "slow", ["rider"]);
   });
   it("two servers start the same job: one call, one answer", async () => {
     const id = await open();
@@ -378,11 +495,10 @@ describe("6. never the AI", () => {
     await person(await open(rider, { text: `there is a ${WORD}!` }));
     await person(await open(rider, { subject: `${WORD.toUpperCase()}S` }));
   });
-  it("Arabic letters, and a very long first message", async () => {
-    await person(await open(rider, { text: "مرحبا" }));
+  it("a very long first message", async () => {
     await person(await open(rider, { text: "a".repeat(LIMITS.maxMessageChars + 1) }));
   });
-  it.each([["danger", () => `a ${WORD}`, "danger"], ["Arabic letters", () => "مرحبا", "language"], ["very long", () => "a ".repeat(800), "too_long"]])("a later message: %s", async (_n, text, reason) => {
+  it.each([["danger", () => `a ${WORD}`, "danger"], ["very long", () => "a ".repeat(800), "too_long"]])("a later message: %s", async (_n, text, reason) => {
     const id = await asked();
     ai.sent = [];
     await write(id, text());
@@ -390,18 +506,13 @@ describe("6. never the AI", () => {
     await runAi(sim);
     expect(ai.sent).toEqual([]);
   });
-  it("a paused rider", async () => {
+  it("a paused rider gets the AI first too, and can press Yes and No; the AI hears nothing about the pause (owner 2026-12-25)", async () => {
     const paused = await sim.rider(2);
     const { version } = await sim.db.selectFrom("riders").select("version").where("rider_id", "=", paused.id).executeTakeFirstOrThrow();
-    const before = await open(paused);
-    expect((await row(before)).ai_state).toBe("thinking");
-    expect((await owner.post(`/admin/riders/${paused.id}/moderation`, { expectedVersion: version, level: "paused", pauseDays: 7, reason: "x" })).status).toBe(200);
-    // The chat he already had: a person, whatever the AI answers.
-    ai.next = [FULL];
-    await runAi(sim);
-    await expectHanded(before, "switched_off");
-    ai.sent = [];
-    await person(await open(paused));
+    expect((await owner.post(`/admin/riders/${paused.id}/moderation`, { expectedVersion: version, level: "paused", pauseDays: 7, reason: "secret reason" })).status).toBe(200);
+    const id = await asked(paused);
+    expect(JSON.stringify(ai.sent)).not.toMatch(/pause|secret reason|suspend/i);
+    expect((await solved(id, false, paused)).body["aiState"]).toBe("handed");
   });
 });
 

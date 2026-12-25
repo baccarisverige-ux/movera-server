@@ -75,7 +75,7 @@ describe("a real ride", () => {
   });
   it("the request has these fields and no others", async () => {
     const request = await requestOf(sim.db, await ticket(rider, "Why this price?"), sim.clock.now);
-    expect(Object.keys(request).sort()).toEqual(["facts", "lines", "person", "topic"]);
+    expect(Object.keys(request).sort()).toEqual(["facts", "language", "lines", "person", "topic"]);
     expect(request).toMatchObject({ person: "rider", topic: "payment", lines: [{ from: "person", text: "Why this price?" }] });
     const body = bodyOf(request, "claude-haiku-5-5");
     expect(Object.keys(body).sort()).toEqual(["max_tokens", "messages", "model", "output_config", "system"]);
@@ -93,10 +93,10 @@ describe("a real ride", () => {
 });
 
 describe("the real client, against a fake address", () => {
-  const request: AiRequest = { person: "rider", topic: "help", facts: [{ id: "a", value: "b" }], lines: [{ from: "person", text: "Hello" }] };
+  const request: AiRequest = { person: "rider", language: "en", topic: "help", facts: [{ id: "a", value: "b" }], lines: [{ from: "person", text: "Hello" }] };
   const message = (text: string, stop = "end_turn") => ({ id: "m", type: "message", role: "assistant", model: "x", content: [{ type: "text", text }], stop_reason: stop, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 5 } });
   const answering = (status: number, body: unknown) => vi.fn<typeof fetch>(() => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })));
-  const good = JSON.stringify({ kind: "answer", language: "en", text: " Hi ", facts: ["a"] });
+  const good = JSON.stringify({ kind: "answer", text: " Hi ", facts: ["a"] });
   const ask = (f: typeof fetch, timeoutMs = 1000) => realAi("test-key-not-real", f).answer(request, { model: "claude-haiku-5-5", timeoutMs });
   const fails = async (f: typeof fetch, timeoutMs?: number) => {
     const error = await ask(f, timeoutMs).then(() => null, (e: unknown) => e);
@@ -107,7 +107,7 @@ describe("the real client, against a fake address", () => {
 
   it("one call, no tool, the form asked for, and the answer read", async () => {
     const f = answering(200, message(good));
-    expect(await ask(f)).toEqual({ kind: "answer", language: "en", text: "Hi", facts: ["a"], usage: { input: 10, output: 5 } });
+    expect(await ask(f)).toEqual({ kind: "answer", text: "Hi", facts: ["a"], usage: { input: 10, output: 5 } });
     expect(f).toHaveBeenCalledTimes(1);
     const sent = JSON.parse(f.mock.calls[0]![1]!.body as string) as Json;
     expect("tools" in sent).toBe(false);
@@ -121,7 +121,7 @@ describe("the real client, against a fake address", () => {
   it.each([["max_tokens", "form"], ["refusal", "refused"], ["schema_enforcement_failed", "form"], ["tool_use", "form"]])("it stopped with %s: %s", async (stop, kind) => {
     expect(await fails(answering(200, message(good, stop)))).toMatchObject({ kind, usage: { input: 10, output: 5 } });
   });
-  it.each(["no json", "{}", JSON.stringify({ kind: "refund", language: "en", text: "x", facts: [] }), JSON.stringify({ kind: "answer", language: "en", text: "x", facts: [1] })])("a wrong form: %s", async (text) => {
+  it.each(["no json", "{}", JSON.stringify({ kind: "refund", text: "x", facts: [] }), JSON.stringify({ kind: "answer", text: "x", facts: [1] })])("a wrong form: %s", async (text) => {
     expect((await fails(answering(200, message(text)))).kind).toBe("form");
   });
   it("slow, and no connection: nobody knows the cost", async () => {
