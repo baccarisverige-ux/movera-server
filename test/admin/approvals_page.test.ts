@@ -235,6 +235,49 @@ describe("GET /admin/approvals/{approvalId}: one request's details", () => {
   });
 });
 
+describe("a row of the list names the person, and a weekly run its country and period", () => {
+  const rowOf = async (id: string, status: string, headers = superAdmin) => (await list(status, headers)).find((r) => r["approvalId"] === id)!;
+  it("the same person as the details, waiting and history: rider and driver; id and first name only", async () => {
+    const [first, second] = [await paidRide(), await paidRide()];
+    await db().updateTable("riders").set({ first_name: "Karim" }).where("rider_id", "=", first.rider).execute();
+    await db().updateTable("riders").set({ first_name: "" }).where("rider_id", "=", second.rider).execute();
+    const driver = await driverWithMoney(["Z001"]);
+    await db().updateTable("drivers").set({ first_name: "Dina" }).where("driver_id", "=", driver).execute();
+    const people = [
+      [await waiting(await refund(first.tripId, asker), "Z001"), { type: "rider", id: first.rider, firstName: "Karim" }],
+      [await waiting(await refund(second.tripId, asker), "Z001"), { type: "rider", id: second.rider }],
+      [await waiting(await adjust(driver), "Z001"), { type: "driver", id: driver, firstName: "Dina" }],
+    ] as const;
+    for (const status of ["pending_approval", "rejected"]) {
+      for (const [id, person] of people) {
+        expect((await rowOf(id, status))["person"]).toEqual(person);
+        expect((await details(id, superAdmin)).body["person"]).toEqual(person);
+        if (status === "pending_approval") expect((await decide(id, "reject", superAdmin)).statusCode).toBe(200);
+      }
+    }
+  });
+  it("a weekly run has its country and the end of its period, and no person; no other request has them", async () => {
+    await run(["Z001"]);
+    const id = await waiting(await approveRun(1), null);
+    const row = await rowOf(id, "pending_approval");
+    expect(row).toMatchObject({ country: "SE", periodEnd: PERIOD_END.toISOString() });
+    expect(row).not.toHaveProperty("person");
+    expect((await decide(id, "approve", allZones)).statusCode).toBe(200);
+    expect(await rowOf(id, "approved")).toMatchObject({ country: "SE", periodEnd: PERIOD_END.toISOString() });
+    const other = await rowOf(await waiting(await adjust(await driverWithMoney(["Z001"])), "Z001"), "pending_approval");
+    expect(other).not.toHaveProperty("country");
+    expect(other).not.toHaveProperty("periodEnd");
+  });
+  it("an approved refund carries the moment it was made in decidedAt", async () => {
+    const { tripId } = await paidRide();
+    const id = await waiting(await refund(tripId, asker), "Z001");
+    clock.now = new Date(clock.now.getTime() + 60_000);
+    expect((await decide(id, "approve", allZones)).statusCode).toBe(200);
+    const made = await db().selectFrom("refunds").select("created_at").where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+    expect((await rowOf(id, "approved"))["decidedAt"]).toBe(made.created_at.toISOString());
+  });
+});
+
 describe("approved with the admin's own code", () => {
   /** What the server writes when no other admin could approve and the admin gave his own code (runOrRequest). */
   const ownCode = async (driverId: string, zone: string, admin: Headers) => {
