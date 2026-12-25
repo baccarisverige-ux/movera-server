@@ -34,12 +34,12 @@ beforeEach(async () => {
   await database.db.deleteFrom("support_tickets").execute();
 });
 
-type Of = { side?: "rider" | "driver"; status?: string; waiting?: number | null; last: number; zone?: string; movera?: boolean; trip?: string; subject?: string; updated?: number; topic?: string };
+type Of = { side?: "rider" | "driver"; status?: string; waiting?: number | null; last: number; zone?: string; movera?: boolean; trip?: string; subject?: string; updated?: number; topic?: string; more?: Json };
 async function ticket(id: string, t: Of) {
   const side = t.side ?? "rider";
   await database.db
     .insertInto("support_tickets")
-    .values({ ticket_id: id, opened_by: t.movera ? "admin" : side, visible_to_person: true, origin: t.movera ? "movera" : "person", rider_id: side === "rider" ? rider : null, driver_id: side === "driver" ? driver : null, trip_id: t.trip ?? null, zone_id: t.zone ?? "Z001", country: "SE", category: t.topic ?? "help", subject: t.subject ?? "Help", priority: "normal", status: t.status ?? "open", waiting_since: t.waiting == null ? null : ago(t.waiting), created_at: ago(600), updated_at: ago(t.updated ?? t.last), last_message_at: ago(t.last) } as never)
+    .values({ ticket_id: id, opened_by: t.movera ? "admin" : side, visible_to_person: true, origin: t.movera ? "movera" : "person", rider_id: side === "rider" ? rider : null, driver_id: side === "driver" ? driver : null, trip_id: t.trip ?? null, zone_id: t.zone ?? "Z001", country: "SE", category: t.topic ?? "help", subject: t.subject ?? "Help", priority: "normal", status: t.status ?? "open", waiting_since: t.waiting == null ? null : ago(t.waiting), created_at: ago(600), updated_at: ago(t.updated ?? t.last), last_message_at: ago(t.last), ...(t.more ?? {}) } as never)
     .execute();
 }
 let n = 0;
@@ -153,14 +153,14 @@ describe("riders and drivers apart", () => {
   });
 
   it("counts=true: every state and the unread tickets per side; status and personKind do not narrow them, the other filters do", async () => {
-    const zero = { open: 0, pending: 0, resolved: 0, closed: 0, unread: 0 };
+    const zero = { open: 0, pending: 0, resolved: 0, closed: 0, unread: 0, new: 0, ongoing: 0 };
     expect((await list("?counts=true"))["counts"]).toEqual({ rider: zero, driver: zero });
     await ticket("r1", { waiting: 40, last: 40 });
     await ticket("r2", { waiting: null, last: 30 });
     await ticket("r3", { status: "resolved", last: 30, subject: "Lost bag" });
     await ticket("d1", { side: "driver", status: "pending", last: 30 });
     await ticket("d2", { side: "driver", status: "closed", last: 5, movera: true });
-    const all = { rider: { open: 2, pending: 0, resolved: 1, closed: 0, unread: 1 }, driver: { open: 0, pending: 1, resolved: 0, closed: 1, unread: 0 } };
+    const all = { rider: { open: 2, pending: 0, resolved: 1, closed: 0, unread: 1, new: 2, ongoing: 0 }, driver: { open: 0, pending: 1, resolved: 0, closed: 1, unread: 0, new: 1, ongoing: 0 } };
     expect((await list("?counts=true"))["counts"]).toEqual(all);
     const narrowed = await list("?counts=true&status=pending&personKind=driver");
     expect(ids(narrowed)).toEqual(["d1"]);
@@ -180,9 +180,55 @@ describe("riders and drivers apart", () => {
     const one = await adminSession(app, database.db, "support", { now, zoneIds: ["Z001"] });
     const page = await list("?counts=true", one.headers);
     expect(ids(page)).toEqual(["mine"]);
-    expect(page["counts"]).toEqual({ rider: { open: 1, pending: 0, resolved: 0, closed: 0, unread: 1 }, driver: { open: 0, pending: 0, resolved: 0, closed: 0, unread: 0 } });
+    expect(page["counts"]).toEqual({ rider: { open: 1, pending: 0, resolved: 0, closed: 0, unread: 1, new: 1, ongoing: 0 }, driver: { open: 0, pending: 0, resolved: 0, closed: 0, unread: 0, new: 0, ongoing: 0 } });
     expect((await list("?counts=true&zoneId=Z003"))["counts"].driver.open).toBe(1);
     expect((await list("?counts=true&zoneId=Z001"))["counts"].driver.open).toBe(0);
+  });
+});
+
+describe("stage: new, ongoing, resolved, closed", () => {
+  const stages = (page: Json) => Object.fromEntries((page["items"] as Json[]).map((t) => [t["ticketId"], t["stage"]]));
+  async function eight() {
+    await ticket("nobody", { last: 1, waiting: 1 });
+    await ticket("held", { last: 2, more: { assigned_admin_id: "adm_x", taken_at: ago(2) } });
+    await ticket("left", { last: 3, more: { left_at: ago(3), left_reason: "left", left_by: "adm_x" } });
+    await ticket("worked", { last: 4, waiting: 4, more: { worked_by: ["adm_x"] } });
+    await ticket("answered", { last: 5, status: "pending", more: { first_reply_at: ago(5) } });
+    await ticket("solved", { last: 6, status: "resolved", more: { worked_by: ["adm_x"] } });
+    await ticket("closed", { last: 7, status: "closed" });
+    await ticket("d_new", { side: "driver", last: 8, status: "pending" });
+  }
+  it("the row, the filter and the counts say the same", async () => {
+    await eight();
+    const page = await list("?order=newest&counts=true");
+    expect(stages(page)).toEqual({ nobody: "new", held: "ongoing", left: "ongoing", worked: "ongoing", answered: "ongoing", solved: "resolved", closed: "closed", d_new: "new" });
+    expect(page["counts"].rider).toMatchObject({ new: 1, ongoing: 4, resolved: 1, closed: 1 });
+    expect(page["counts"].driver).toMatchObject({ new: 1, ongoing: 0, resolved: 0, closed: 0 });
+    // status is what it was.
+    expect(page["counts"].rider).toMatchObject({ open: 4, pending: 1 });
+    expect(ids(await list("?order=newest&stage=new"))).toEqual(["nobody", "d_new"]);
+    expect(ids(await list("?order=newest&stage=ongoing&personKind=rider"))).toEqual(["held", "left", "worked", "answered"]);
+    expect(ids(await list("?order=newest&stage=resolved,closed"))).toEqual(["solved", "closed"]);
+    // The chips are counted under every other filter, not under the stage chosen.
+    expect((await list("?counts=true&stage=new"))["counts"]).toEqual(page["counts"]);
+    expect((await call(app, "GET", "/admin/tickets?stage=old", staff.headers)).statusCode).toBe(400);
+    for (const id of ["nobody", "held", "solved"]) expect((await call(app, "GET", `/admin/tickets/${id}`, staff.headers)).json().stage).toBe(stages(page)[id]);
+  });
+});
+
+describe("an erased person", () => {
+  it("the row and the ticket carry personErased, no name; nobody else carries it", async () => {
+    const gone = await insertRider(database.db);
+    await database.db.updateTable("riders").set({ erased_at: ago(5) }).where("rider_id", "=", gone).execute();
+    const goneDriver = await insertDriver(database.db);
+    await database.db.updateTable("drivers").set({ erased_at: ago(5) }).where("driver_id", "=", goneDriver).execute();
+    await ticket("here", { last: 1 });
+    await ticket("gone", { last: 2, more: { rider_id: gone } });
+    await ticket("gone_driver", { side: "driver", last: 3, more: { driver_id: goneDriver } });
+    const rows = (await list("?order=newest"))["items"] as Json[];
+    expect(rows.map((t) => t["personErased"])).toEqual([undefined, true, true]);
+    expect(rows[1]).not.toHaveProperty("person");
+    expect((await call(app, "GET", "/admin/tickets/gone", staff.headers)).json()).toMatchObject({ personErased: true });
   });
 });
 

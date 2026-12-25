@@ -141,3 +141,23 @@ describe("(b) the automatic message `reopened`", () => {
     expect((await save([{ id: "reopened", when: "finished", on: true, text: TEXT }])).body).toMatchObject({ reason: "auto_message_invalid" });
   });
 });
+
+describe("(c) the person's own list carries the last words (contract 0.18.268)", () => {
+  it.each(["rider", "driver"] as const)("a %s: the newest message as the ticket itself shows it, the first name of staff only; reading the list reads nothing", async (side) => {
+    const who = side === "rider" ? rider : driver;
+    await sim.db.updateTable("admins").set({ first_name: "Anna", name: "Anna Lastname" }).where("admin_id", "=", staff.id).execute();
+    const mine = async (id: string) => ((await who.get("/support/tickets")).body["items"] as Json[]).find((t) => t["ticketId"] === id)!;
+    const id = await open(who, "Hello, a question.");
+    expect((await mine(id))["lastMessage"]).toMatchObject({ from: side, text: "Hello, a question." });
+    await sim.advance(5);
+    await staff.post(`/admin/tickets/${id}/reply`, { text: "Here is the answer." });
+    const row = await mine(id);
+    expect(row["lastMessage"]).toMatchObject({ from: "support", text: "Here is the answer.", supportName: "Anna", adminName: "Anna" });
+    expect(JSON.stringify(row)).not.toContain("Lastname");
+    // The list read marks nothing read; opening the ticket does.
+    expect((await mine(id))["unread"]).toBe(true);
+    expect(row["lastMessage"]).toEqual(((await who.get(`/support/tickets/${id}`)).body["messages"] as Json[]).at(-1));
+    expect((await mine(id))["unread"]).toBe(false);
+    for (const staffOnly of ["stage", "personErased", "unreadCountForAdmin", "trip"]) expect(row).not.toHaveProperty(staffOnly);
+  });
+});
