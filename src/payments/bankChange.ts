@@ -344,7 +344,8 @@ export async function bankChangeRoutes(app: FastifyInstance, deps: { db: Db; jwt
       const driver = await trx.selectFrom("drivers").select(["driver_id", "zone_ids"]).where("driver_id", "=", driverId).forUpdate().executeTakeFirst();
       if (!driver) throw notFound("No such driver.", "driver_not_found");
       const zone = driver.zone_ids[0];
-      if (zone && !adminCoversZone(who, zone)) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
+      // The lists' rule: a driver without a zone is a Super admin's of all zones.
+      if (!who.zones.includes("*") && !(zone && adminCoversZone(who, zone))) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
       const hold = await runningBankHold(trx, driverId, at);
       if (!hold) throw new ApiError("conflict", "No bank change pause is running for this driver.", { reason: "bank_hold_not_found" });
       await requireSuperCode(trx, who, proof, at);
