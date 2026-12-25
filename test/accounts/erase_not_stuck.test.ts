@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ERASE_BATCH, deletionRequests, eraseDueAccounts } from "../../src/accounts/deletion.js";
+import { tripProjection } from "../../src/trips/projection.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { insertDriver, insertRider, insertTrip } from "../support/seed.js";
 
@@ -111,5 +112,21 @@ describe("M5: the first name on the rides goes with the rider", () => {
     expect(await summary(booked)).toEqual({});
     expect(await summary(none)).toBeNull();
     expect(await summary(theirs)).toEqual({ firstName: "Bo", rating: 4.5 });
+  });
+
+  it("a ride whose rider is erased shows no `rider` at all (RiderSummary requires firstName); any other ride shows it as before", async () => {
+    const rider = await insertRider(database.db);
+    const view = async (summary: Record<string, unknown> | null, viewer: "rider" | "driver" | "admin") => {
+      const id = await insertTrip(database.db, rider, { status: "completed" });
+      await database.db.updateTable("trips").set({ rider_summary: summary === null ? null : JSON.stringify(summary) }).where("trip_id", "=", id).execute();
+      return tripProjection(await database.db.selectFrom("trips").selectAll().where("trip_id", "=", id).executeTakeFirstOrThrow(), viewer);
+    };
+    for (const viewer of ["driver", "admin"] as const) {
+      expect(await view({ rating: 4.8 }, viewer)).not.toHaveProperty("rider");
+      expect(await view({}, viewer)).not.toHaveProperty("rider");
+      expect(await view(null, viewer)).not.toHaveProperty("rider");
+      expect((await view({ firstName: "Sara", rating: 4.8 }, viewer))["rider"]).toEqual({ firstName: "Sara", rating: 4.8 });
+    }
+    expect(await view({ firstName: "Sara" }, "rider")).not.toHaveProperty("rider");
   });
 });
