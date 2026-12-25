@@ -46,7 +46,13 @@ export type ApprovalView = {
   reasonCode?: string;
   /** v0.18.226 Part B (Fable ruling 7): a weekly payout run shows its count and its total per currency (never added). */
   run?: { count: number; total: Money[] };
+  /** Whom the money is about, the same as the details. */
+  person?: { type: "rider" | "driver"; id: string; firstName?: string };
+  /** A weekly payout run only: its country and the end of its period. */
+  country?: string;
+  periodEnd?: string;
 };
+type Person = NonNullable<ApprovalView["person"]>;
 
 /** Every action that can wait for a second admin, with the permission that decides it (the routes that file them). */
 const DECIDES: Record<string, string> = {
@@ -89,16 +95,58 @@ const wordsOf = (payload: unknown): string | null => {
 };
 const refundIdOf = (row: ApprovalRow): string | null => (row.action === "refund.paid" ? row.target_id : null);
 
-/** The rows with the admins' first names (never an e-mail) and, for a refund paid by hand without a note, the refund's reason. */
-export async function approvalViews(ex: Executor, rows: readonly ApprovalRow[], now: Date): Promise<ApprovalView[]> {
-  const adminIds = [...new Set(rows.flatMap((r) => [r.requested_by, ...(r.decided_by ? [r.decided_by] : [])]))];
-  const admins = adminIds.length ? await ex.selectFrom("admins").select(["admin_id", "first_name"]).where("admin_id", "in", adminIds).execute() : [];
-  const names = new Map(admins.flatMap((a) => (a.first_name?.trim() ? [[a.admin_id, a.first_name] as const] : [])));
-  const refundIds = rows.flatMap((r) => (refundIdOf(r) && !wordsOf(r.payload) ? [refundIdOf(r)!] : []));
-  const refunds = refundIds.length ? await ex.selectFrom("refunds").select(["refund_id", "reason"]).where("refund_id", "in", refundIds).execute() : [];
-  const refundReasons = new Map(refunds.map((r) => [r.refund_id, r.reason]));
-  return rows.map((row) => view(row, now, names, wordsOf(row.payload) ?? refundReasons.get(refundIdOf(row) ?? "") ?? null));
+const RIDER_RIDES = ["trip.refund", "money.reverse_no_show"];
+const DRIVER_RIDES = ["trip.adjust", "money.driver_pay", "money.driver_bonus"];
+const DRIVER_ONLY = ["money.payout_create", "money.payout_adjustment"];
+const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
+/** The ride a request names; a refund paid by hand names only its refund. */
+const tripIdOf = (row: ApprovalRow, refund: { trip_id: string } | undefined): string | null =>
+  refundIdOf(row) ? (refund?.trip_id ?? null) : [...RIDER_RIDES, ...DRIVER_RIDES, "rider.fee_stripe_refund"].includes(row.action) ? text((row.payload as { tripId?: unknown } | null)?.tripId) : null;
+
+function personOf(row: ApprovalRow, ride: { rider_id: string; driver_id: string | null } | undefined): Person | null {
+  if (row.action === "money.wallet_credit") return { type: "rider", id: row.target_id };
+  if (DRIVER_ONLY.includes(row.action)) return { type: "driver", id: row.target_id };
+  if (!ride) return null;
+  if (DRIVER_RIDES.includes(row.action)) return ride.driver_id ? { type: "driver", id: ride.driver_id } : null;
+  return { type: "rider", id: ride.rider_id };
 }
+
+/**
+ * The rows with the first names (never more) of the admins and of the person each is about and, for a refund paid by hand
+ * without a note, the refund's reason. One read per kind for all the rows, never one per row.
+ */
+export async function approvalViews(ex: Executor, rows: readonly ApprovalRow[], now: Date): Promise<ApprovalView[]> {
+  const unique = (ids: (string | null | undefined)[]) => [...new Set(ids.filter((id): id is string => !!id))];
+  const adminIds = unique(rows.flatMap((r) => [r.requested_by, r.decided_by]));
+  const admins = adminIds.length ? await ex.selectFrom("admins").select(["admin_id as id", "first_name"]).where("admin_id", "in", adminIds).execute() : [];
+  const refundIds = unique(rows.map(refundIdOf));
+  const refunds = new Map((refundIds.length ? await ex.selectFrom("refunds").select(["refund_id", "trip_id", "reason"]).where("refund_id", "in", refundIds).execute() : []).map((r) => [r.refund_id, r]));
+  const refundOf = (row: ApprovalRow) => refunds.get(refundIdOf(row) ?? "");
+  const tripIds = unique(rows.map((r) => tripIdOf(r, refundOf(r))));
+  const rides = new Map((tripIds.length ? await ex.selectFrom("trips").select(["trip_id", "rider_id", "driver_id"]).where("trip_id", "in", tripIds).execute() : []).map((t) => [t.trip_id, t]));
+  const people = rows.map((r) => personOf(r, rides.get(tripIdOf(r, refundOf(r)) ?? "")));
+  const idsOf = (type: Person["type"]) => unique(people.map((p) => (p?.type === type ? p.id : null)));
+  const [riderIds, driverIds] = [idsOf("rider"), idsOf("driver")];
+  const riders = riderIds.length ? await ex.selectFrom("riders").select(["rider_id as id", "first_name"]).where("rider_id", "in", riderIds).execute() : [];
+  const drivers = driverIds.length ? await ex.selectFrom("drivers").select(["driver_id as id", "first_name"]).where("driver_id", "in", driverIds).execute() : [];
+  const named = (list: { id: string; first_name: string | null }[]) => new Map(list.flatMap((a) => (a.first_name?.trim() ? [[a.id, a.first_name] as const] : [])));
+  const names = { admin: named(admins), rider: named(riders), driver: named(drivers) };
+  return rows.map((row, i) => {
+    const person = people[i];
+    const firstName = person ? names[person.type].get(person.id) : undefined;
+    return {
+      ...view(row, now, names.admin, wordsOf(row.payload) ?? refundOf(row)?.reason ?? null),
+      ...(person ? { person: { ...person, ...(firstName ? { firstName } : {}) } } : {}),
+      ...(row.action === "money.payout_run" ? periodOf(row.payload) : {}),
+    };
+  });
+}
+/** A weekly run's country and the end of its period, as it was asked. */
+const periodOf = (payload: unknown): Pick<ApprovalView, "country" | "periodEnd"> => {
+  const p = (payload ?? {}) as { country?: unknown; periodEnd?: unknown };
+  const [country, end] = [text(p.country), text(p.periodEnd)];
+  return { ...(country ? { country } : {}), ...(end && !Number.isNaN(Date.parse(end)) ? { periodEnd: new Date(end).toISOString() } : {}) };
+};
 
 /** A handler that finds the payout or run changed rejects it with this at the start of the note (moneyApprovals.ts). */
 const changed = (row: ApprovalRow): boolean => row.status === "rejected" && ((row.action === "money.payout_create" && !!row.decision_note?.startsWith("payout_changed: ")) || (row.action === "money.payout_run" && !!row.decision_note?.startsWith("run_changed: ")));
@@ -206,29 +254,14 @@ export function refuseWhoCannotDecide(who: Principal, row: Pick<ApprovalRow, "ap
   refuseOutsideZone(who, row.zone_id);
 }
 
-const RIDER_RIDES = ["trip.refund", "money.reverse_no_show"];
-const DRIVER_RIDES = ["trip.adjust", "money.driver_pay", "money.driver_bonus"];
-const DRIVER_ONLY = ["money.payout_create", "money.payout_adjustment"];
-type Person = { type: "rider" | "driver"; id: string };
-const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
-
 /** The ride a request is about; null = none (or the ride is gone). */
 async function rideOf(ex: Executor, row: ApprovalRow) {
-  const p = (row.payload ?? {}) as { tripId?: unknown };
-  let tripId = [...RIDER_RIDES, ...DRIVER_RIDES, "rider.fee_stripe_refund"].includes(row.action) ? text(p.tripId) : null;
   const refundId = refundIdOf(row);
-  if (refundId) tripId = (await ex.selectFrom("refunds").select("trip_id").where("refund_id", "=", refundId).executeTakeFirst())?.trip_id ?? null;
+  const refund = refundId ? await ex.selectFrom("refunds").select("trip_id").where("refund_id", "=", refundId).executeTakeFirst() : undefined;
+  const tripId = tripIdOf(row, refund);
   return tripId ? ((await ex.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirst()) ?? null) : null;
 }
 type Ride = NonNullable<Awaited<ReturnType<typeof rideOf>>>;
-
-function personOf(row: ApprovalRow, ride: Ride | null): Person | null {
-  if (row.action === "money.wallet_credit") return { type: "rider", id: row.target_id };
-  if (DRIVER_ONLY.includes(row.action)) return { type: "driver", id: row.target_id };
-  if (!ride) return null;
-  if (DRIVER_RIDES.includes(row.action)) return ride.driver_id ? { type: "driver", id: ride.driver_id } : null;
-  return { type: "rider", id: ride.rider_id };
-}
 
 const addressOf = (place: unknown): string | null => text((place as { address?: unknown } | null)?.address);
 function rideView(ride: Ride) {
@@ -301,13 +334,12 @@ export async function approvalDetails(ex: Executor, who: Principal, approvalId: 
   if (row === undefined) throw new ApiError("not_found", "No such approval.", { reason: "approval_not_found" });
   if (row.requested_by !== who.subjectId) refuseWhoCannotDecide(who, row);
   const ride = await rideOf(ex, row);
-  const person = personOf(row, ride);
-  const table = person?.type === "driver" ? ("drivers" as const) : ("riders" as const);
-  const firstName = person ? (await sql<{ first_name: string | null }>`SELECT first_name FROM ${sql.table(table)} WHERE ${sql.ref(person.type === "driver" ? "driver_id" : "rider_id")} = ${person.id}`.execute(ex)).rows[0]?.first_name : null;
+  const approval = (await approvalViews(ex, [row], now))[0]!;
+  const person = approval.person ?? null;
   const [payer, payouts] = [await payerOf(ex, row), await payoutsOf(ex, row)];
   return {
-    approval: (await approvalViews(ex, [row], now))[0]!,
-    ...(person ? { person: { ...person, ...(firstName?.trim() ? { firstName } : {}) } } : {}),
+    approval,
+    ...(person ? { person } : {}),
     ...(ride ? { ride: rideView(ride) } : {}),
     ...(payer ? { payer } : {}),
     ...(payouts ? { payouts } : {}),
