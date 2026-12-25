@@ -350,6 +350,21 @@ describe("a driver bonus inside assign, radar group, cancel and reassign (M24, R
     expect(await bonusEntries(tripId)).toHaveLength(1);
   });
 
+  it.each(["cancel", "no-show"] as const)("a bonus that waited beside assign is refused once the ride ended without a paid trip (%s): nobody is paid", async (end) => {
+    await setting(true, LIMIT);
+    const tripId = await tripFor("assign");
+    const id = String(((await send("assign", tripId, 15_000, { approvalAware: true })).body["bonusApproval"] as Json)["approvalId"]);
+    expect((await driver.accept((await driver.offerFor(tripId))!)).status).toBe(200);
+    if (end === "no-show") await drive(driver, tripId, "arrived");
+    const ended = await owner.tripCommand(tripId, end, { expectedVersion: await tripVersion(tripId), note: "test", ...(end === "cancel" ? { reasonCode: "admin_operational" } : { waiveFee: true }) });
+    expect(ended.status, JSON.stringify(ended.body)).toBe(200);
+    const res = await second.post(`/admin/approvals/${id}/approve`, {});
+    expect([res.status, res.body["reason"]]).toEqual([409, "trip_over"]);
+    const row = await tripRow(tripId);
+    expect([Number(row.driver_bonus_minor), Number(row.lost_driver_paid_minor)]).toEqual([0, 0]);
+    expect(await bonusEntries(tripId)).toEqual([]);
+  });
+
   it("the same per-trip count: 60 kr inside assign, then 60 kr on the Driver bonus button over 100 kr waits; and the other way round", async () => {
     await setting(true, LIMIT);
     const one = await tripFor("assign");
