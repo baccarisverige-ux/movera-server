@@ -1,5 +1,4 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { tripWalletOffSessionAllowed } from "../payments/walletAgreement.js";
 import { sql } from "kysely";
 import { z } from "zod";
 import { adminCoversZone, authenticateAdmin, type Principal } from "../auth/guard.js";
@@ -9,7 +8,7 @@ import { runIdempotent } from "../http/idempotency.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
 import { endPayNowCheck } from "../payments/cardDebtPay.js";
-import { liveClaim, retrySettingsOfZone, stoppedCards } from "../payments/cardDebtRetry.js";
+import { dailyCard, liveClaim, retrySettingsOfZone } from "../payments/cardDebtRetry.js";
 import { cardDebtsOf, creditPaysCardDebt } from "../payments/cardDebtWallet.js";
 import { plannedOp } from "../payments/cardOps.js";
 import { cardFlows } from "../payments/rideCard.js";
@@ -140,10 +139,8 @@ export async function disputeCardDebt(db: Db, who: Principal, tripId: string, bo
       }
     } else if (d.status === "disputed") {
       const rows = await trx.selectFrom("rider_card_debt_tries").select(["payment_method_id", "off_session", "result", "decline_code", "advice_code", "at"]).where("debt_id", "=", d.debt_id).execute();
-      const stopped = stoppedCards(rows);
       const settings = await retrySettingsOfZone(trx, d.zone_id ?? null);
-      const pm = d.payment_method_id ?? "";
-      after = (await tripWalletOffSessionAllowed(trx, tripId)) && d.retries + rows.length < settings.maxTries && !stopped.hard.includes(pm) && !stopped.offSession.includes(pm) ? "open" : "next_payment";
+      after = (await dailyCard(trx, { ...d, trip_id: tripId }, rows, settings.maxTries)) !== null ? "open" : "next_payment"; // v0.18.316 debtWallet.newCard
       await trx.updateTable("rider_card_debts").set({ status: after, disputed_reason: null, disputed_at: null, disputed_by: null }).where("debt_id", "=", d.debt_id).execute();
       // The credit waited while the debt was disputed (debtWallet.creditPaysDebt).
       await creditPaysCardDebt(trx, d.rider_id, d.currency, now);
