@@ -30,7 +30,7 @@ beforeEach(async () => {
 });
 
 const row = (tripId: string) => w.database.db.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
-const offers = async () => (await call(w.app, "GET", "/driver/offers", w.driver.headers)).json().items as Array<{ tripId: string; routePolyline?: string }>;
+const offers = async () => (await call(w.app, "GET", "/driver/offers", w.driver.headers)).json().items as Array<{ tripId: string; offerId: string; tripMeters: number; routePolyline?: string }>;
 async function book(): Promise<string> {
   const quote = (await call(w.app, "POST", "/quotes", w.rider(), { pickup: NORRMALM, dropoff: SODERMALM, stops: [], categoryIds: ["economy"] })).json().quotes[0];
   const res = await call(w.app, "POST", "/trips", w.rider(), { quoteId: quote.quoteId, categoryId: "economy", pickup: NORRMALM, dropoff: SODERMALM, stops: [], kind: "live", paymentMethod: "cash" });
@@ -44,7 +44,7 @@ async function changeTo(tripId: string, dropoff: Place) {
   expect(quote.statusCode, quote.body).toBe(201);
   const patched = await call(w.app, "PATCH", `/trips/${tripId}`, w.rider(), { expectedVersion: version, routeQuoteId: quote.json().routeQuoteId });
   expect(patched.statusCode, patched.body).toBe(200);
-  return quote.json() as { routeQuoteId: string };
+  return quote.json() as { routeQuoteId: string; total: unknown };
 }
 
 async function secondDriver(): Promise<Record<string, string>> {
