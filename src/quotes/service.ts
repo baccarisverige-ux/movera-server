@@ -196,9 +196,12 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
   // 2026-12-14 (contract.json#pickupLock.circle): every quote of the answer carries the radius of its circle.
   const lockMeters = await quotePickupLockMeters(trx, zone.zoneId, pricing.scope ?? zone.zoneId, pricing.document);
   const discounter = await quoteDiscounter(trx, { riderId, zoneId: zone.zoneId, currency: pricing.document.currency, paymentMethod: body.paymentMethod, pickupAt: kind === "scheduled" ? new Date(body.scheduledAt!) : null, now, contractVersion: options.contractVersion });
+  // contract.json#categoryCatalog: an archived car type is never quoted, whatever the pricing document says (Undo or
+  // Restore can bring back a document from before the archive, where it was still on).
+  const archived = new Set((await trx.selectFrom("categories").select("category_id").where("archived_at", "is not", null).execute()).map((r) => r.category_id));
   for (const categoryId of wanted) {
     const category = pricing.document.categories[categoryId];
-    if (category === undefined || !category.enabled) {
+    if (category === undefined || !category.enabled || archived.has(categoryId)) {
       if (body.categoryIds !== undefined) throw badRequest(`${categoryId} is not offered here.`, "category_not_offered");
       continue;
     }

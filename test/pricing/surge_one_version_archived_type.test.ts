@@ -1,3 +1,4 @@
+import { sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fakeOsrm, PLACES, Sim, type Admin, type Json, type Rider } from "../e2e/harness.js";
 
@@ -34,6 +35,9 @@ describe("an archived car type and Undo of a pricing publish", () => {
     expect(quotes.status).toBe(201);
     const ids = (quotes.body["quotes"] as Json[]).map((q) => q.categoryId);
     expect(ids, "archived car type is quoted").not.toContain("pet");
+    expect(ids).toContain("economy");
+    const asked = await rider.quote({ categoryIds: ["pet"] });
+    expect([asked.status, asked.body["reason"]]).toEqual([400, "category_not_offered"]);
   });
 });
 
@@ -46,6 +50,7 @@ describe("one surge change per zone at a time", () => {
     const statuses = results.map((r) => r.status);
     const rows = await sim.db.selectFrom("surge_schedules").select(["version", "cap"]).where("zone_id", "=", "Z001").execute();
     expect(statuses.filter((s) => s === 200).length, "more than one Start with the same expectedVersion was saved").toBe(1);
+    expect(results.filter((r) => r.status !== 200).map((r) => [r.status, r.body.reason ?? r.body.code, r.body.projection?.version])).toEqual([1, 2, 3].map(() => [409, "version_mismatch", 1]));
     expect(rows.length).toBe(1);
   });
   it("Stop and Start at the same moment: not both 200", async () => {
@@ -55,5 +60,11 @@ describe("one surge change per zone at a time", () => {
     const end = new Date(sim.clock.now.getTime() + 60 * 60_000).toISOString();
     const [stopRes, startRes] = await Promise.all([owner.post("/admin/zones/Z001/surge/end", { expectedVersion: v }), owner.put("/admin/zones/Z001/surge", { expectedVersion: v, startAt: start, endAt: end, points: [{ atMin: 0, multiplier: 2.5 }, { atMin: 60, multiplier: 2.5 }] })]);
     expect([stopRes.status, startRes.status].filter((s) => s === 200).length, "Stop and Start both answered 200").toBe(1);
+  });
+  it("quotes do not wait for a surge change that is still running", async () => {
+    await sim.db.transaction().execute(async (trx) => {
+      await sql`SELECT pg_advisory_xact_lock(hashtext('surge_schedule:Z001'))`.execute(trx);
+      expect((await rider.quote({})).status).toBe(201);
+    });
   });
 });

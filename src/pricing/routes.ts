@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { sql } from "kysely";
 import { z } from "zod";
 import { adminCoversZone, authenticate, authenticateAdmin, type Principal } from "../auth/guard.js";
 import type { Db, Executor, Trx } from "../db/db.js";
@@ -67,12 +68,20 @@ async function zoneSurge(ex: Executor, zoneId: string): Promise<DocSurge | undef
   return (await liveDocument<{ surge?: DocSurge }>(ex, "pricing", zoneId))?.document.surge;
 }
 
+/**
+ * Start and Stop of one zone's manual surge run one after the other (also across server copies): taken before the current
+ * schedule is read and held until the change is saved, so a later caller reads the saved change and its expectedVersion is
+ * checked against it. Only Start and Stop take it; quotes read the schedule without any lock.
+ */
+const lockSurge = (trx: Trx, zoneId: string) => sql`SELECT pg_advisory_xact_lock(hashtext(${`surge_schedule:${zoneId}`}))`.execute(trx);
+
 type SchedulePayload = z.infer<typeof ScheduleBody> & { zoneId: string };
 
 async function putSchedule(trx: Trx, payload: SchedulePayload, by: string, now: Date) {
   const zone = await getZone(trx, payload.zoneId);
   const surge = await zoneSurge(trx, zone.zoneId);
   if (surge === undefined) throw new ApiError("unavailable", "Prices are not set for this zone yet.", { reason: "pricing_not_published", retryAfterSeconds: 60 });
+  await lockSurge(trx, zone.zoneId);
   const current = await currentSchedule(trx, zone.zoneId);
   const live = current && scheduleView(current, now).status !== "ended" && scheduleView(current, now).status !== "cancelled" ? current : undefined;
   if ((live?.version ?? 0) !== payload.expectedVersion) throw new ApiError("version_mismatch", "The surge changed since you last saw it.", { ...(live ? { projection: scheduleView(live, now) } : {}) });
@@ -230,6 +239,7 @@ export async function pricingRoutes(app: FastifyInstance, deps: PricingDeps): Pr
     checkZone(who, zoneId);
     const body = parseBody(EndBody, request.body);
     const outcome = await runIdempotent(deps.db, idem(request, who, body), async (trx) => {
+      await lockSurge(trx, zoneId);
       const row = await currentSchedule(trx, zoneId);
       const view = row ? scheduleView(row, now()) : undefined;
       if (!row || !view || view.status === "ended" || view.status === "cancelled") throw new ApiError("invalid_transition", "There is no surge to stop.", { reason: "no_surge" });
