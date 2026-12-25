@@ -1,5 +1,6 @@
 import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { findCauses } from "../../../src/alerts/detector.js";
 import { setSupportAi } from "../../../src/support/ai/parts.js";
 import { WORDS } from "../../../src/support/ai/words.js";
 import { fakeOsrm, newKey, Sim, type Admin, type Driver, type Json, type Rider } from "../../e2e/harness.js";
@@ -184,6 +185,11 @@ describe("3. Yes and No", () => {
     expect((await row(id)).waiting_since).toBeNull();
     expect((await rider.post(`/support/tickets/${id}/feedback`, { stars: 5 })).status).toBe(201);
   });
+  it("after Yes it takes no more messages, as every solved conversation (owner 2026-11-02)", async () => {
+    const id = await asked();
+    await solved(id, true);
+    expect((await write(id, "One more thing")).body["reason"]).toBe("ticket_solved");
+  });
   it("No: a person, one line", async () => {
     const id = await asked();
     const before = sim.clock.now;
@@ -206,6 +212,7 @@ describe("3. Yes and No", () => {
   it("only while it is asked, once, and only by the owner of the chat", async () => {
     const id = await open();
     expect((await solved(id, true)).body["reason"]).toBe("ticket_not_asked");
+    await runAi(sim);
     const other = await asked();
     const key = newKey();
     const twice = await Promise.all([1, 2].map(() => rider.post(`/support/tickets/${other}/solved`, { solved: false }, key)));
@@ -384,16 +391,17 @@ describe("6. never the AI", () => {
     expect(ai.sent).toEqual([]);
   });
   it("a paused rider", async () => {
-    const { version } = await sim.db.selectFrom("riders").select("version").where("rider_id", "=", rider.id).executeTakeFirstOrThrow();
-    await owner.post(`/admin/riders/${rider.id}/moderation`, { expectedVersion: version, level: "paused", pauseDays: 7, reason: "x" });
-    try {
-      const id = await open();
-      await person(id);
-    } finally {
-      const v = (await sim.db.selectFrom("riders").select("version").where("rider_id", "=", rider.id).executeTakeFirstOrThrow()).version;
-      await owner.post(`/admin/riders/${rider.id}/moderation`, { expectedVersion: v, level: "none", reason: "x" });
-      rider = await sim.rider(0);
-    }
+    const paused = await sim.rider(2);
+    const { version } = await sim.db.selectFrom("riders").select("version").where("rider_id", "=", paused.id).executeTakeFirstOrThrow();
+    const before = await open(paused);
+    expect((await row(before)).ai_state).toBe("thinking");
+    expect((await owner.post(`/admin/riders/${paused.id}/moderation`, { expectedVersion: version, level: "paused", pauseDays: 7, reason: "x" })).status).toBe(200);
+    // The chat he already had: a person, whatever the AI answers.
+    ai.next = [FULL];
+    await runAi(sim);
+    await expectHanded(before, "switched_off");
+    ai.sent = [];
+    await person(await open(paused));
   });
 });
 
@@ -427,10 +435,10 @@ describe("7. the limits, taken before the call", () => {
     const states = await Promise.all(ids.map(async (id) => (await row(id)).ai_state));
     expect(states.filter((s) => s === "thinking")).toHaveLength(3);
   });
-  it.each(["usdPerDay", "usdPerMonth"] as const)("the money of all: %s", async (limit) => {
-    await saveAi(owner, { limits: { ...LIMITS, usdPerDay: 1, usdPerMonth: 1, [limit]: 0.01 } });
+  it.each([["the day", { usdPerDay: 0.01, usdPerMonth: 1 }, 0], ["the month", { usdPerDay: 0.01, usdPerMonth: 0.01 }, 1]])("the money of all: %s", async (_n, money, daysAgo) => {
+    await saveAi(owner, { limits: { ...LIMITS, ...money } });
     await asked();
-    await sql`UPDATE support_ai_calls SET cost_microusd = 9000`.execute(sim.db);
+    await sql`UPDATE support_ai_calls SET cost_microusd = 9000, booked_at = booked_at - make_interval(days => ${daysAgo})`.execute(sim.db);
     expect((await row(await open())).ai_state).toBeNull();
     await sql`UPDATE support_ai_calls SET booked_at = booked_at - interval '40 days'`.execute(sim.db);
     expect((await row(await open())).ai_state).toBe("thinking");
@@ -464,11 +472,8 @@ describe("8. nothing is kept that may not be", () => {
     expect(JSON.stringify(await calls(id))).not.toMatch(/Secret|Unmistakable/);
   });
   it("the staff alert waits for the hand-over, and the count of open tickets too", async () => {
-    const { runAlertSweep } = await import("../../../src/alerts/detector.js");
-    const alerts = async (id: string) => {
-      await sim.db.transaction().execute((trx) => runAlertSweep(trx, sim.clock.now));
-      return (await sim.db.selectFrom("admin_alert_records").select("alert_id").where("alert_id", "like", `%${id}%`).execute()).length;
-    };
+    const later = new Date(sim.clock.now.getTime() + 3_600_000);
+    const alerts = async (id: string) => (await findCauses(sim.db, later)).filter((c) => c.key === `ticket_open:${id}`).length;
     const id = await asked();
     expect(await alerts(id)).toBe(0);
     await solved(id, false);

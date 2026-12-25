@@ -39,6 +39,7 @@ describe("his own words, before they are sent", () => {
   it.each([
     ["a phone number", "Call me on +46 70 123 45 67 please", "Call me on [phone] please"],
     ["an e-mail", "I am a.b@example.test", "I am [email]"],
+    ["an e-mail with the other person's name in it", "karim.ek@example.test", "[email]"],
     ["a card number", "card 4242 4242 4242 4242 was used", "card [number] was used"],
     ["a card number with lines", "4242-4242-4242-4242", "[number]"],
     ["an IBAN", "send to SE35 5000 0000 0549 1000 0003", "send to [number]"],

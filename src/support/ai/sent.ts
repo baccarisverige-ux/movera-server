@@ -29,8 +29,9 @@ function masked(text: string, words: readonly string[], mask: string): string {
 
 export function cleanWords(text: string, hide: Hidden): string {
   const streets = hide.places.flatMap((p) => [p, p.split(",")[0]!]);
-  return masked(masked(text, streets, "[address]"), hide.names, "[name]")
-    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
+  // The e-mail first: a name masked inside it would leave the rest of the address.
+  const noEmail = text.replace(/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/giu, "[email]");
+  return masked(masked(noEmail, streets, "[address]"), hide.names, "[name]")
     .replace(/\b[a-z]{2,5}_[A-Za-z0-9]{6,}\b/g, "[number]")
     .replace(/-?\d{1,3}\.\d{3,}\s*[,;\s]\s*-?\d{1,3}\.\d{3,}/g, "[coordinates]")
     .replace(/\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{2,4}){3,8}\b/gi, "[number]")

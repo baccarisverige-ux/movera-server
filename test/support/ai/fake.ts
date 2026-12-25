@@ -19,14 +19,14 @@ export class FakeAi implements AiClient {
   }
 }
 export const ASKS: Partial<AiReply> = { kind: "asks", text: "Did you wait for the car?" };
-export const FULL: Partial<AiReply> = { kind: "answer", text: "The address of this ride was not changed.", facts: ["route_changed"] };
+export const FULL: Partial<AiReply> = { kind: "answer", text: "The address of this ride was not changed.", facts: ["general_test"] };
 export const WORD = "bomb";
 
 export const LIMITS = { answersPerTicket: 6, answersPerPersonDay: 1000, usdPerDay: 1000, usdPerMonth: 10_000, maxMessageChars: 1500, answerSeconds: 15, pauseAfterErrors: 50, pauseMinutes: 10 };
 
 export function fakeAi(): FakeAi {
   const ai = new FakeAi();
-  setSupportAi({ client: ai, danger: [`${WORD}*`] });
+  setSupportAi({ client: ai, danger: [`${WORD}*`], general: [{ id: "general_test", value: "A fact for the tests." }] });
   return ai;
 }
 
