@@ -771,7 +771,12 @@ export async function reservationTimer(trx: Trx, timer: Timer): Promise<void> {
       await tellBlockedRider(trx, trip, payload.level === "paused" ? "paused" : "blocked", now);
       return;
     case TIMER.popup:
-      if (trip.status === "requested" && s.homePopup) await sendNotice(trx, trip, s, "reservation_popup", now);
+      if (trip.status === "requested" && s.homePopup) {
+        const shown = await sendNotice(trx, trip, s, "reservation_popup", now);
+        // The push goes only to the drivers picked for the notice; every driver app of the zone reads its list again
+        // (contract.json#driverReservationsLive), so the pop-up is live for the others too. Same trip version.
+        await appendTripEvent(trx, { tripId, kind: "trip_projection", version: shown.version, occurredAt: now, projection: tripProjection(shown, "admin", { forEvent: true, sequence: Number(shown.sequence) + 1 }), reservations: true });
+      }
       return;
     case TIMER.openAll:
       if (trip.status === "requested") {
