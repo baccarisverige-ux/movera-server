@@ -3,7 +3,7 @@ import { inZones, type TicketPersons } from "./persons.js";
 import { iso, known, named, NONE, parts, present, TICKET_CONTEXT, zonesFor, type Part, type ReadContext } from "./parts.js";
 
 type Side = "rider" | "driver";
-type ReportRow = { kind: string; at: Date; trip_id: string; stars: number | null; words: string | null; outcome: string; ref_type: string; ref_id: string; in_zone: boolean };
+type ReportRow = { kind: string; at: Date; trip_id: string; stars: number | null; words: string | null; outcome: string; ref_type: string; ref_id: string; in_zone: boolean; hidden: boolean };
 
 /**
  * contract.json#ticketContext.reports: what the OTHER side of a ride with this person said or did, by kind. Each line is
@@ -16,24 +16,24 @@ function reportRows(side: Side, id: string, zones: string[] | null): RawBuilder<
   const onIt = (at: string) => (side === "driver" ? sql`t.accepted_at IS NOT NULL AND ${sql.ref(at)} >= t.accepted_at` : sql`true`);
   const ended = (column: string, done: string[]) => sql`CASE WHEN ${sql.ref(column)} = ANY(${done}) THEN 'ended' ELSE 'open' END`;
   const claims = side === "rider"
-    ? sql`UNION ALL SELECT 'cleaning_claim', c.asked_at, t.trip_id, NULL::int, c.words, ${ended("c.state", ["paid", "refused"])}, 'cleaning_claim', c.claim_id, ${inZone}
+    ? sql`UNION ALL SELECT 'cleaning_claim', c.asked_at, t.trip_id, NULL::int, c.words, ${ended("c.state", ["paid", "refused"])}, 'cleaning_claim', c.claim_id, ${inZone}, false
         FROM cleaning_claims c JOIN trips t ON t.trip_id = c.trip_id WHERE c.rider_id = ${id}`
     : sql``;
   return sql<ReportRow>`
     SELECT CASE s.category WHEN 'safety' THEN 'safety_ticket' ELSE 'ride_dispute' END AS kind, s.created_at AS at, t.trip_id, NULL::int AS stars,
         (SELECT m.text FROM ticket_messages m WHERE m.ticket_id = s.ticket_id AND m.sender = ${other} ORDER BY m.n LIMIT 1) AS words,
-        ${ended("s.status", ["resolved", "closed"])} AS outcome, 'ticket' AS ref_type, s.ticket_id AS ref_id, ${inZone} AS in_zone
+        ${ended("s.status", ["resolved", "closed"])} AS outcome, 'ticket' AS ref_type, s.ticket_id AS ref_id, ${inZone} AS in_zone, false AS hidden
       FROM support_tickets s JOIN trips t ON t.trip_id = s.trip_id
       WHERE ${person} = ${id} AND s.opened_by = ${other} AND s.category IN ('ride_dispute', 'safety') AND ${onIt("s.created_at")}
-    UNION ALL SELECT 'safety_case', i.opened_at, t.trip_id, NULL::int, NULL, ${ended("i.status", ["resolved", "dismissed"])}, 'incident', i.incident_id, ${inZone}
+    UNION ALL SELECT 'safety_case', i.opened_at, t.trip_id, NULL::int, NULL, ${ended("i.status", ["resolved", "dismissed"])}, 'incident', i.incident_id, ${inZone}, false
       FROM incidents i JOIN trips t ON t.trip_id = i.trip_id WHERE ${sql.ref(`i.${side}_id`)} = ${id} AND i.raised_by = ${other} AND i.kind <> 'ride_check'
     UNION ALL SELECT 'need_help', r.answered_at, t.trip_id, NULL::int, NULL, CASE WHEN i.status IS NULL THEN 'not_kept' WHEN i.status IN ('resolved', 'dismissed') THEN 'ended' ELSE 'open' END,
-        CASE WHEN i.incident_id IS NULL THEN 'trip' ELSE 'incident' END, coalesce(i.incident_id, t.trip_id), ${inZone}
+        CASE WHEN i.incident_id IS NULL THEN 'trip' ELSE 'incident' END, coalesce(i.incident_id, t.trip_id), ${inZone}, false
       FROM ride_checks r JOIN trips t ON t.trip_id = r.trip_id LEFT JOIN incidents i ON i.incident_id = r.incident_id
       WHERE ${person} = ${id} AND r.side = ${other} AND r.answer = 'need_help' AND r.answered_at IS NOT NULL AND ${onIt("r.answered_at")}
-    UNION ALL SELECT 'low_rating', g.at, t.trip_id, g.stars, g.comment, 'not_kept', 'trip', t.trip_id, ${inZone}
+    UNION ALL SELECT 'low_rating', g.at, t.trip_id, g.stars, g.comment, 'not_kept', 'trip', t.trip_id, ${inZone}, g.hidden
       FROM ratings g JOIN trips t ON t.trip_id = g.trip_id WHERE ${person} = ${id} AND g.rater = ${other} AND g.stars <= ${TICKET_CONTEXT.lowRatingMaxStars} AND btrim(coalesce(g.comment, '')) <> ''
-    UNION ALL SELECT 'block', b.at, t.trip_id, NULL::int, b.reason, CASE WHEN b.removed_at IS NULL THEN 'open' ELSE 'ended' END, 'trip', t.trip_id, ${inZone}
+    UNION ALL SELECT 'block', b.at, t.trip_id, NULL::int, b.reason, CASE WHEN b.removed_at IS NULL THEN 'open' ELSE 'ended' END, 'trip', t.trip_id, ${inZone}, false
       FROM blocked_pairs b JOIN trips t ON t.trip_id = b.trip_id WHERE ${sql.ref(`b.${side}_id`)} = ${id} AND b.blocked_by = ${other}
     ${claims}`;
 }
@@ -60,7 +60,7 @@ async function reports(c: ReadContext, side: Side, id: string): Promise<Part> {
       const who = names.get(r.trip_id);
       return known({
         kind: r.kind, at: iso(r.at), from: side === "rider" ? "driver" : "rider", fromFirstName: who?.["firstName"], fromErased: who?.["erased"],
-        tripId: r.trip_id, stars: r.stars, words: r.words?.trim() || undefined, outcome: r.outcome, ref: { type: r.ref_type, id: r.ref_id },
+        tripId: r.trip_id, stars: r.stars, hidden: r.hidden || undefined, words: r.words?.trim() || undefined, outcome: r.outcome, ref: { type: r.ref_type, id: r.ref_id },
       });
     }),
     ...outside,
