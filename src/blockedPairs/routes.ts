@@ -78,11 +78,6 @@ export async function blockedPairRoutes(app: FastifyInstance, deps: BlockedPairD
     const who = await authenticateAdmin(request, guard, "riders.read");
     const q = parseBody(ListQuery, request.query);
     if (!q.riderId && !q.driverId) throw badRequest("Give riderId or driverId.", "person_missing");
-    const list = await listPairs(deps.db, q);
-    if (who.zones.includes("*")) return list;
-    const rows = await deps.db.selectFrom("blocked_pairs").select(["pair_id", "trip_id", "driver_id"]).where("pair_id", "in", list.items.length > 0 ? list.items.map((p) => p.pairId) : [""]).execute();
-    const covered = new Set<string>();
-    for (const row of rows) if (await pairCovered(deps.db, who, row)) covered.add(row.pair_id);
-    return { items: list.items.filter((p) => covered.has(p.pairId)) };
+    return listPairs(deps.db, q, who.zones.includes("*") ? "all" : who.zones);
   });
 }
