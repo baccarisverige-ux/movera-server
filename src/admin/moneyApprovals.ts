@@ -6,7 +6,7 @@ import { creditRiderWallet } from "../riders/walletCredit.js";
 import { riderPlace } from "../riders/place.js";
 import { adminDriverPay } from "../trips/finish.js";
 import { registerApprovalHandler, runOrRequest, type PendingApproval } from "./approvals.js";
-import { refuseDriverOutsideZone } from "./moneyZone.js";
+import { refuseDriverOutsideZone, refuseRiderWithoutPlace } from "./moneyZone.js";
 import { createPayoutAdjustment, type PayoutAdjustmentBody } from "./payoutDetails.js";
 import { approvePayoutRun, createPayout, makePayouts } from "./payouts.js";
 import type { SecondFactorProof } from "./secondFactor.js";
@@ -121,6 +121,7 @@ type WalletCreditInput = Parameters<typeof creditRiderWallet>[3];
 export async function walletCreditGated(trx: Trx, who: Principal, riderId: string, body: WalletCreditInput & Gate, now: Date) {
   const { aware, secondFactor, ...rest } = body as WalletCreditInput & Gate & Record<string, unknown>;
   const place = await riderPlace(trx, riderId);
+  if (!place) await refuseRiderWithoutPlace(trx, who, riderId);
   return gated(trx, who, { action: WALLET_CREDIT_ACTION, targetType: "rider", targetId: riderId, zoneId: place?.zoneId ?? null, permission: "finance.edit", amountMinor: rest.amount.amountMinor, currency: rest.amount.currency, window: { kind: "day" }, payload: { ...rest, riderId } }, { aware, secondFactor }, now);
 }
 registerApprovalHandler(WALLET_CREDIT_ACTION, async (trx, payload, approvedBy, requestedBy, now) => {

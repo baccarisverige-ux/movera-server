@@ -16,3 +16,8 @@ export async function refuseDriverOutsideZone(ex: Executor, who: Principal, driv
   const driver = await ex.selectFrom("drivers").select("zone_ids").where("driver_id", "=", driverId).executeTakeFirst();
   if (driver) refuseOutsideZone(who, driver.zone_ids[0]);
 }
+
+/** A rider without a place (no trip, no zone) is an admin's of every zone; an unknown rider is left to the action's own 404. */
+export async function refuseRiderWithoutPlace(ex: Executor, who: Principal, riderId: string): Promise<void> {
+  if (await ex.selectFrom("riders").select("rider_id").where("rider_id", "=", riderId).executeTakeFirst()) refuseOutsideZone(who, null);
+}

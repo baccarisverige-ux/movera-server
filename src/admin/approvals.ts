@@ -2,10 +2,10 @@ import { sql } from "kysely";
 import type { Db, Trx } from "../db/db.js";
 import type { ApprovalsTable } from "../db/schema.js";
 import type { Principal } from "../auth/guard.js";
-import { adminCoversZone } from "../auth/guard.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { audit } from "./audit.js";
+import { refuseOutsideZone } from "./moneyZone.js";
 import type { Selectable } from "kysely";
 import type { MoneyGate } from "./secondApproval.js";
 
@@ -175,7 +175,8 @@ export async function decideApproval(trx: Trx, who: Principal, approvalId: strin
     if (who.role !== "super" && !(who.perms ?? []).includes(row.approve_permission)) {
       throw new ApiError("forbidden", "You do not have permission to decide this.", { reason: "missing_permission" });
     }
-    if (row.zone_id !== null && !adminCoversZone(who, row.zone_id)) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
+    // contract.json#adminApproval.approve: his zones cover the request; one without a zone needs an admin of every zone.
+    refuseOutsideZone(who, row.zone_id);
     let approvedResult: unknown;
     if (decision === "approve") {
       const handler = handlers.get(row.action);
