@@ -13,9 +13,10 @@ import { permissionsOf, isAdminRole } from "../admin/permissions.js";
 import * as desk from "./desk.js";
 import { CLAIM_OVER, givenTo } from "./claims.js";
 import { pokeAlerts } from "../alerts/detector.js";
-import { pushSupportAnswer, pushReopened } from "./answerPush.js";
+import { pushSupportAnswer } from "./answerPush.js";
 import { greet, sendAuto, unreadForPerson } from "./autoMessages.js";
 import { moveraNotice } from "./moveraMessage.js";
+import { countsPerSide, isNewestCursor, lastWordsOf, messageRows, type MessageRow, newestPage, type PersonKind, ridesOf } from "./inbox.js";
 
 /**
  * Support tickets (contract v0.9.0 §16, contract.json#support; owner, 2026-10-27): the rider and driver apps open
@@ -62,7 +63,6 @@ type TicketRow = {
   feedback_stars?: number | null;
   person_read_n?: string;
 };
-type MessageRow = { message_id: string; sender: "rider" | "driver" | "support"; text: string; at: Date; n?: string; auto?: string | null; admin_name?: string | null; admin_first?: string | null };
 
 /** v0.18.15: `person` = the rider's / driver's own view (support names = first name only, QO-2); `extra` = admin desk fields. */
 export function ticketView(row: TicketRow, messages?: readonly MessageRow[], opts: { person?: boolean; unread?: boolean; extra?: Record<string, unknown> | undefined; last?: MessageRow | undefined } = {}) {
@@ -103,30 +103,8 @@ export function ticketView(row: TicketRow, messages?: readonly MessageRow[], opt
   };
 }
 
-const messageRows = (ex: Executor) =>
-  ex
-    .selectFrom("ticket_messages")
-    .leftJoin("admins", "admins.admin_id", "ticket_messages.admin_id")
-    .select(["ticket_messages.n", "ticket_messages.auto", "ticket_messages.message_id", "ticket_messages.sender", "ticket_messages.text", "ticket_messages.at", "admins.first_name as admin_first", "admins.name as admin_name"]);
-
 async function messagesOf(ex: Executor, ticketId: string): Promise<MessageRow[]> {
   return messageRows(ex).where("ticket_messages.ticket_id", "=", ticketId).orderBy("ticket_messages.n").execute();
-}
-
-/**
- * v0.18.299: the newest message of each of these tickets, in one question. Only what is written on the ticket: a private
- * note or reason of the staff is in the audit log, never in ticket_messages.
- */
-async function lastMessagesOf(ex: Executor, ticketIds: readonly string[]): Promise<Map<string, MessageRow>> {
-  if (ticketIds.length === 0) return new Map();
-  const rows = await messageRows(ex)
-    .select("ticket_messages.ticket_id")
-    .distinctOn("ticket_messages.ticket_id")
-    .where("ticket_messages.ticket_id", "in", [...ticketIds])
-    .orderBy("ticket_messages.ticket_id")
-    .orderBy("ticket_messages.n", "desc")
-    .execute();
-  return new Map(rows.map((r) => [r.ticket_id, r]));
 }
 
 /** Plan job 19: how long the same ticket sent again (with another key) gives the first one back. */
@@ -304,7 +282,7 @@ async function inScope(ex: Executor, who: Principal, zoneId: string | null, coun
   return desk.coversTicket(ex, who.zones, zoneId, country);
 }
 
-export async function adminTickets(ex: Executor, who: Principal, input: { cursor?: string; limit: number; status?: string[]; priority?: string; tripId?: string; riderId?: string; driverId?: string; q?: string; assignedTo?: string; total?: boolean; origin?: "person" | "movera" }, now: Date = new Date()) {
+export async function adminTickets(ex: Executor, who: Principal, input: { cursor?: string; limit: number; status?: string[]; priority?: string; tripId?: string; riderId?: string; driverId?: string; q?: string; assignedTo?: string; total?: boolean; origin?: "person" | "movera"; order?: "waiting" | "newest"; personKind?: PersonKind; counts?: boolean }, now: Date = new Date()) {
   let q = ex.selectFrom("support_tickets").selectAll();
   if (input.origin) q = q.where("origin", "=", input.origin);
   // v0.18.15: me | none | an admin id.
@@ -317,7 +295,6 @@ export async function adminTickets(ex: Executor, who: Principal, input: { cursor
       // v0.18.231 (supportDesk.fallbackCountry): a Super admin sees a ticket of no country under every country filter.
       ...(who.role === "super" ? [eb.and([eb("zone_id", "is", null), eb("country", "is", null)])] : [])]));
   }
-  if (input.status?.length) q = q.where("status", "in", input.status as TicketRow["status"][]);
   if (input.priority) q = q.where("priority", "=", input.priority as TicketRow["priority"]);
   if (input.tripId) q = q.where("trip_id", "=", input.tripId);
   if (input.riderId) q = q.where("rider_id", "=", input.riderId);
@@ -326,12 +303,19 @@ export async function adminTickets(ex: Executor, who: Principal, input: { cursor
     const like = `%${input.q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
     q = q.where((eb) => eb.or([eb("subject", "ilike", like), eb("ticket_id", "=", input.q!), eb("trip_id", "=", input.q!)]));
   }
+  // v0.18.299: the chips count under every filter but the two they stand for.
+  const forChips = q;
+  if (input.status?.length) q = q.where("status", "in", input.status as TicketRow["status"][]);
+  // The side of the person the ticket belongs to, whoever opened it.
+  if (input.personKind === "rider") q = q.where("rider_id", "is not", null);
+  if (input.personKind === "driver") q = q.where("rider_id", "is", null).where("driver_id", "is not", null);
   // L78-S (v0.18.78 adminListFilters.total).
   const filtered = q;
   // v0.18.112 BQ-A04 (contract.json#supportDesk.inboxOrder): part 1 = the waiting tickets, waiting_since oldest first
   // (partial index support_tickets_waiting, migration 0112); part 2 = every other ticket, updated_at newest first (the
   // old order, index support_tickets_list). One cursor carries the place: "w|at|id" in part 1, the old form in part 2.
-  const place: InboxPlace = input.cursor ? readInboxCursor(input.cursor) : { part: 1 };
+  const newest = input.order === "newest";
+  const place: InboxPlace = input.cursor && !newest ? readInboxCursor(input.cursor) : { part: 1 };
   const waiting = () => {
     let w = q.where("waiting_since", "is not", null);
     if (place.part === 1 && place.after) w = w.where(sql<boolean>`(waiting_since, ticket_id) > (${place.after.at}, ${place.after.id})`);
@@ -342,7 +326,7 @@ export async function adminTickets(ex: Executor, who: Principal, input: { cursor
     if (place.part === 2 && place.after) o = o.where(sql<boolean>`(updated_at, ticket_id) < (${place.after.at}, ${place.after.id})`);
     return o.orderBy("updated_at", "desc").orderBy("ticket_id", "desc");
   };
-  const reading = (async () => {
+  const reading = newest ? newestPage<TicketRow>(q, input.cursor, input.limit) : (async () => {
     const first = place.part === 1 ? await waiting().limit(input.limit + 1).execute() : [];
     if (first.length > input.limit) {
       const page = first.slice(0, input.limit);
@@ -362,8 +346,16 @@ export async function adminTickets(ex: Executor, who: Principal, input: { cursor
   const counting = firstPageTotal(ex, filtered, input);
   const { page, nextCursor } = await reading;
   const extras = await desk.deskExtras(ex, page as TicketRow[], now);
-  const last = await lastMessagesOf(ex, page.map((r) => r.ticket_id));
-  return withTotal({ items: page.map((r) => ticketView(r as TicketRow, undefined, { extra: extras.get(r.ticket_id), last: last.get(r.ticket_id) })), nextCursor }, await totalAfterPage(counting));
+  const words = await lastWordsOf(ex, page.map((r) => r.ticket_id));
+  const rides = await ridesOf(ex, page.map((r) => r.trip_id));
+  const counts = input.counts && !input.cursor ? await countsPerSide(forChips) : undefined;
+  const items = page.map((r) => {
+    const last = words.get(r.ticket_id);
+    const trip = r.trip_id ? rides.get(r.trip_id) : undefined;
+    // unreadCountForAdmin is above 0 exactly when unreadForAdmin is true: a ticket that is not open waits for nobody.
+    return ticketView(r as TicketRow, undefined, { extra: { ...extras.get(r.ticket_id), unreadCountForAdmin: r.waiting_since ? (last?.unanswered ?? 0) : 0, ...(trip ? { trip } : {}) }, last });
+  });
+  return withTotal({ items, nextCursor, ...(counts ? { counts } : {}) }, await totalAfterPage(counting));
 }
 
 /** v0.18.112: the inbox cursor; a part-2 cursor is the old admin-list form, so a cursor made before 0.18.112 still reads. */
@@ -372,6 +364,7 @@ function inboxCursor(part: 1, at: Date, id: string): string {
 }
 type InboxPlace = { part: 1 | 2; after?: { at: Date; id: string } };
 function readInboxCursor(cursor: string): InboxPlace {
+  if (isNewestCursor(cursor)) throw badRequest("The cursor is of another order.", "invalid_cursor");
   const raw = Buffer.from(cursor, "base64url").toString("utf8");
   if (raw.startsWith("w1|")) return { part: 1, after: readCursor(Buffer.from(raw.slice(3)).toString("base64url")) };
   return { part: 2, after: readCursor(cursor) };
@@ -429,8 +422,8 @@ export async function adminDeskCommand(trx: Trx, who: Principal, ticketId: strin
     case "reopen":
       if (row.origin === "movera" && (row.status === "open" || row.status === "pending")) break;
       await desk.reopen(trx, who, r, command.reason, now);
-      // v0.18.299: the person hears of it as of an answer, so an open app reads the ticket again.
-      await pushReopened(trx, row, now);
+      // v0.18.299: the staff's own `reopened` message, when it is on.
+      if ((await sendAuto(trx, row, "reopened", now)) > 0) await pushSupportAnswer(trx, row, now);
       break;
     case "case": await desk.openCase(trx, who, r, command.reason, now); break;
   }

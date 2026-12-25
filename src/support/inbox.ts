@@ -1,0 +1,89 @@
+import { sql, type SelectQueryBuilder } from "kysely";
+import type { Executor } from "../db/db.js";
+import { cursorOf, readCursor } from "../admin/lists.js";
+import { badRequest } from "../http/errors.js";
+
+/**
+ * Contract 0.18.299 (contract.json#supportDesk.staffInbox): what the staff ticket list adds to a page. Each part is one
+ * question for the whole page. The order of before (longest waiting first) stays in tickets.ts.
+ */
+export type PersonKind = "rider" | "driver";
+export type MessageRow = { message_id: string; sender: "rider" | "driver" | "support"; text: string; at: Date; n?: string; auto?: string | null; admin_name?: string | null; admin_first?: string | null };
+
+export const messageRows = (ex: Executor) =>
+  ex
+    .selectFrom("ticket_messages")
+    .leftJoin("admins", "admins.admin_id", "ticket_messages.admin_id")
+    .select(["ticket_messages.n", "ticket_messages.auto", "ticket_messages.message_id", "ticket_messages.sender", "ticket_messages.text", "ticket_messages.at", "admins.first_name as admin_first", "admins.name as admin_name"]);
+
+/**
+ * The newest message of each of these tickets, and how many of the person's messages have no staff answer after them (an
+ * automatic message is no answer: the rule of waiting_since). Only what is written on the ticket: a private note or
+ * reason of the staff is in the audit log, never in ticket_messages.
+ */
+export async function lastWordsOf(ex: Executor, ticketIds: readonly string[]): Promise<Map<string, MessageRow & { unanswered: number }>> {
+  if (ticketIds.length === 0) return new Map();
+  const rows = await messageRows(ex)
+    .select("ticket_messages.ticket_id")
+    .select(sql<string>`(SELECT count(*) FROM ticket_messages p WHERE p.ticket_id = ticket_messages.ticket_id AND p.sender <> 'support'
+      AND p.n > coalesce((SELECT max(a.n) FROM ticket_messages a WHERE a.ticket_id = ticket_messages.ticket_id AND a.sender = 'support' AND a.auto IS NULL), 0))`.as("unanswered"))
+    .distinctOn("ticket_messages.ticket_id")
+    .where("ticket_messages.ticket_id", "in", [...ticketIds])
+    .orderBy("ticket_messages.ticket_id")
+    .orderBy("ticket_messages.n", "desc")
+    .execute();
+  return new Map(rows.map((r) => [r.ticket_id, { ...r, unanswered: Number(r.unanswered) }]));
+}
+
+/** The ride of each ticket that has one: its booked time, or for a ride at once the time it was ordered; its zone. */
+export async function ridesOf(ex: Executor, tripIds: readonly (string | null)[]): Promise<Map<string, { tripId: string; startsAt: string; zoneId?: string }>> {
+  const ids = [...new Set(tripIds.filter((id): id is string => id !== null))];
+  if (ids.length === 0) return new Map();
+  const rows = await ex.selectFrom("trips").select(["trip_id", "zone_id", "scheduled_at", "created_at"]).where("trip_id", "in", ids).execute();
+  return new Map(rows.map((r) => [r.trip_id, { tripId: r.trip_id, startsAt: new Date(r.scheduled_at ?? r.created_at).toISOString(), ...(r.zone_id ? { zoneId: r.zone_id } : {}) }]));
+}
+
+// The query builder's row type does not matter here: only its FROM and WHERE are used.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type TicketQuery = SelectQueryBuilder<any, any, any>;
+
+type State = "open" | "pending" | "resolved" | "closed";
+export type SideCounts = Record<State | "unread", number>;
+
+/** The tickets of each side per state, and those with a message no staff member has answered. `query` holds the zone rule. */
+export async function countsPerSide(query: TicketQuery): Promise<Record<PersonKind, SideCounts>> {
+  const none = (): SideCounts => ({ open: 0, pending: 0, resolved: 0, closed: 0, unread: 0 });
+  const out = { rider: none(), driver: none() };
+  const rows = (await query
+    .clearSelect()
+    .select([sql`(rider_id IS NOT NULL)`.as("of_rider"), "status", sql`count(*)`.as("tickets"), sql`count(waiting_since)`.as("unread")])
+    .where(sql<boolean>`(rider_id IS NOT NULL OR driver_id IS NOT NULL)`)
+    .groupBy([sql`(rider_id IS NOT NULL)`, "status"])
+    .execute()) as { of_rider: boolean; status: State; tickets: string; unread: string }[];
+  for (const r of rows) {
+    const side = out[r.of_rider ? "rider" : "driver"];
+    side[r.status] = Number(r.tickets);
+    side.unread += Number(r.unread);
+  }
+  return out;
+}
+
+const NEWEST = "n1|";
+
+/** order=newest: the newest message first (last_message_at, then the id). A cursor of the other order is refused. */
+export async function newestPage<T extends { ticket_id: string; last_message_at: Date }>(query: TicketQuery, cursor: string | undefined, limit: number): Promise<{ page: T[]; nextCursor: string | null }> {
+  let q = query;
+  if (cursor !== undefined) {
+    const raw = Buffer.from(cursor, "base64url").toString("utf8");
+    if (!raw.startsWith(NEWEST)) throw badRequest("The cursor is of another order.", "invalid_cursor");
+    const c = readCursor(Buffer.from(raw.slice(NEWEST.length)).toString("base64url"));
+    q = q.where(sql<boolean>`(last_message_at, ticket_id) < (${c.at}, ${c.id})`);
+  }
+  const rows = (await q.orderBy("last_message_at", "desc").orderBy("ticket_id", "desc").limit(limit + 1).execute()) as T[];
+  const page = rows.slice(0, limit);
+  const last = page[page.length - 1];
+  const next = rows.length > limit && last ? Buffer.from(`${NEWEST}${Buffer.from(cursorOf(last.last_message_at, last.ticket_id), "base64url").toString("utf8")}`).toString("base64url") : null;
+  return { page, nextCursor: next };
+}
+/** Is this a cursor of order=newest? The order of before refuses it. */
+export const isNewestCursor = (cursor: string): boolean => Buffer.from(cursor, "base64url").toString("utf8").startsWith(NEWEST);

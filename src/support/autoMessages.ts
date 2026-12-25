@@ -31,7 +31,7 @@ export type AutoTicket = {
 function mayWrite(ticket: AutoTicket, when: AutoWhen): boolean {
   if (ticket.category === DELETION_CATEGORY) return false;
   if (ticket.opened_by !== "admin") return true;
-  return NAMED.includes(when) && ticket.visible_to_person === true;
+  return (NAMED.includes(when) || when === "reopened") && ticket.visible_to_person === true;
 }
 
 /** Writes these messages on the ticket, in list order; returns how many. `staffId`: who took or finished the chat. */
@@ -52,7 +52,7 @@ async function write(trx: Trx, ticket: AutoTicket, messages: readonly AutoMessag
   return sent;
 }
 
-/** The messages of this moment that are on in the ticket's country, written now (person_wrote, finished). */
+/** The messages of this moment that are on in the ticket's country, written now (person_wrote, finished, reopened). */
 export async function sendAuto(trx: Trx, ticket: AutoTicket, when: AutoWhen, now: Date, staffId?: string): Promise<number> {
   if (!mayWrite(ticket, when)) return 0;
   const { autoMessages } = await desk.settingsOf(trx, await desk.ticketCountry(trx, ticket));
