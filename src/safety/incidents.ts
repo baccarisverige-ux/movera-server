@@ -235,13 +235,13 @@ export async function openDriverSilent(trx: Trx, trip: TripRow, now: Date): Prom
   await openIncident(trx, trip, { kind: "driver_silent", raisedBy: "system" }, now);
 }
 
-/** Positions came back: the open driver_silent incident closes itself. */
-export async function closeDriverSilent(trx: Trx, tripId: string, now: Date): Promise<void> {
+/** Positions came back: the open driver_silent incident closes itself. `resolution`: why, when it is something else. */
+export async function closeDriverSilent(trx: Trx, tripId: string, now: Date, resolution: string = SAFETY.driverSilent.systemResolution): Promise<void> {
   const open = await openOf(trx, tripId, "driver_silent");
   if (!open) return;
   const row = await trx
     .updateTable("incidents")
-    .set({ status: "resolved", version: sql`version + 1`, resolved_at: now, resolution: SAFETY.driverSilent.systemResolution, updated_at: now })
+    .set({ status: "resolved", version: sql`version + 1`, resolved_at: now, resolution, updated_at: now })
     .where("incident_id", "=", open.incident_id)
     .returningAll()
     .executeTakeFirstOrThrow();

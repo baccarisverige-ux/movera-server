@@ -1,3 +1,4 @@
+import { closeDriverSilent } from "../../safety/incidents.js";
 import { afterBackToRequested, afterStartedTakeBack, lateStartedBooked } from "../../reservations/service.js";
 import { BOOKED_LATE_REASON } from "../../reservations/takeBack.js";
 import { commissionOf } from "../../rules/commission.js";
@@ -243,12 +244,15 @@ export async function backToDispatch(trx: Trx, trip: TripRow, input: { command: 
       commission_minor: commissionOf(Number(trip.fare_minor), trip.fare_lines, earnings, 0, Number(trip.driver_bonus_minor ?? 0)),
       wallet_applied_minor: 0,
       search_step: null,
+      // v0.18.303 (contract.json#silentOnRide): the mark of a silent phone belongs to the driver who leaves.
+      driver_silent_alert: null,
       // v0.18.50 §72 (L4): a queued next trip that goes back to dispatch is no longer queued behind anyone.
       next_after_trip_id: null,
       ...(input.exclude ? { cancelled_driver_ids: sql<string[]>`array_append(cancelled_driver_ids, ${input.exclude})` } : {}),
       ...(trip.status === "accepted" && trip.kind === "scheduled" ? {} : { search_started_at: now }),
     },
   });
+  if (trip.driver_silent_alert) await closeDriverSilent(trx, trip.trip_id, now, "ride went to another driver");
   await stopSearch(trx, back, now);
   await releaseDriver(trx, trip.driver_id, now);
   if (back.status === "searching") await startSearch(trx, back, now);

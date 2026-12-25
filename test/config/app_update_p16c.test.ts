@@ -159,7 +159,7 @@ describe("the admin save (PUT /admin/config/{doc})", () => {
     const kk = (contract as unknown as { configDocs: { keptKeys: Record<string, string[]> } }).configDocs.keptKeys;
     expect(KEPT_KEYS.rider_app_config).toEqual(kk["rider_app_config"]);
     // v0.18.220 (silent while online): the server also keeps the two silence settings, until the contract copy's list carries them.
-    expect(KEPT_KEYS.driver_app_config).toEqual([...new Set([...kk["driver_app_config"]!, "offers.autoOffline.silentExcludeSeconds", "offers.autoOffline.silentPushSeconds"])]);
+    expect(KEPT_KEYS.driver_app_config).toEqual([...new Set([...kk["driver_app_config"]!, "offers.autoOffline.silentExcludeSeconds", "offers.autoOffline.silentPushSeconds", "offers.autoOffline.silentRideOn", "offers.autoOffline.silentRideMinutes"])]);
   });
 });
 

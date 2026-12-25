@@ -3,8 +3,9 @@ import { rideCheckHandlers } from "../safety/rideCheck.js";
 import { rideCheckScanHandler } from "../safety/rideCheckServer.js";
 import { routeChangeExpireHandler } from "./routeChange.js";
 import type { TimerHandler } from "../jobs/timers.js";
+import { DRIVER_SILENCE } from "../drivers/silent.js";
 import { NEAR_DROPOFF, PICKUP_GEOFENCE } from "./ride/shared.js";
-import { autoArrive, DRIVER_SILENCE, driverSilenceHandler, nearDropoffHandler } from "./ride/steps.js";
+import { autoArrive, driverSilenceHandler, nearDropoffHandler } from "./ride/steps.js";
 import { pickupGeofenceHandler } from "./ride/geofence.js";
 import { WAITING_NO_SHOW, WAITING_PAID, waitingAlertHandler } from "./ride/timers.js";
 
@@ -19,7 +20,7 @@ import { WAITING_NO_SHOW, WAITING_PAID, waitingAlertHandler } from "./ride/timer
 export { DEFAULT_MAX_PICKUP_MOVE_METERS, DEFAULT_CANCEL_AFTER_ARRIVED_IS_NO_SHOW, validPickupMoveMeters, NEAR_DROPOFF_METERS, NEAR_DROPOFF, ARRIVE_MAX_METERS, positionMaxAge, COMPLETE_NEAR_DROPOFF_METERS } from "./ride/shared.js";
 export { pricingOf, DEFAULT_CANCEL_SHARE, DEFAULT_LIVE_CANCEL_RULE, type BookingRules, type EarlyEndSettings, earlyEndSettingsOf, type PinSettings, pinSettingsOf, bookingRulesFor, cancelAfterArrivedOf, pickupMoveLimitOf, rulesOf, tripTerms, fareWithWaiting, scaledFare } from "./ride/settings.js";
 export { releaseDriver, credit, refreshOutstanding, feeSplit } from "./ride/money.js";
-export { newPin, driverStep, maybeNearDropoff, nearDropoffHandler, DRIVER_SILENCE, SILENT_ALERT_MS, SILENT_FAIL_MS, SILENT_RECHECK_MS, driverSilenceHandler, bookSilenceChecks } from "./ride/steps.js";
+export { newPin, driverStep, maybeNearDropoff, nearDropoffHandler, SILENT_ALERT_MS, SILENT_FAIL_MS, SILENT_RECHECK_MS, driverSilenceHandler, bookSilenceChecks } from "./ride/steps.js";
 export { noShow, markNoShow, type RiderFee, riderCancelFee, riderFeeSharePct, riderFeeColumns, afterRiderCancel, driverCancelReasonsOf, driverCancel, backToDispatch, takeBackNotHeading, takeBackLateBooked } from "./ride/cancel.js";
 export { endEarly, creditTrip, PREVIEW_FREEZE_SECONDS, completePreview, PriceChanged, completeTrip, rateTrip } from "./ride/finish.js";
 export { driverEarnings } from "./ride/earnings.js";
@@ -44,3 +45,4 @@ export const rideHandlers: Record<string, TimerHandler> = {
   // v0.18.9 (contract.json#onTrip.routeChange): the driver did not answer in time.
   route_change_expire: (trx, timer) => routeChangeExpireHandler(trx, timer),
 };
+export { DRIVER_SILENCE };

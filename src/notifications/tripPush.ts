@@ -14,10 +14,25 @@ import { noticeLanguage } from "./noticeLanguage.js";
 
 type Lang = "sv" | "fr" | "en";
 type Texts = Record<Lang, string>;
-export type TripMoment = "driver_found" | "driver_arriving" | "driver_arrived" | "driver_changed" | "trip_cancelled" | "no_driver_found" | "trip_failed";
-type Spec = { kind: string; deepLink: string; arrivingSeconds: number; texts: Record<TripMoment, { title: Texts; body: Texts }>; driverFallback: Texts };
+export type TripMoment = "driver_found" | "driver_arriving" | "driver_arrived" | "driver_changed" | "trip_cancelled" | "no_driver_found" | "trip_failed" | "driver_lost" | "driver_back";
+type Spec = { kind: string; deepLink: string; arrivingSeconds: number; texts: Record<Exclude<TripMoment, "driver_lost" | "driver_back">, { title: Texts; body: Texts }>; driverFallback: Texts };
 
 export const RIDER_TRIP_PUSH: Spec = (contract as unknown as { riderTripPush: Spec }).riderTripPush;
+
+/**
+ * v0.18.303 (contract.json#silentOnRide.riderPush; words PROPOSED, the owner decides them): the driver's phone is silent
+ * before pickup, and is back. Sent only with the zone's silentRideOn. The words stand here until the contract copy has them.
+ */
+const SILENT_RIDE_TEXTS: Record<"driver_lost" | "driver_back", { title: Texts; body: Texts }> = {
+  driver_lost: {
+    title: { sv: "Vi har tappat kontakten med din förare", fr: "Nous avons perdu le contact avec votre chauffeur", en: "We've lost contact with your driver" },
+    body: { sv: "Vi försöker nå föraren. Du får veta så fort vi har kontakt igen.", fr: "Nous essayons de le joindre. Nous vous prévenons dès que le contact revient.", en: "We're trying to reach the driver. We'll tell you as soon as contact is back." },
+  },
+  driver_back: {
+    title: RIDER_TRIP_PUSH.driverFallback,
+    body: { sv: "Kontakten med din förare är tillbaka.", fr: "Le contact avec votre chauffeur est rétabli.", en: "Contact with your driver is back." },
+  },
+};
 
 /**
  * v0.18.53 §75 (owner Q36-Q39 2026-11-09, contract.json#riderTripPush.consent, #support.answerPush, #bookLater.push.note):
@@ -27,7 +42,7 @@ export const RIDER_TRIP_PUSH: Spec = (contract as unknown as { riderTripPush: Sp
  * The push dispatcher applies this in ONE place (src/push/dispatcher.ts pushOne); the bell row is always stored.
  */
 export const RIDER_OPTIONAL_MOMENTS: ReadonlySet<string> = new Set<TripMoment>(["driver_found", "driver_arriving"]);
-const ALWAYS_MOMENTS: ReadonlySet<string> = new Set<TripMoment>(["driver_arrived", "driver_changed", "trip_cancelled", "no_driver_found", "trip_failed"]);
+const ALWAYS_MOMENTS: ReadonlySet<string> = new Set<TripMoment>(["driver_arrived", "driver_changed", "trip_cancelled", "no_driver_found", "trip_failed", "driver_lost", "driver_back"]);
 const SUPPORT_ANSWER_KIND = (contract as unknown as { support: { answerPush: { kind: string } } }).support.answerPush.kind;
 const BOOK_LATER_KINDS = (contract as unknown as { bookLater: { push: { kinds: string[] } } }).bookLater.push.kinds;
 const RIDER_ALWAYS_KINDS: ReadonlySet<string> = new Set([
@@ -77,7 +92,7 @@ export async function pushTripMoment(ex: Executor, trip: Pick<TripRow, "trip_id"
   if ((rider.consents as { rideUpdates?: unknown } | null)?.rideUpdates === false && RIDER_OPTIONAL_MOMENTS.has(moment)) return false;
   // v0.18.66 §87: the one notice-language rule (rider's language, else the trip country's, TN fr, else en).
   const language: Lang = await noticeLanguage(ex, { actor: "rider", id: trip.rider_id, language: rider.language }, trip.zone_id);
-  const text = RIDER_TRIP_PUSH.texts[moment];
+  const text = moment === "driver_lost" || moment === "driver_back" ? SILENT_RIDE_TEXTS[moment] : RIDER_TRIP_PUSH.texts[moment];
   const name = (trip.driver_summary as { firstName?: string } | null)?.firstName?.trim() || RIDER_TRIP_PUSH.driverFallback[language];
   await notify(ex, {
     audience: "rider",

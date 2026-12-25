@@ -12,7 +12,9 @@ import type { FareLine } from "../../rules/fare.js";
 import { extrasOf } from "../../rules/priceExtras.js";
 import { lockTripNow } from "../../dispatch/runtime.js";
 import { applyCommand, expectVersion, lockOwnTrip, touchTrip } from "../commands.js";
-import { RIDER_ONBOARD, type TripStatus } from "../../rules/transitions.js";
+import { DRIVER_ASSIGNED, RIDER_ONBOARD, type TripStatus } from "../../rules/transitions.js";
+import { DRIVER_SILENCE, silentRideFor } from "../../drivers/silent.js";
+import { pushTripMoment } from "../../notifications/tripPush.js";
 import { tripProjection } from "../projection.js";
 import { effectiveWaiting } from "../waitingRules.js";
 import { type Money, type Place, type Waiting, NEAR_DROPOFF_METERS, NEAR_DROPOFF, ARRIVE_MAX_METERS } from "./shared.js";
@@ -90,7 +92,7 @@ export async function driverStep(trx: Trx, driverId: string, tripId: string, com
     const boarded = await applyCommand(trx, trip, { command, actor: "driver", now, set });
     await etaNowLocked(trx, tripId, now);
     // From now on the server watches for the driver going silent (owner decision 2026-10-26).
-    await scheduleTimer(trx, { kind: DRIVER_SILENCE, refId: tripId, dueAt: new Date(now.getTime() + SILENT_ALERT_MS), payload: {} });
+    await scheduleTimer(trx, { kind: DRIVER_SILENCE, refId: tripId, dueAt: trip.driver_silent_alert ? now : new Date(now.getTime() + SILENT_ALERT_MS), payload: {} });
     return boarded;
   }
   if (command === "start_trip") {
@@ -218,16 +220,16 @@ export const nearDropoffHandler: TimerHandler = async (trx, timer) => {
  *   no driver position for 30 min → an alert for admins (TripProjection.driverSilentAlert, admin view only);
  *   still none after 3 h            → the server fails the trip (system `fail`), no charge, both are free again.
  * Silence counts from the driver's latest position as the server received it (driver_locations.received_at), or
- * from boarding when that is later. Before pickup nothing happens: the rider cancels and books again.
+ * from boarding when that is later. Before pickup nothing happens (the rider cancels and books again), unless the zone
+ * has offers.autoOffline.silentRideOn: then {@link silentBeforePickup}.
  * One durable timer per trip, booked at `board`; each check books the next one.
  */
-export const DRIVER_SILENCE = "driver_silence";
 export const SILENT_ALERT_MS = 30 * 60_000;
 export const SILENT_FAIL_MS = 3 * 3600_000;
 /** While the alert is up the server looks again this often: it goes when positions come back. */
 export const SILENT_RECHECK_MS = 5 * 60_000;
 
-type SilentAlert = { kind: "driver_silent"; silentSince: string; lastFixAt: string | null; at: string; autoFailAt: string };
+type SilentAlert = { kind: "driver_silent"; silentSince: string; lastFixAt: string | null; at: string; /** Only with the rider on board. */ autoFailAt?: string };
 
 /** Puts the alert on the trip (or takes it off) without a version change, like a search step (§3.6). */
 async function showSilentAlert(trx: Trx, trip: TripRow, alert: SilentAlert | null, now: Date) {
@@ -276,10 +278,37 @@ async function failSilentTrip(trx: Trx, trip: TripRow, alert: SilentAlert, now: 
   return failed;
 }
 
+/**
+ * v0.18.303 (contract.json#silentOnRide.beforePickup): from accept to boarding, in a zone with silentRideOn. After the
+ * zone's minutes without a position: the same mark and driver_silent case as on the trip, and one push to the rider;
+ * with a position again the mark goes, the case closes itself and the rider is told once. Nothing else changes: no
+ * cancel, no other driver, no fee. A mark that is up is taken down also after the switch was turned off.
+ */
+async function silentBeforePickup(trx: Trx, trip: TripRow, now: Date): Promise<void> {
+  const shown = trip.driver_silent_alert as SilentAlert | null;
+  const ride = await silentRideFor(trx, trip.zone_id);
+  if (!shown && !ride.on) return;
+  const fix = await trx.selectFrom("driver_locations").select("received_at").where("driver_id", "=", trip.driver_id!).executeTakeFirst();
+  const lastFixAt = fix?.received_at ?? null;
+  if (shown) {
+    if (lastFixAt && lastFixAt.getTime() > Date.parse(shown.silentSince)) {
+      await showSilentAlert(trx, trip, null, now);
+      await pushTripMoment(trx, trip, "driver_back", now);
+    } else await scheduleTimer(trx, { kind: DRIVER_SILENCE, refId: trip.trip_id, dueAt: new Date(now.getTime() + SILENT_RECHECK_MS), payload: {} });
+    return;
+  }
+  const since = new Date(Math.max(lastFixAt?.getTime() ?? 0, (trip.accepted_at ?? trip.updated_at).getTime()));
+  if (now.getTime() - since.getTime() < ride.minutes * 60_000) return;
+  await showSilentAlert(trx, trip, { kind: "driver_silent", silentSince: since.toISOString(), lastFixAt: lastFixAt?.toISOString() ?? null, at: now.toISOString() }, now);
+  await pushTripMoment(trx, trip, "driver_lost", now);
+  await scheduleTimer(trx, { kind: DRIVER_SILENCE, refId: trip.trip_id, dueAt: new Date(now.getTime() + SILENT_RECHECK_MS), payload: {} });
+}
+
 export const driverSilenceHandler: TimerHandler = async (trx, timer) => {
   const now = timer.firedAt;
   const trip = await lockTripNow(trx, timer.refId);
   if (!trip) return;
+  if (trip.driver_id && DRIVER_ASSIGNED.has(trip.status as TripStatus) && !RIDER_ONBOARD.has(trip.status as TripStatus)) return silentBeforePickup(trx, trip, now);
   if (!RIDER_ONBOARD.has(trip.status as TripStatus)) {
     // The trip ended (the driver finished it, or an admin did) while the car was lost: the car is back if its
     // position came after the silence began.
