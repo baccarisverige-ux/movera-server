@@ -237,6 +237,20 @@ const schema = z.object({
     .refine((v) => Buffer.from(v, "base64").length === 32, "32 bytes, base64")
     .optional(),
   /**
+   * v0.18.281 (contract.json#driverBankDetails.key): the keys that seal the banks drivers type (AES-256-GCM): 32 random bytes,
+   * base64; more than one with commas, the newest first (it seals, the others only open). BANK_DETAILS_HASH_KEY (the same
+   * form, another value) makes the stored hash of a save's body. Without both the server starts with one warning and a save
+   * or a reveal answers 503 bank_storage_unavailable. Set by hand per server, never in the repository or a backup. Never logged.
+   */
+  BANK_DETAILS_KEYS: z
+    .string()
+    .refine((v) => v.split(",").every((k) => Buffer.from(k.trim(), "base64").length === 32), "32 bytes, base64 (several: with commas, the newest first)")
+    .optional(),
+  BANK_DETAILS_HASH_KEY: z
+    .string()
+    .refine((v) => Buffer.from(v, "base64").length === 32, "32 bytes, base64")
+    .optional(),
+  /**
    * v0.18.226 (adminTwoFactor.testRobot): the authenticator secret (base32) of ADMIN_TEST_EMAIL, so automated checks on
    * staging can compute its codes; set at start. Staging and development only (refused in production).
    */

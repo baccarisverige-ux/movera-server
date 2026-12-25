@@ -17,7 +17,7 @@ import { notify } from "../notifications/service.js";
 import { ownLanguage, personCountry, pickNoticeLanguage } from "../notifications/noticeLanguage.js";
 import { moneyShown } from "../rules/money.js";
 import { payoutDetails, type PayoutDetails } from "./payoutDetails.js";
-import { isBankPayoutsOn } from "../config/bankPayouts.js";
+import { cardJobPays } from "../config/bankDetailsMode.js";
 import { runningBankHold } from "../payments/bankChange.js";
 import { COMPANY_STOP_REASON, companyOfPayout, insideCompany, isCompanyMember, leftStaysOf, refuseCompanyPayout, splitCompanyOf } from "../payments/companyStop.js";
 
@@ -539,7 +539,7 @@ async function payoutDayRule(ex: Executor, driverId: string): Promise<(zoneId: s
   if (account?.status !== "active") return async () => true;
   const known = new Map<string | null, boolean>();
   return async (zoneId) => {
-    if (!known.has(zoneId)) known.set(zoneId, await isBankPayoutsOn(ex, zoneId));
+    if (!known.has(zoneId)) known.set(zoneId, await cardJobPays(ex, zoneId));
     return known.get(zoneId)!;
   };
 }
@@ -646,7 +646,8 @@ export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string,
   // v0.18.300 (contract.json#bankPayouts.byHand; the owner: "manual or automatic"): while the zone's bank payouts switch is
   // off the card job sends nothing for this payout, so an active account does not refuse the payment by hand. A transfer
   // that was made or claimed still does. The payout is locked above, and the card job claims under the same lock: one pays.
-  const accountPays = !outside && (await isBankPayoutsOn(trx, row.zone_id));
+  // v0.18.281 (contract.json#driverBankDetails.beforeTyped.oneWayOnly): a zone whose drivers type their bank is paid by hand.
+  const accountPays = !outside && (await cardJobPays(trx, row.zone_id));
   if (!closedTransfer && (await cardPaysPayout(trx, payoutId, accountPays ? row.driver_id : null))) throw new ApiError("conflict", "This payout is paid by card transfer (Stripe Connect).", { reason: "paid_by_card_transfer" });
   await trx.updateTable("payouts").set({ status: "paid", paid_at: now, paid_by: who.subjectId, ...(body.note ? { note: body.note } : {}) }).where("payout_id", "=", payoutId).execute();
   // v0.18.95 BQ-M26 (payoutSummary.frozenWhenPaid): the numbers at this moment are the payout's numbers from now on.

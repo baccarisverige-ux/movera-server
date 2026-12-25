@@ -5,6 +5,14 @@ import type { Json, Sim } from "./harness.js";
 /** Who may call one contract operation (`x-actor`, `x-permission`, `security`). Shared by the route matrix tests. */
 export type Op = { actors: string[]; permission?: string; public?: boolean; optionalAuth?: boolean };
 
+/** v0.18.281 (contract.json#driverBankDetails): the bank a driver types. Remove these four when the contract copy has them. */
+export const BANK_DETAILS_OPS: Record<string, Op> = {
+  "GET /driver/bank-details": { actors: ["driver"] },
+  "PUT /driver/bank-details": { actors: ["driver"] },
+  "GET /admin/drivers/:driverId/bank-details": { actors: ["admin"], permission: "finance.read" },
+  "POST /admin/drivers/:driverId/bank-details/reveal": { actors: ["admin"], permission: "finance.edit" },
+};
+
 /** Every contract operation, keyed "METHOD /path/:param" like Fastify; `extra` adds routes the contract does not list. */
 export function contractOps(extra: Record<string, Op> = {}): Map<string, Op> {
   const doc = parse(readFileSync(new URL("../../contracts/openapi.yaml", import.meta.url), "utf8")) as Json;

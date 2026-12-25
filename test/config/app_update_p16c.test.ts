@@ -158,8 +158,8 @@ describe("the admin save (PUT /admin/config/{doc})", () => {
     const { KEPT_KEYS } = await import("../../src/config/keptKeys.js");
     const kk = (contract as unknown as { configDocs: { keptKeys: Record<string, string[]> } }).configDocs.keptKeys;
     expect(KEPT_KEYS.rider_app_config).toEqual(kk["rider_app_config"]);
-    // v0.18.220 (silent while online): the server also keeps the two silence settings, until the contract copy's list carries them. v0.18.300: and bankPayouts, the same way.
-    expect(KEPT_KEYS.driver_app_config).toEqual([...new Set([...kk["driver_app_config"]!, "offers.autoOffline.silentExcludeSeconds", "offers.autoOffline.silentPushSeconds", "bankPayouts"])]);
+    // v0.18.220 (silent while online): the server also keeps the two silence settings, until the contract copy's list carries them. v0.18.300: and bankPayouts, the same way. v0.18.281: and bankDetails.
+    expect(KEPT_KEYS.driver_app_config).toEqual([...new Set([...kk["driver_app_config"]!, "offers.autoOffline.silentExcludeSeconds", "offers.autoOffline.silentPushSeconds", "bankPayouts", "bankDetails"])]);
   });
 });
 

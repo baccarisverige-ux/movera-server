@@ -61,6 +61,8 @@ import { driverRoutes } from "./drivers/routes.js";
 import { adminPeopleRoutes } from "./admin/peopleRoutes.js";
 import { revealRoutes } from "./admin/revealRoutes.js";
 import { adminSessionRoutes } from "./admin/sessionRoutes.js";
+import { bankDetailsRoutes } from "./drivers/bankDetailsRoutes.js";
+import { bankKeys, bankKeysFrom, setBankKeys } from "./drivers/bankDetailsStore.js";
 import { documentKeyFrom } from "./documents/files.js";
 import { cleaningClaimRoutes } from "./cleaning/routes.js";
 import { providersFrom, type Provider, type ProviderVerifier } from "./auth/provider.js";
@@ -398,6 +400,10 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     const totpKey = totpKeyFrom(env.ADMIN_TOTP_KEY);
     setTotpKeys(totpKey ? [totpKey] : []);
     if (!totpKey) app.log.warn("ADMIN_TOTP_KEY is not set: admin two-step sign-in cannot be set up or required until it is");
+    // v0.18.281 (contract.json#driverBankDetails): the banks drivers type (off in every zone until a Super admin turns it on).
+    setBankKeys(bankKeysFrom(env));
+    if (bankKeys() === null) app.log.warn("BANK_DETAILS_KEYS or BANK_DETAILS_HASH_KEY is not set: drivers cannot type their bank until they are");
+    await bankDetailsRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     setTotpMailer(emailSender);
     await adminTotpRoutes(app, { db, jwtSecret, panelUrl: env.ADMIN_PANEL_URL, ...(clock ? { clock } : {}) });
     // v0.18.226 (contract.json#adminApproval): the second approver setting; the robot never counts as another admin.

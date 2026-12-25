@@ -43,6 +43,8 @@ describe("accepted", () => {
     ["another apostrophe", "Patrick", "O’Neill", "Patrick O'Neill"],
     ["brackets at the bank", "Sara", "Lind", "Sara Lind (Berg)"],
     ["the same word as first and last name", "Ali", "Ali", "Ali Ali"],
+    ["shortened particles: they may be missing, and more words do not matter", "Jan", "van der Berg", "Jan v.d. Berg"],
+    ["known limit: the names of two people on a shared account", "Anna", "Svensson", "Erik Svensson, Anna Lind"],
     ["both names in the same other alphabet", "أميرة", "حداد", "أميرة حداد"],
   ])("%s", check(true));
 });
@@ -54,11 +56,13 @@ describe("refused", () => {
     ["another spelling", "Mohamed", "Ali", "Mohammed Ali"],
     ["one of two last names", "Maria", "García López", "Maria García"],
     ["one of two last names, Swedish", "Anna", "Svensson Berg", "Anna Svensson"],
-    ["shortened particles", "Jan", "van der Berg", "Jan v.d. Berg"],
     ["an initial for the first name", "Anna", "Svensson", "A. Svensson"],
     ["initials for a double first name", "Jean-Luc", "Moreau", "JL Moreau"],
     ["another alphabet", "Amira", "Haddad", "أميرة حداد"],
     ["the first name of one and the last name of another word only", "Anna", "Svensson", "Anna Svenssonberg"],
+    ["first and last name written as one word", "Anna", "Svensson", "AnnaSvensson"],
+    ["an initial saved as the first name", "A", "Svensson", "A Svensson"],
+    ["another way to write å", "Åsa", "Lind", "Aasa Lind"],
     ["the last name alone", "Anna", "Svensson", "Svensson"],
     ["one word for a driver whose first and last name are the same", "Ali", "Ali", "Ali Hassan"],
     ["only the particle of the last name", "Ludvig", "af Klint", "Ludvig af"],
@@ -69,4 +73,19 @@ describe("refused", () => {
     ["an empty holder", "Anna", "Svensson", " . "],
     ["a word in brackets in the saved name that the bank does not have", "Sara", "Lind (född Berg)", "Sara Lind"],
   ])("%s", check(false));
+});
+
+describe("a name made to be slow", () => {
+  // The driver chooses the saved name and the holder's name: many equal words must not hold the server.
+  const many = (word: string, n: number) => Array(n).fill(word).join(" ");
+  it.each([
+    ["one letter, many times", "Bo", many("a", 10), many("a", 20)],
+    ["the same word, many times", "Bo", many("ann", 10), many("ann", 20)],
+    ["many first names too", many("bo", 40), many("a", 10), many("a", 20)],
+    ["particles, many times", "Bo", many("de la a", 3), many("de la a", 6)],
+  ])("%s: refused, and quickly", (_what, first, last, holder) => {
+    const started = performance.now();
+    expect(sameHolder(first, last, holder)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
 });

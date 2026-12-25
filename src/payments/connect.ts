@@ -13,7 +13,7 @@ import { CARD_JOB_LOCK, noteFailure, noteSuccess, notBackedOff, recordOp, stripe
 import type { StripeCardApi } from "./stripe.js";
 import "./cardSchema.js";
 import { baselineFromAccount, driverBankHoldView, driverPayable, noBankHoldSql, runningBankHold } from "./bankChange.js";
-import { bankPayoutsOnSql, isBankPayoutsOn } from "../config/bankPayouts.js";
+import { cardJobPays, cardJobPaysSql } from "../config/bankDetailsMode.js";
 import { companySendStopSql, companyStopAlerts, forgetNotSent, isCompanyMember, maybeSentSql, payoutPauseView, refuseCompanyMember, sentBefore } from "./companyStop.js";
 
 /**
@@ -31,10 +31,11 @@ import { companySendStopSql, companyStopAlerts, forgetNotSent, isCompanyMember, 
 /**
  * SQL: nothing NEW of the payout `payoutId` may be sent: the money is a company's (companyStop.ts), or the bank payouts
  * switch of the payout's zone is off (contract.json#bankPayouts.off; a payout without a zone has no switch that is on). It
- * waits as it is; a transfer that may already be at Stripe is still looked up and recorded (bankPayouts.inFlight).
+ * waits as it is, also in a zone whose drivers type their bank (contract.json#driverBankDetails.beforeTyped.oneWayOnly: paid
+ * by hand); a transfer that may already be at Stripe is still looked up and recorded (bankPayouts.inFlight).
  */
 const sendStopSql = (payoutId: RawBuilder<unknown>) =>
-  sql<boolean>`(${companySendStopSql(payoutId)} OR NOT EXISTS (SELECT 1 FROM payouts sp WHERE sp.payout_id = ${payoutId} AND ${bankPayoutsOnSql(sql.ref("sp.zone_id"))}))`;
+  sql<boolean>`(${companySendStopSql(payoutId)} OR NOT EXISTS (SELECT 1 FROM payouts sp WHERE sp.payout_id = ${payoutId} AND ${cardJobPaysSql(sql.ref("sp.zone_id"))}))`;
 async function isSendStopped(ex: Executor, payoutId: string): Promise<boolean> {
   return (await sql<{ stop: boolean }>`SELECT ${sendStopSql(sql`${payoutId}`)} AS stop`.execute(ex)).rows[0]!.stop;
 }
@@ -83,8 +84,8 @@ export async function driverPayoutAccount(trx: Executor, driverId: string, now: 
     ...(await driverBankHoldView(trx, driverId, now)),
     heldBalance: { amountMinor: next ? 0 : pending + unpaid, currency }, // also the waiting sum while paused
     // Never a made-up date: null while the payouts are paused (by an admin, after leaving a company, a bank change).
-    // v0.18.271 (contract.json#bankPayouts.driverView): null too while the zone of his next payout has the switch off.
-    nextPayoutAt: next && (await isBankPayoutsOn(trx, next.zoneId)) ? next.nextPayoutAt : null,
+    // v0.18.271 (contract.json#bankPayouts.driverView): null too while the zone of his next payout has the switch off, or is paid by hand (typed).
+    nextPayoutAt: next && (await cardJobPays(trx, next.zoneId)) ? next.nextPayoutAt : null,
     ...(await payoutPauseView(trx, driverId)),
   };
 }

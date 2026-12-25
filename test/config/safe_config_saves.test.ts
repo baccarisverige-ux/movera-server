@@ -53,9 +53,9 @@ describe("kept keys of a config save (v0.18.123, SF-F1-3)", () => {
     // v0.18.154 P16c adds rider_app_config (appUpdate.minVersion, appUpdate.storeUrls; test/config/app_update_p16c.test.ts).
     // Map cars on roads (2026-12-11): the server also keeps mapCars, until the contract copy's list carries it.
     // v0.18.220 (silent while online): and the two silence settings of the driver document, the same way.
-    // v0.18.300 (contract.json#bankPayouts.kept): and the bank payouts switch, the same way.
+    // v0.18.300 (contract.json#bankPayouts.kept): and the bank payouts switch, the same way. v0.18.281: and bankDetails.
     // v0.18.222 (contract.json#pickupLock): pricing keeps pickupLock (configDocs.keptKeys.pricing).
-    expect(KEPT_KEYS).toEqual({ pricing: kk["pricing"], country_rules: [...new Set([...(kk["country_rules"] as string[]), "mapCars"])], dispatch: kk["dispatch"], driver_app_config: [...new Set([...(kk["driver_app_config"] as string[]), "offers.autoOffline.silentExcludeSeconds", "offers.autoOffline.silentPushSeconds", "bankPayouts"])], rider_app_config: kk["rider_app_config"] });
+    expect(KEPT_KEYS).toEqual({ pricing: kk["pricing"], country_rules: [...new Set([...(kk["country_rules"] as string[]), "mapCars"])], dispatch: kk["dispatch"], driver_app_config: [...new Set([...(kk["driver_app_config"] as string[]), "offers.autoOffline.silentExcludeSeconds", "offers.autoOffline.silentPushSeconds", "bankPayouts", "bankDetails"])], rider_app_config: kk["rider_app_config"] });
   });
 
   it("an old tab's country_rules save keeps payout mode, schedule, debt limits and call settings; the answer and the audit say so", async () => {

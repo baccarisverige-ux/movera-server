@@ -37,7 +37,7 @@ import { cleaningFeeProblem, pricingProblems, sameCleaningFee } from "./pricingR
 import { cleaningClaimsProblem } from "../cleaning/settings.js";
 import { KEPT_KEYS, checkRemoveKeys, withKeptKeys } from "./keptKeys.js";
 import { refuseLongRide } from "./longRideNotBuilt.js";
-import { BANK_PAYOUTS_KEY, bankPayoutsRemoved, checkBankPayoutsDraft, publishBankPayoutsChange, refuseBankPayoutsChange, withLiveBankPayouts, withoutBankPayouts } from "./bankPayouts.js";
+import { checkSuperSwitchesDraft, publishSuperSwitches, refuseSuperSwitchChange, SUPER_SWITCH_KEYS, superSwitchesRemoved, withLiveSuperSwitches, withoutSuperSwitches } from "./superSwitches.js";
 import type { SecondFactorProof } from "../admin/secondFactor.js";
 import { refuseAwayPush } from "./awayPushNotBuilt.js";
 import { refuseCleaningCharge } from "../cleaning/chargeNotReleased.js";
@@ -323,10 +323,9 @@ export async function getDraft(db: Executor, doc: ConfigDoc, zoneId: string): Pr
     return { doc, ...scopeFields(zoneId), ...usesStandard, version: 1, liveVersion: live.version, document: live.document, updatedAt: live.published_at.toISOString(), ...(live.published_by ? { updatedBy: live.published_by } : {}) };
   }
   if (standard !== undefined) {
-    const document: Doc = RULES_DOCS.includes(doc) ? { ...(standard.document as Doc) } : { ...(standard.document as Doc), zoneId };
+    // v0.18.300 (contract.json#bankPayouts.copiedDocuments): the zone's first own document never starts with its switches.
+    const document: Doc = withoutSuperSwitches(doc, RULES_DOCS.includes(doc) ? { ...(standard.document as Doc) } : { ...(standard.document as Doc), zoneId });
     delete document["usesStandard"];
-    // v0.18.300 (contract.json#bankPayouts.copiedDocuments): the zone's first own document never starts with its switch.
-    if (doc === "driver_app_config") delete document[BANK_PAYOUTS_KEY];
     return { doc, zoneId, usesStandard: true, version: 1, liveVersion: 0, document, updatedAt: standard.published_at.toISOString(), ...(standard.published_by ? { updatedBy: standard.published_by } : {}) };
   }
   // v0.18.0 (§27): a country with no onboarding settings yet starts from the contract defaults (the admin's own).
@@ -370,8 +369,8 @@ export async function putDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: string
     const projection = await getDraft(trx, input.doc, input.zoneId).catch(() => undefined);
     throw new ApiError("version_mismatch", "The settings changed since you last saw them.", projection === undefined ? {} : { projection });
   }
-  // v0.18.300 (contract.json#bankPayouts.kept): the switch named in removeKeys is off, or gone when nothing is live.
-  if (input.removeKeys?.includes(BANK_PAYOUTS_KEY)) input = { ...input, document: bankPayoutsRemoved(input.doc, input.document, input.removeKeys, await ownLive(trx, input.doc, input.zoneId)) };
+  // v0.18.300 (contract.json#bankPayouts.kept): a switch named in removeKeys is off, or gone when nothing is live.
+  if (input.removeKeys?.some((key) => SUPER_SWITCH_KEYS.includes(key))) input = { ...input, document: superSwitchesRemoved(input.doc, input.document, input.removeKeys, await ownLive(trx, input.doc, input.zoneId)) };
   // v0.18.123 SF-F1-3 (owner Q-SCS-1 "Keep values, save rest (Rec.)", contract.json#configDocs.keptKeys): a kept key the
   // stored document has and the sent one leaves out is put back (unless removeKeys names it); the rest is saved as sent.
   const { document: whole, kept } = withKeptKeys(input.doc, current.document, input.document, input.removeKeys ?? []);
@@ -384,7 +383,7 @@ export async function putDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: string
   refuseCleaningCharge(input.doc, input.document); // The release of the cleaning fee's payout part takes this out.
   // v0.18.300 (contract.json#bankPayouts.draftSave): only a Super admin saves another value of the switch. A restore is
   // checked against the live value (restoreVersion) and puts that one in the draft.
-  if (input.restore !== true) checkBankPayoutsDraft(input.doc, current.document, input.document, input.role);
+  if (input.restore !== true) checkSuperSwitchesDraft(input.doc, current.document, input.document, input.role);
   // v0.18.157 (contract.json#smsSignIn.otherCountries.setting): only a super admin changes the other-countries switch
   // or limit (a save that leaves it as stored, or out, is fine for every admin with settings.edit).
   // Fails closed: a save without a role (Restore, the seed) may not change it either; Restore keeps it (KEPT_ON_RESTORE).
@@ -451,8 +450,8 @@ export async function publishDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: st
   // v0.18.300 (contract.json#bankPayouts): a draft without the switch keeps the live value; another value goes live only
   // from a Super admin with a reason and a fresh code. Checked first: a refusal publishes nothing.
   const liveBefore = await ownLive(trx, input.doc, input.zoneId);
-  const document: Doc = { ...withLiveBankPayouts(input.doc, current.document as Doc, liveBefore), version, publishedAt };
-  await publishBankPayoutsChange(trx, input.doc, liveBefore, document, { zoneId: input.zoneId, adminId: input.publishedBy, role: input.role, note: input.note, proof: input.proof }, now);
+  const document: Doc = { ...withLiveSuperSwitches(input.doc, current.document as Doc, liveBefore), version, publishedAt };
+  await publishSuperSwitches(trx, input.doc, liveBefore, document, { zoneId: input.zoneId, adminId: input.publishedBy, role: input.role, note: input.note, proof: input.proof }, now);
   delete document["usesStandard"];
   checkDocument(input.doc, zone, document);
   refuseLongRide(input.doc, document); // Job 21 takes this out.
@@ -653,7 +652,7 @@ export async function useStandard(trx: Trx, input: { doc: ConfigDoc; zoneId: str
   const standard = await trx.selectFrom("config_live").select(["version", "document"]).where("doc", "=", input.doc).where("zone_id", "=", key).executeTakeFirst();
   if (standard === undefined) throw new ApiError("conflict", "No standard is published for this country.", { reason: "standard_not_published" });
   // v0.18.272 (contract.json#bankPayouts.whoMayChange): without its own document the zone is off.
-  refuseBankPayoutsChange(input.doc, await ownLive(trx, input.doc, input.zoneId), null, input.role);
+  refuseSuperSwitchChange(input.doc, await ownLive(trx, input.doc, input.zoneId), null, input.role);
   await trx.deleteFrom("config_live").where("doc", "=", input.doc).where("zone_id", "=", input.zoneId).execute();
   await trx.deleteFrom("config_drafts").where("doc", "=", input.doc).where("zone_id", "=", input.zoneId).execute();
   const version = Math.max(standard.version, own.version) + 1;
@@ -702,7 +701,7 @@ async function rewriteAppDocs(trx: Trx, keys: string[], change: (doc: ConfigDoc,
       // so the zone takes the standard as its own document with the new values (it no longer uses the standard).
       const adopted = own === undefined && by.adoptStandard === true && zone.kind !== "standard" ? await liveDocument<Doc>(trx, doc, key) : null;
       // v0.18.300 (contract.json#bankPayouts.copiedDocuments): the standard's bank payouts switch is never copied into a zone.
-      const live = own ?? (adopted === null ? undefined : { version: adopted.version, document: withoutBankPayouts(doc, adopted.document) });
+      const live = own ?? (adopted === null ? undefined : { version: adopted.version, document: withoutSuperSwitches(doc, adopted.document) });
       if (live === undefined) continue;
       const current = live.document as Doc;
       const synced = change(doc, current);
@@ -774,7 +773,8 @@ export const KEPT_ON_RESTORE: Partial<Record<ConfigDoc, readonly string[]>> = {
   // v0.18.157 (pricingHistory.restoreKeeps): the SMS sign-in for other countries stays too (super admins only change it).
   // v0.18.136 (pricingHistory.restoreKeeps): the Stripe rider fee switch stays too.
   // v0.18.300 (contract.json#bankPayouts.kept): the bank payouts switch stays as it is live (another value is refused before).
-  driver_app_config: [BANK_PAYOUTS_KEY],
+  // v0.18.281 (contract.json#driverBankDetails.modeSwitch): so does the way drivers give their bank.
+  driver_app_config: SUPER_SWITCH_KEYS,
 };
 
 /**
@@ -836,8 +836,8 @@ export async function restoreVersion(trx: Trx, input: { doc: ConfigDoc; zoneId: 
   if (old === undefined) throw new ApiError("not_found", "That version is not in the history.", { reason: "version_not_found" });
   const liveNow = await trx.selectFrom("config_live").select("document").where("doc", "=", input.doc).where("zone_id", "=", input.zoneId).executeTakeFirst();
   // v0.18.272 / v0.18.300 (contract.json#bankPayouts): a version with another value than the live one is not restored.
-  if (input.doc === "driver_app_config" && isObject(old.document) && BANK_PAYOUTS_KEY in old.document) {
-    refuseBankPayoutsChange(input.doc, liveNow?.document, old.document, (await trx.selectFrom("admins").select("role").where("admin_id", "=", input.by).executeTakeFirst())?.role);
+  if (input.doc === "driver_app_config" && isObject(old.document) && SUPER_SWITCH_KEYS.some((key) => key in (old.document as Doc))) {
+    refuseSuperSwitchChange(input.doc, liveNow?.document, old.document, (await trx.selectFrom("admins").select("role").where("admin_id", "=", input.by).executeTakeFirst())?.role);
   }
   const { document, removed } = keepOnRestore(input.doc, old.document as Record<string, unknown>, liveNow);
   // v0.18.123 kept keys: a payout / debt key Restore removes (live lacks it) is named in removeKeys, else putDraft would

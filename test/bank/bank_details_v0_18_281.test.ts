@@ -170,6 +170,22 @@ describe("the driver's save and read", () => {
   });
 });
 
+describe("two at once, and a body that is not JSON", () => {
+  it("two different banks at the same moment: one after the other, the second starts the pause", async () => {
+    const both = await Promise.all([boss.put(PATH, se()), boss.put(PATH, iban())]);
+    expect(both.map((r) => r.status)).toEqual([200, 200]);
+    const { now, history } = await rows();
+    expect(history).toHaveLength(2);
+    expect(now[0]!.history_id).toBe(history[1]!.history_id);
+    expect(await holds()).toHaveLength(1);
+  });
+  it("a broken body is refused without its text", async () => {
+    const res = await fetch(`${sim.base}${PATH}`, { method: "PUT", headers: { authorization: `Bearer ${boss.token}`, "content-type": "application/json", "idempotency-key": "broken-body-key-0001" }, body: `{"accountNumber": "${SE.account}" x` });
+    const text = await res.text();
+    expect([res.status, text.includes(SE.account)]).toEqual([400, false]);
+  });
+});
+
 describe("refused saves store nothing", () => {
   it.each<[string, Json, string]>([
     ["no holder", se({ holderName: " " }), "holder_missing"],
@@ -213,7 +229,7 @@ describe("refused saves store nothing", () => {
     expect((await boss.put(PATH, se())).status).toBe(200);
   });
   it("a cash-only country: bank_country_not_supported", async () => {
-    await db().insertInto("zones").values({ zone_id: "TNX", name: "Test Tunis", country: "TN", currency: "TND", time_zone: "Africa/Tunis", kind: "operating", center_lat: 36.8, center_lng: 10.2, open: true }).onConflict((oc) => oc.column("zone_id").doNothing()).execute();
+    await sql`INSERT INTO zones SELECT (jsonb_populate_record(z, '{"zone_id":"TNX","country":"TN","currency":"TND","time_zone":"Africa/Tunis"}'::jsonb)).* FROM zones z WHERE zone_id = 'Z001' ON CONFLICT DO NOTHING`.execute(db());
     await db().updateTable("drivers").set({ zone_ids: ["TNX"] }).where("driver_id", "=", boss.id).execute();
     await mode("typed", undefined, "TNX");
     await refused(() => boss.put(PATH, se()), 409, "bank_country_not_supported");
@@ -289,6 +305,8 @@ describe("a pause after a change", () => {
 
 describe("a phone or e-mail changed in the last 72 hours", () => {
   it("the real phone change is kept, a save is refused, the admins see one alert and the old number gets one notice", async () => {
+    // The new number belongs to nobody.
+    await db().updateTable("riders").set({ phone: "+46700009999" }).where("phone", "=", TEST_PHONES[5]!).execute();
     const start = await boss.post("/account/phone/change", { phone: TEST_PHONES[5]! });
     expect(start.status, JSON.stringify(start.body)).toBe(200);
     const done = await boss.post("/account/phone/verify", { phone: TEST_PHONES[5]!, sessionId: start.body["sessionId"], code: TEST_CODE });
