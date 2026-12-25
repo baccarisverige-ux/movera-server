@@ -112,7 +112,10 @@ describe("account deletion (v0.18.134)", () => {
     for (const [id, tripId, name] of [["rev_sara1", trip, "Sara"], ["rev_bo1", "trp_not_sara", "Bo"]] as const) {
       await sql`INSERT INTO driver_reviews (review_id, driver_id, trip_id, zone_id, stars, text, name, month, status, created_at) VALUES (${id}, ${owner}, ${tripId}, 'Z001', 5, 'Great ride', ${name}, '2026-11', 'approved', now())`.execute(database.db);
     }
+    // contract.json#driverOnlineTime.erase: when Ali was online goes with him; another driver's rows stay.
+    for (const id of [(await database.db.selectFrom("drivers").select("driver_id").where("phone", "=", ALI).executeTakeFirstOrThrow()).driver_id, owner]) await sql`INSERT INTO driver_online_quarters (driver_id, quarter, online_ms) VALUES (${id}, '2026-11-01T08:00:00Z', 900000)`.execute(database.db);
     expect(await eraseDueAccounts(database.db, clock.now)).toEqual({ due: 2, erased: 2 });
+    expect((await database.db.selectFrom("driver_online_quarters").select("driver_id").execute()).map((r) => r.driver_id)).toEqual([owner]);
     for (const table of ["otp_sessions", "sms_outbox", "fleet_invitations", "sign_in_waitlist", "outbound_notices"]) {
       expect([table, await seeded(table, table === "outbound_notices" ? "to_address" : "phone")]).toEqual([table, 0]);
     }
