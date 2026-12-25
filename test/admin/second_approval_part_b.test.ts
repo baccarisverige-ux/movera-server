@@ -326,6 +326,28 @@ describe("a driver bonus inside assign, radar group, cancel and reassign (M24, R
     expect(Number((await tripRow(tripId)).driver_bonus_minor)).toBe(15_000);
   });
 
+  it("Priority chosen with a bonus that waits, waits with it: the same on the Driver bonus button and inside assign / radar group", async () => {
+    await setting(true, LIMIT);
+    const badge = async (tripId: string) => (await tripRow(tripId)).priority;
+    for (const path of ["driver-bonus", "assign", "radar-group"] as const) {
+      const tripId = await tripFor("assign");
+      const res = path === "driver-bonus"
+        ? await owner.tripCommand(tripId, path, { expectedVersion: await tripVersion(tripId), amount: SEK(15_000), priority: true, approvalAware: true })
+        : await send(path, tripId, 15_000, { priority: true, approvalAware: true });
+      expect(await badge(tripId), path).toBe(false);
+      if (path !== "driver-bonus") expect((await driver.offerFor(tripId))?.["priority"] ?? false, path).toBe(false);
+      const id = String(path === "driver-bonus" ? res.body["approvalId"] : (res.body["bonusApproval"] as Json)["approvalId"]);
+      const approved = await second.post(`/admin/approvals/${id}/approve`, {});
+      expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+      expect(await badge(tripId), path).toBe(true);
+      await owner.tripCommand(tripId, "cancel", { expectedVersion: await tripVersion(tripId), reasonCode: "admin_operational", note: "next" });
+    }
+    // Priority without a bonus is no money: it goes on the trip at once, as before.
+    const alone = await tripFor("assign");
+    expect((await send("assign", alone, null, { priority: true })).status).toBe(200);
+    expect(await badge(alone)).toBe(true);
+  });
+
   it("assign: the approval of a waiting bonus never sends the trip to another driver when the offer is gone", async () => {
     await setting(true, LIMIT);
     const tripId = await tripFor("assign");
