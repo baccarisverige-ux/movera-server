@@ -132,8 +132,9 @@ registerApprovalHandler(WALLET_CREDIT_ACTION, async (trx, payload, approvedBy, r
 });
 
 /* ---- (6) a payout made by hand: per driver, rolling 24 h; zone = the driver's zone; payout_changed at approval */
+type Amounts = Array<{ amountMinor: number; currency: string }>;
 type PayoutCreateBody = { driverId: string; from: string; to: string; note?: string };
-export async function payoutPreview(trx: Trx, body: PayoutCreateBody, now: Date): Promise<Array<{ amountMinor: number; currency: string }>> {
+export async function payoutPreview(trx: Trx, body: PayoutCreateBody, now: Date): Promise<Amounts> {
   const { from, to } = await insideCompany(trx, body.driverId, new Date(body.from), new Date(body.to));
   return dryRun(trx, async () => (await makePayouts(trx, { driverId: body.driverId, from, to, source: "manual", by: null }, now)).map((p) => ({ amountMinor: Number(p.amount_minor), currency: p.currency })).sort((a, b) => a.currency.localeCompare(b.currency)));
 }
@@ -148,10 +149,12 @@ export async function payoutCreateGated(trx: Trx, who: Principal, body: PayoutCr
   const ran = await gated(trx, who, { action: PAYOUT_CREATE_ACTION, targetType: "driver", targetId: rest.driverId, zoneId, permission: "finance.edit", amountMinor: over.amountMinor, currency: over.currency, window: { kind: "day" }, payload: { ...rest, preview } }, { aware, secondFactor }, now);
   return ran.status === 200 ? { status: 201, body: ran.body } : ran;
 }
+/** The same currencies with the same amounts (both sorted by currency, payoutPreview); never the stored text: jsonb orders its keys itself. */
+const sameAmounts = (now: Amounts, asked: Amounts) => now.length === asked.length && now.every((m, i) => m.currency === asked[i]!.currency && m.amountMinor === asked[i]!.amountMinor);
 registerApprovalHandler(PAYOUT_CREATE_ACTION, async (trx, payload, _by, requestedBy, now) => {
-  const body = payload as unknown as PayoutCreateBody & { preview: Array<{ amountMinor: number; currency: string }> };
+  const body = payload as unknown as PayoutCreateBody & { preview: Amounts };
   const again = await payoutPreview(trx, body, now);
-  if (JSON.stringify(again) !== JSON.stringify(body.preview)) return reject("payout_changed", "The payout changed since it was asked. Ask again.");
+  if (!sameAmounts(again, body.preview)) return reject("payout_changed", "The payout changed since it was asked. Ask again.");
   return createPayout(trx, requester(payload, requestedBy), { driverId: body.driverId, from: body.from, to: body.to, ...(body.note ? { note: body.note } : {}) }, now);
 });
 
