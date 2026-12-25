@@ -77,10 +77,9 @@ export async function driverPayoutAccount(trx: Executor, driverId: string, now: 
   // Company stop (companyStop.ts): a company's driver with an account opened before is not paid on it: the money is kept.
   const paidHere = status === "active" && !(await isCompanyMember(trx, driverId));
   const next = paidHere ? await nextPayoutOf(trx, driverId, now) : null;
-  // The owner, 25 Dec 2026 (bankPayouts.waitingSum): what the zone's switch holds back is shown as waiting. Each payout by
-  // its own zone; the earnings in no payout yet by the zone of the next one.
   const nextOn = next !== null && (await isBankPayoutsOn(trx, next.zoneId));
-  const waiting = payouts.filter((p) => next === null || !p.zone_on).reduce((sum, p) => sum + Number(p.amount_minor), 0) + (nextOn ? 0 : unpaid);
+  // The whole waiting sum while they are not paid here or their payouts are paused, as before.
+  const waiting = next === null ? payouts.reduce((sum, p) => sum + Number(p.amount_minor), 0) + unpaid : await heldBySwitch(trx, payouts, account!.account_id, now);
   return {
     status,
     // v0.18.226 (payoutHold.bankChange.driverApp): DriverPayoutAccount.bankHold while a bank change pause runs.
@@ -404,6 +403,21 @@ async function payablePayouts(db: Db, now: Date): Promise<Map<string, PayablePay
     else by.set(r.currency, [r]);
   }
   return by;
+}
+
+/**
+ * The owner, 25 Dec 2026 (contract.json#bankPayouts.waitingSum): what the switch holds back of one driver's pending payouts
+ * (the oldest first): the amounts the run would send (planOf), each payout by its own zone. One Stripe already made is sent.
+ */
+async function heldBySwitch(ex: Executor, payouts: Awaited<ReturnType<typeof pendingPayouts>>, accountId: string, now: Date): Promise<number> {
+  let sum = 0;
+  let netted = 0;
+  for (const p of payouts) {
+    const { plan, sent } = await planOf(ex, { payoutId: p.payout_id, driverId: p.driver_id, zoneId: p.zone_id, currency: p.currency, accountId, gross: Number(p.amount_minor), periodStart: p.period_start }, now, netted);
+    netted += plan.netted;
+    if (!p.zone_on && !sent) sum += plan.amount;
+  }
+  return sum;
 }
 
 /** M22: the sum the run would really send of these payouts of ONE currency: the plans themselves (planOf), added up. */
