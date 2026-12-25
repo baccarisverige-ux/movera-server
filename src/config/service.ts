@@ -384,7 +384,7 @@ export async function putDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: string
   refuseCleaningCharge(input.doc, input.document); // The release of the cleaning fee's payout part takes this out.
   // v0.18.300 (contract.json#bankPayouts.draftSave): only a Super admin saves another value of the switch. A restore is
   // checked against the live value (restoreVersion) and puts that one in the draft.
-  if (input.restore !== true) checkBankPayoutsDraft(input.doc, current.document, input.document, input.role);
+  if (input.restore !== true) checkBankPayoutsDraft(input.doc, current.document, input.document, input.role, zone.kind === "standard");
   // v0.18.157 (contract.json#smsSignIn.otherCountries.setting): only a super admin changes the other-countries switch
   // or limit (a save that leaves it as stored, or out, is fine for every admin with settings.edit).
   // Fails closed: a save without a role (Restore, the seed) may not change it either; Restore keeps it (KEPT_ON_RESTORE).
@@ -452,7 +452,7 @@ export async function publishDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: st
   // from a Super admin with a reason and a fresh code. Checked first: a refusal publishes nothing.
   const liveBefore = await ownLive(trx, input.doc, input.zoneId);
   const document: Doc = { ...withLiveBankPayouts(input.doc, current.document as Doc, liveBefore), version, publishedAt };
-  await publishBankPayoutsChange(trx, input.doc, liveBefore, document, { zoneId: input.zoneId, adminId: input.publishedBy, role: input.role, note: input.note, proof: input.proof }, now);
+  await publishBankPayoutsChange(trx, input.doc, liveBefore, document, { zoneId: input.zoneId, standard: zone.kind === "standard", adminId: input.publishedBy, role: input.role, note: input.note, proof: input.proof }, now);
   delete document["usesStandard"];
   checkDocument(input.doc, zone, document);
   refuseLongRide(input.doc, document); // Job 21 takes this out.
@@ -653,7 +653,7 @@ export async function useStandard(trx: Trx, input: { doc: ConfigDoc; zoneId: str
   const standard = await trx.selectFrom("config_live").select(["version", "document"]).where("doc", "=", input.doc).where("zone_id", "=", key).executeTakeFirst();
   if (standard === undefined) throw new ApiError("conflict", "No standard is published for this country.", { reason: "standard_not_published" });
   // v0.18.272 (contract.json#bankPayouts.whoMayChange): without its own document the zone is off.
-  refuseBankPayoutsChange(input.doc, await ownLive(trx, input.doc, input.zoneId), null, input.role);
+  refuseBankPayoutsChange(input.doc, await ownLive(trx, input.doc, input.zoneId), null, input.role, false);
   await trx.deleteFrom("config_live").where("doc", "=", input.doc).where("zone_id", "=", input.zoneId).execute();
   await trx.deleteFrom("config_drafts").where("doc", "=", input.doc).where("zone_id", "=", input.zoneId).execute();
   const version = Math.max(standard.version, own.version) + 1;
@@ -837,7 +837,7 @@ export async function restoreVersion(trx: Trx, input: { doc: ConfigDoc; zoneId: 
   const liveNow = await trx.selectFrom("config_live").select("document").where("doc", "=", input.doc).where("zone_id", "=", input.zoneId).executeTakeFirst();
   // v0.18.272 / v0.18.300 (contract.json#bankPayouts): a version with another value than the live one is not restored.
   if (input.doc === "driver_app_config" && isObject(old.document) && BANK_PAYOUTS_KEY in old.document) {
-    refuseBankPayoutsChange(input.doc, liveNow?.document, old.document, (await trx.selectFrom("admins").select("role").where("admin_id", "=", input.by).executeTakeFirst())?.role);
+    refuseBankPayoutsChange(input.doc, liveNow?.document, old.document, (await trx.selectFrom("admins").select("role").where("admin_id", "=", input.by).executeTakeFirst())?.role, countryOfKey(input.zoneId) !== null);
   }
   const { document, removed } = keepOnRestore(input.doc, old.document as Record<string, unknown>, liveNow);
   // v0.18.123 kept keys: a payout / debt key Restore removes (live lacks it) is named in removeKeys, else putDraft would

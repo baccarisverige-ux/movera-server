@@ -213,7 +213,7 @@ describe("the driver's payout day", () => {
     expect(await week()).toBe(true);
     const on = await driverPayoutAccount(db(), a.id, sim.clock.now);
     expect(on.nextPayoutAt).not.toBeNull();
-    // contract.json#bankPayouts.driverView: off, heldBalance is the waiting sum; no pause reason and nothing else changes.
+    // contract.json#bankPayouts.waitingSum: off, heldBalance is the waiting sum; no pause reason and nothing else changes.
     expect([off.heldBalance, on.heldBalance]).toEqual([{ amountMinor: 5000, currency: "SEK" }, { amountMinor: 0, currency: "SEK" }]);
     expect({ ...off, nextPayoutAt: null, heldBalance: null }).toEqual({ ...on, nextPayoutAt: null, heldBalance: null });
   });

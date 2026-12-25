@@ -28,6 +28,17 @@ export async function isBankPayoutsOn(ex: Executor, zoneId: string | null | unde
   return (await sql<{ on: boolean }>`SELECT ${bankPayoutsOnSql(sql`${zoneId}`)} AS on`.execute(ex)).rows[0]!.on;
 }
 
+/**
+ * SQL: bank payouts are on for the payout `payoutId`: in its own zone; one without a zone follows the zone its driver is in
+ * now, their first (bankPayouts.noZone). A driver without any zone: off, the payout waits.
+ */
+export const payoutZoneOnSql = (payoutId: RawBuilder<unknown>) =>
+  sql<boolean>`EXISTS (SELECT 1 FROM payouts zp JOIN drivers zd ON zd.driver_id = zp.driver_id WHERE zp.payout_id = ${payoutId} AND ${bankPayoutsOnSql(sql`coalesce(zp.zone_id, zd.zone_ids[1])`)})`;
+
+export async function isPayoutZoneOn(ex: Executor, payoutId: string): Promise<boolean> {
+  return (await sql<{ on: boolean }>`SELECT ${payoutZoneOnSql(sql`${payoutId}`)} AS on`.execute(ex)).rows[0]!.on;
+}
+
 /** The document without the switch: a document copied into a zone never carries it (bankPayouts.copiedDocuments). */
 export function withoutBankPayouts(doc: ConfigDoc, document: Doc): Doc {
   if (doc !== DOC || !(BANK_PAYOUTS_KEY in document)) return document;
@@ -50,23 +61,30 @@ export function bankPayoutsRemoved(doc: ConfigDoc, sent: unknown, removeKeys: re
 
 const superOnly = () => new ApiError("forbidden", "Only a super admin can change bank payouts to drivers.", { reason: "super_admin_only" });
 
+/** A country's Standard is never turned on (bankPayouts.standardRefused): refused for every role. Turning an old value off stays possible. */
+function refuseOnStandard(standard: boolean, before: unknown, after: unknown): void {
+  if (standard && bankPayoutsOnIn(after) && !bankPayoutsOnIn(before)) throw new ApiError("conflict", "Bank payouts to drivers are switched on or off in each zone, not in the country's Standard.", { reason: "bank_payouts_zone_only" });
+}
+
 /** A draft save: the value is on or off, and only a Super admin stores another one than the stored value (bankPayouts.draftSave). */
-export function checkBankPayoutsDraft(doc: ConfigDoc, stored: unknown, next: unknown, role: string | undefined): void {
+export function checkBankPayoutsDraft(doc: ConfigDoc, stored: unknown, next: unknown, role: string | undefined, standard: boolean): void {
   if (doc !== DOC || !isObject(next)) return;
   const part = next[BANK_PAYOUTS_KEY];
   const valid = isObject(part) && Object.keys(part).every((key) => key === "on") && (part["on"] === undefined || typeof part["on"] === "boolean");
   if (part !== undefined && !valid) throw badRequest("The driver_app_config document is not valid: bankPayouts.on must be true or false.", "invalid_document");
+  refuseOnStandard(standard, stored, next);
   if (bankPayoutsOnIn(stored) !== bankPayoutsOnIn(next) && role !== "super") throw superOnly();
 }
 
 /** A restore, or going back to the Standard, never changes the live value (bankPayouts.whoMayChange): they carry no code. */
-export function refuseBankPayoutsChange(doc: ConfigDoc, live: unknown, next: unknown, role: string | undefined): void {
+export function refuseBankPayoutsChange(doc: ConfigDoc, live: unknown, next: unknown, role: string | undefined, standard: boolean): void {
   if (doc !== DOC || bankPayoutsOnIn(live) === bankPayoutsOnIn(next)) return;
+  refuseOnStandard(standard, live, next);
   if (role !== "super") throw superOnly();
   throw new ApiError("conflict", "Bank payouts to drivers are changed only with a publish.", { reason: "bank_payouts_publish_only" });
 }
 
-export type BankPayoutsPublish = { zoneId: string; adminId: string; role: string | undefined; note: string | undefined; proof: SecondFactorProof | undefined };
+export type BankPayoutsPublish = { zoneId: string; standard: boolean; adminId: string; role: string | undefined; note: string | undefined; proof: SecondFactorProof | undefined };
 
 /**
  * The publish that makes another value live (bankPayouts.changeAtPublish): a Super admin, a reason, a fresh code, and one
@@ -77,6 +95,7 @@ export async function publishBankPayoutsChange(trx: Trx, doc: ConfigDoc, live: u
   const before = bankPayoutsOnIn(live);
   const after = bankPayoutsOnIn(next);
   if (before === after) return;
+  refuseOnStandard(by.standard, live, next);
   if (by.role !== "super") throw superOnly();
   const reason = (by.note ?? "").trim();
   if (reason.length < 3 || reason.length > 300) throw badRequest("Write a reason (3 to 300 characters).", "reason_required");

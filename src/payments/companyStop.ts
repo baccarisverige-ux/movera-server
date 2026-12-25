@@ -2,7 +2,8 @@ import { sql, type RawBuilder } from "kysely";
 import { audit } from "../admin/audit.js";
 import type { Db, Executor, Trx } from "../db/db.js";
 import { ApiError } from "../http/errors.js";
-import { recordOp, solveRefusedAlert } from "./cardOps.js";
+import { isPayoutZoneOn } from "../config/bankPayouts.js";
+import { CARD_JOB_LOCK, recordOp, solveRefusedAlert, withRunLock } from "./cardOps.js";
 import "./cardSchema.js";
 import type { StripeCardApi } from "./stripe.js";
 
@@ -291,12 +292,18 @@ export async function payoutPauseView(ex: Executor, driverId: string): Promise<{
 }
 
 /**
- * Before "Mark as paid" for the company (admin/payouts.ts), with no transaction open: a claim of this payout whose answer
- * never came is looked up at Stripe once. The card job does not do it for a paused driver, so the claim would wait for ever.
- * No answer: it stays as it is and the payout is refused as before.
+ * Before "Mark as paid" (admin/payouts.ts), with no transaction open: a claim of this payout whose answer never came is
+ * looked up at Stripe once, for a payout the card job sends nothing for: a company was left, or bank payouts are off for it.
+ * Under the card job's own lock, so nothing is sent while Stripe is asked. No answer: the claim stays as it is and the
+ * payout is refused.
  */
-export async function askBeforeCompanyPaid(db: Db, card: StripeCardApi | null, payoutId: string, now: Date): Promise<void> {
-  const row = await db.selectFrom("payouts").select(["driver_id", "status"]).where("payout_id", "=", payoutId).executeTakeFirst();
-  if (!card || row?.status !== "pending" || (await leftCompaniesOf(db, row.driver_id)).length === 0) return;
-  await sentBefore(db, card, `card_payout:${payoutId}`, now).catch(() => null);
+export async function askBeforePaidByHand(db: Db, card: StripeCardApi | null, payoutId: string, now: Date): Promise<void> {
+  const key = `card_payout:${payoutId}`;
+  const row = await db.selectFrom("payouts").select(["driver_id", "status", maybeSentSql(sql`${key}`).as("maybe_sent")]).where("payout_id", "=", payoutId).executeTakeFirst();
+  if (!card || row?.status !== "pending" || !row.maybe_sent) return;
+  if ((await leftCompaniesOf(db, row.driver_id)).length === 0 && (await isPayoutZoneOn(db, payoutId))) return;
+  const asked = await withRunLock(db, CARD_JOB_LOCK, async () => {
+    await sentBefore(db, card, key, now).catch(() => null);
+  });
+  if (!asked) throw new ApiError("conflict", "Card payouts are being sent right now. Try again in a minute.", { reason: "card_job_running" });
 }
