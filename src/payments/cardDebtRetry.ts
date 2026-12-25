@@ -11,7 +11,7 @@ import { alertOnce } from "./cardEvents.js";
 import { queueRefundOn } from "./cardRefund.js";
 import { LEASE_MS, notBackedOff, plannedOp, stripeOnce, type OpAnswer, type OpRow } from "./cardOps.js";
 import { CardDeclined, type StripeCardApi } from "./stripe.js";
-import { tripWalletOffSessionAllowed } from "./walletAgreement.js";
+import { tripWalletOffSessionAllowed, WALLET_TYPES } from "./walletAgreement.js";
 import "./cardSchema.js";
 
 /**
@@ -150,6 +150,10 @@ export async function dailyCard(ex: Executor, debt: CardOfDebt & { retries: numb
 export async function savedCardsChanged(db: Db, riderId: string, change: "added" | "removed"): Promise<void> {
   const from = change === "added" ? "next_payment" : "open";
   const debts = await db.selectFrom("rider_card_debts").select("debt_id").where("rider_id", "=", riderId).where("status", "=", from).where("payment_method_id", "is not", null).orderBy("debt_id").execute();
+  await settleStatus(db, debts, change);
+}
+async function settleStatus(db: Db, debts: readonly { debt_id: string }[], change: "added" | "removed"): Promise<void> {
+  const from = change === "added" ? "next_payment" : "open";
   for (const { debt_id } of debts) {
     await db.transaction().execute(async (trx) => {
       const d = await trx.selectFrom("rider_card_debts").select(["debt_id", "trip_id", "payment_method_id", "retries"]).where("debt_id", "=", debt_id).where("status", "=", from).forUpdate().executeTakeFirst();
@@ -161,6 +165,23 @@ export async function savedCardsChanged(db: Db, riderId: string, change: "added"
       if (set) await trx.updateTable("rider_card_debts").set(set).where("debt_id", "=", debt_id).execute();
     });
   }
+}
+/**
+ * cardPayments.walletNeverAutomatic: the debt of an Apple Pay / Google Pay ride waits for the rider. One made before that
+ * rule is still open, and the app would promise a try tomorrow (debtWallet.stateTexts): it waits too, unless a card she
+ * saved after it is tried. A debt with a charge still out, or claimed now, is left to the next run. Asks Stripe nothing.
+ */
+async function openWalletDebtsWait(db: Db, now: Date): Promise<void> {
+  const debts = await db
+    .selectFrom("rider_card_debts as d")
+    .innerJoin("trips as t", "t.trip_id", "d.trip_id")
+    .select(["d.debt_id", "d.paid_by"])
+    .where("d.status", "=", "open")
+    .where("t.payment_method", "in", [...WALLET_TYPES])
+    .where(sql<boolean>`NOT EXISTS (SELECT 1 FROM card_ops o WHERE o.ref_id = d.debt_id AND ${isOut})`)
+    .orderBy("d.debt_id")
+    .execute();
+  await settleStatus(db, debts.filter((d) => !liveClaim(d.paid_by, now)), "removed");
 }
 /** debtWallet.networkGuard counts: off-session tries of this card for this debt. */
 export function guardCounts(rows: readonly TryRow[], paymentMethodId: string, now: Date) {
@@ -468,6 +489,7 @@ export async function dailyCardDebtTries(db: Db, card: StripeCardApi, now: Date,
     .limit(limit)
     .execute();
   const finished = await each(db, now, open, (d) => d.debt_id, (d) => finishTry(db, card, d as DebtRow & { op_key: string }, now));
+  await openWalletDebtsWait(db, now);
   await stuckCharges(db, now);
   return tried + finished;
 }
