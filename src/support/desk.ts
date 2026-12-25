@@ -212,15 +212,15 @@ export type DeskRow = {
   worked_by?: string[];
 };
 
-/** v0.18.231 (contract.json#supportDesk.adminState.person): first names only; nobody after the account was erased. */
-async function personsOf(ex: Executor, rows: readonly DeskRow[], now: Date): Promise<(r: DeskRow) => { firstName?: string; blocked?: true } | undefined> {
+/** v0.18.231 (contract.json#supportDesk.adminState.person): first names only; "erased" (v0.18.299) after the account was erased. */
+async function personsOf(ex: Executor, rows: readonly DeskRow[], now: Date): Promise<(r: DeskRow) => { firstName?: string; blocked?: true } | "erased" | undefined> {
   const ids = (of: (r: DeskRow) => string | null | undefined) => [...new Set(rows.map(of).filter((x): x is string => Boolean(x)))];
   const [riderIds, driverIds] = [ids((r) => r.rider_id), ids((r) => r.driver_id)];
-  const riders = riderIds.length ? await ex.selectFrom("riders").select(["rider_id", "first_name", "status", "moderation_level", "moderation_reason", "moderation_until", "version"]).where("rider_id", "in", riderIds).where("erased_at", "is", null).execute() : [];
-  const drivers = driverIds.length ? await ex.selectFrom("drivers").select(["driver_id", "first_name"]).where("driver_id", "in", driverIds).where("erased_at", "is", null).execute() : [];
-  const people = new Map<string, { firstName?: string; blocked?: true }>();
-  for (const r of riders) people.set(r.rider_id, { ...(r.first_name ? { firstName: r.first_name } : {}), ...(riderBlocked(r, now) ? { blocked: true as const } : {}) });
-  for (const d of drivers) people.set(d.driver_id, d.first_name ? { firstName: d.first_name } : {});
+  const riders = riderIds.length ? await ex.selectFrom("riders").select(["rider_id", "first_name", "status", "moderation_level", "moderation_reason", "moderation_until", "version", "erased_at"]).where("rider_id", "in", riderIds).execute() : [];
+  const drivers = driverIds.length ? await ex.selectFrom("drivers").select(["driver_id", "first_name", "erased_at"]).where("driver_id", "in", driverIds).execute() : [];
+  const people = new Map<string, { firstName?: string; blocked?: true } | "erased">();
+  for (const r of riders) people.set(r.rider_id, r.erased_at ? "erased" : { ...(r.first_name ? { firstName: r.first_name } : {}), ...(riderBlocked(r, now) ? { blocked: true as const } : {}) });
+  for (const d of drivers) people.set(d.driver_id, d.erased_at ? "erased" : d.first_name ? { firstName: d.first_name } : {});
   return (r) => people.get(r.rider_id ?? r.driver_id ?? "");
 }
 
@@ -249,7 +249,7 @@ export async function deskExtras(ex: Executor, rows: readonly DeskRow[], now: Da
     const before = (r.worked_by ?? []).filter((a) => a !== r.assigned_admin_id).map((a) => nameOf.get(a)).filter((n): n is string => Boolean(n));
     out.set(r.ticket_id, {
       // v0.18.231 (contract.json#supportDesk.adminState).
-      ...(person ? { person } : {}),
+      ...(person === "erased" ? { personErased: true } : person ? { person } : {}),
       ...(r.assigned_admin_id && r.taken_at ? { takenAt: r.taken_at.toISOString() } : {}),
       ...(r.left_at && !r.assigned_admin_id && !done ? { notFinished: true, leftAt: r.left_at.toISOString(), leftReason: r.left_reason, ...(r.left_by ? { leftBy: { adminId: r.left_by, ...(nameOf.get(r.left_by) ? { name: nameOf.get(r.left_by) } : {}) } } : {}) } : {}),
       workedBefore: before,

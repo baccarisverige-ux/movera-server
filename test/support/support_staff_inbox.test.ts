@@ -160,12 +160,12 @@ describe("riders and drivers apart", () => {
     await ticket("r3", { status: "resolved", last: 30, subject: "Lost bag" });
     await ticket("d1", { side: "driver", status: "pending", last: 30 });
     await ticket("d2", { side: "driver", status: "closed", last: 5, movera: true });
-    const all = { rider: { open: 2, pending: 0, resolved: 1, closed: 0, unread: 1, new: 2, ongoing: 0 }, driver: { open: 0, pending: 1, resolved: 0, closed: 1, unread: 0, new: 1, ongoing: 0 } };
+    const all = { rider: { open: 2, pending: 0, resolved: 1, closed: 1, unread: 1, new: 2, ongoing: 0 }, driver: { open: 0, pending: 1, resolved: 0, closed: 1, unread: 0, new: 1, ongoing: 0 } };
     expect((await list("?counts=true"))["counts"]).toEqual(all);
     const narrowed = await list("?counts=true&status=pending&personKind=driver");
     expect(ids(narrowed)).toEqual(["d1"]);
     expect(narrowed["counts"]).toEqual(all);
-    expect((await list("?counts=true&q=bag"))["counts"]).toEqual({ rider: { ...zero, resolved: 1 }, driver: zero });
+    expect((await list("?counts=true&q=bag"))["counts"]).toEqual({ rider: { ...zero, resolved: 1, closed: 1 }, driver: zero });
     expect((await list("?counts=true&origin=movera"))["counts"]).toEqual({ rider: zero, driver: { ...zero, closed: 1 } });
     // Only when asked, and only on the first page.
     expect(await list("")).not.toHaveProperty("counts");
@@ -186,11 +186,12 @@ describe("riders and drivers apart", () => {
   });
 });
 
-describe("stage: new, ongoing, resolved, closed", () => {
+describe("stage: new, ongoing, closed", () => {
   const stages = (page: Json) => Object.fromEntries((page["items"] as Json[]).map((t) => [t["ticketId"], t["stage"]]));
   async function eight() {
+    const { admin_id } = await database.db.selectFrom("admins").select("admin_id").limit(1).executeTakeFirstOrThrow();
     await ticket("nobody", { last: 1, waiting: 1 });
-    await ticket("held", { last: 2, more: { assigned_admin_id: "adm_x", taken_at: ago(2) } });
+    await ticket("held", { last: 2, more: { assigned_admin_id: admin_id, taken_at: ago(2) } });
     await ticket("left", { last: 3, more: { left_at: ago(3), left_reason: "left", left_by: "adm_x" } });
     await ticket("worked", { last: 4, waiting: 4, more: { worked_by: ["adm_x"] } });
     await ticket("answered", { last: 5, status: "pending", more: { first_reply_at: ago(5) } });
@@ -201,14 +202,16 @@ describe("stage: new, ongoing, resolved, closed", () => {
   it("the row, the filter and the counts say the same", async () => {
     await eight();
     const page = await list("?order=newest&counts=true");
-    expect(stages(page)).toEqual({ nobody: "new", held: "ongoing", left: "ongoing", worked: "ongoing", answered: "ongoing", solved: "resolved", closed: "closed", d_new: "new" });
-    expect(page["counts"].rider).toMatchObject({ new: 1, ongoing: 4, resolved: 1, closed: 1 });
+    expect(stages(page)).toEqual({ nobody: "new", held: "ongoing", left: "ongoing", worked: "ongoing", answered: "ongoing", solved: "closed", closed: "closed", d_new: "new" });
+    expect(page["counts"].rider).toMatchObject({ new: 1, ongoing: 4, closed: 2, resolved: 1 });
     expect(page["counts"].driver).toMatchObject({ new: 1, ongoing: 0, resolved: 0, closed: 0 });
     // status is what it was.
     expect(page["counts"].rider).toMatchObject({ open: 4, pending: 1 });
     expect(ids(await list("?order=newest&stage=new"))).toEqual(["nobody", "d_new"]);
     expect(ids(await list("?order=newest&stage=ongoing&personKind=rider"))).toEqual(["held", "left", "worked", "answered"]);
-    expect(ids(await list("?order=newest&stage=resolved,closed"))).toEqual(["solved", "closed"]);
+    expect(ids(await list("?order=newest&stage=closed"))).toEqual(["solved", "closed"]);
+    expect(await pages("&order=newest&stage=closed&stage=new")).toEqual(["nobody", "solved", "closed", "d_new"]);
+    expect((await call(app, "GET", "/admin/tickets?stage=resolved", staff.headers)).statusCode).toBe(400);
     // The chips are counted under every other filter, not under the stage chosen.
     expect((await list("?counts=true&stage=new"))["counts"]).toEqual(page["counts"]);
     expect((await call(app, "GET", "/admin/tickets?stage=old", staff.headers)).statusCode).toBe(400);

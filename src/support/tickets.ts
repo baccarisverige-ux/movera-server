@@ -16,7 +16,7 @@ import { pokeAlerts } from "../alerts/detector.js";
 import { pushSupportAnswer } from "./answerPush.js";
 import { greet, sendAuto, unreadForPerson } from "./autoMessages.js";
 import { moveraNotice } from "./moveraMessage.js";
-import { countsPerSide, isNewestCursor, lastWordsOf, messageRows, type MessageRow, newestPage, type PersonKind, ridesOf, SAFETY_TOPICS } from "./inbox.js";
+import { countsPerSide, isNewestCursor, lastWordsOf, messageRows, type MessageRow, newestPage, type PersonKind, ridesOf, SAFETY_TOPICS, type Stage, stageOf } from "./inbox.js";
 
 /**
  * Support tickets (contract v0.9.0 §16, contract.json#support; owner, 2026-10-27): the rider and driver apps open
@@ -62,17 +62,19 @@ type TicketRow = {
   taken_at?: Date | null;
   feedback_stars?: number | null;
   person_read_n?: string;
+  /** v0.18.299: inbox.ts stageOf, the staff's reads only. */
+  stage?: Stage;
 };
 
 /** v0.18.15: `person` = the rider's / driver's own view (support names = first name only, QO-2); `extra` = admin desk fields. */
-export function ticketView(row: TicketRow, messages?: readonly MessageRow[], opts: { person?: boolean; unread?: boolean; extra?: Record<string, unknown> | undefined; last?: MessageRow | undefined } = {}) {
+export function ticketView(row: TicketRow, messages?: readonly MessageRow[], opts: { person?: boolean; unread?: boolean; extra?: Record<string, unknown> | undefined; last?: MessageRow | undefined; toPerson?: boolean } = {}) {
   // v0.18.18 (owner "Real name from Team"): the first name set in Team; never an e-mail. The person's apps fall back
   // to the first word of the name only when it is not an e-mail (older accounts).
   // Checker LOW4: without a first name the apps show only "Movera Support" (no word of the old name).
   const nameOf = (m: MessageRow) => m.admin_first || undefined;
   const messageView = (m: MessageRow) => {
     const name = m.sender === "support" ? nameOf(m) : undefined;
-    return { messageId: m.message_id, from: m.sender, text: m.text, at: m.at.toISOString(), ...(m.auto ? { auto: m.auto } : {}), ...(name ? { adminName: name, ...(opts.person ? { supportName: name } : {}) } : {}) };
+    return { messageId: m.message_id, from: m.sender, text: m.text, at: m.at.toISOString(), ...(m.auto ? { auto: m.auto } : {}), ...(name ? { adminName: name, ...(opts.person || opts.toPerson ? { supportName: name } : {}) } : {}) };
   };
   return {
     ticketId: row.ticket_id,
@@ -92,10 +94,11 @@ export function ticketView(row: TicketRow, messages?: readonly MessageRow[], opt
     origin: row.origin ?? "person",
     // v0.18.202: admin views only: the person wrote last and no support message came after (desk.refreshWaiting).
     ...(opts.person ? {} : { unreadForAdmin: row.waiting_since != null }),
+    ...(row.stage ? { stage: row.stage } : {}),
     // v0.18.231 (personUnread): the person's own views only.
     ...(opts.unread === undefined ? {} : { unread: opts.unread }),
     ...(messages ? { messages: messages.map(messageView) } : {}),
-    // v0.18.299: the staff list: the newest message, as one item of `messages`.
+    // The newest message, as one item of `messages`: the staff list (v0.18.299) and the person's own list (v0.18.268).
     ...(opts.last ? { lastMessage: messageView(opts.last) } : {}),
     // v0.18.231: text is "" when the person gave only stars (older admins read it).
     ...(row.feedback_at ? { feedback: { ...(row.feedback_stars ? { stars: row.feedback_stars } : {}), text: row.feedback_text ?? "", at: row.feedback_at.toISOString() } } : {}),
@@ -230,7 +233,8 @@ export async function ownTickets(ex: Executor, who: Who, input: { cursor?: strin
   const rows = await q.orderBy("updated_at", "desc").orderBy("ticket_id", "desc").limit(input.limit + 1).execute();
   const page = rows.slice(0, input.limit);
   const last = page[page.length - 1];
-  return { items: page.map((r) => ticketView(r as TicketRow, undefined, { unread: r.unread === true })), nextCursor: rows.length > input.limit && last ? cursorOf(last.updated_at, last.ticket_id) : null };
+  const words = await lastWordsOf(ex, page.map((r) => r.ticket_id));
+  return { items: page.map((r) => ticketView(r as TicketRow, undefined, { unread: r.unread === true, last: words.get(r.ticket_id), toPerson: true })), nextCursor: rows.length > input.limit && last ? cursorOf(last.updated_at, last.ticket_id) : null };
 }
 
 /** GET /support/tickets/{ticketId}: one own ticket with the messages (the admins' answers included). */
@@ -280,8 +284,8 @@ async function inScope(ex: Executor, who: Principal, zoneId: string | null, coun
   return desk.coversTicket(ex, who.zones, zoneId, country);
 }
 
-export async function adminTickets(ex: Executor, who: Principal, input: { cursor?: string; limit: number; status?: string[]; priority?: string; tripId?: string; riderId?: string; driverId?: string; q?: string; assignedTo?: string; total?: boolean; origin?: "person" | "movera"; order?: "waiting" | "newest"; personKind?: PersonKind; counts?: boolean }, now: Date = new Date()) {
-  let q = ex.selectFrom("support_tickets").selectAll();
+export async function adminTickets(ex: Executor, who: Principal, input: { cursor?: string; limit: number; status?: string[]; priority?: string; tripId?: string; riderId?: string; driverId?: string; q?: string; assignedTo?: string; total?: boolean; origin?: "person" | "movera"; order?: "waiting" | "newest"; personKind?: PersonKind; stage?: Stage[]; counts?: boolean }, now: Date = new Date()) {
+  let q = ex.selectFrom("support_tickets").selectAll().select(stageOf.as("stage"));
   if (input.origin) q = q.where("origin", "=", input.origin);
   // v0.18.15: me | none | an admin id.
   if (input.assignedTo === "none") q = q.where("assigned_admin_id", "is", null);
@@ -301,9 +305,10 @@ export async function adminTickets(ex: Executor, who: Principal, input: { cursor
     const like = `%${input.q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
     q = q.where((eb) => eb.or([eb("subject", "ilike", like), eb("ticket_id", "=", input.q!), eb("trip_id", "=", input.q!)]));
   }
-  // v0.18.299: the chips count under every filter but the two they stand for.
+  // v0.18.299: the chips count under every filter but the three they stand for.
   const forChips = q;
   if (input.status?.length) q = q.where("status", "in", input.status as TicketRow["status"][]);
+  if (input.stage?.length) q = q.where(stageOf, "in", input.stage);
   // The side of the person the ticket belongs to, whoever opened it.
   if (input.personKind === "rider") q = q.where("rider_id", "is not", null);
   if (input.personKind === "driver") q = q.where("rider_id", "is", null).where("driver_id", "is not", null);
@@ -369,7 +374,7 @@ function readInboxCursor(cursor: string): InboxPlace {
 }
 
 async function ticketForAdmin(ex: Executor, who: Principal, ticketId: string, lock = false): Promise<TicketRow> {
-  let q = ex.selectFrom("support_tickets").selectAll().where("ticket_id", "=", ticketId);
+  let q = ex.selectFrom("support_tickets").selectAll().select(stageOf.as("stage")).where("ticket_id", "=", ticketId);
   if (lock) q = q.forUpdate();
   const row = await q.executeTakeFirst();
   if (row === undefined) throw notFound("No such ticket.", "ticket_not_found");

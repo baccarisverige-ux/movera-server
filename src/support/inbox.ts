@@ -48,21 +48,32 @@ export async function ridesOf(ex: Executor, tripIds: readonly (string | null)[])
 type TicketQuery = SelectQueryBuilder<any, any, any>;
 
 type State = "open" | "pending" | "resolved" | "closed";
-export type SideCounts = Record<State | "unread", number>;
+export const STAGES = ["new", "ongoing", "closed"] as const;
+export type Stage = (typeof STAGES)[number];
+/**
+ * 0.18.299 (contract.json#supportDesk.stage), the one rule for the filter, the counts and the rows: closed when it is
+ * ended (status resolved or closed, one state for the staff: owner 2026-12-25); ongoing when a staff member has it, had
+ * it or answered it; else new. A message of the person never changes it.
+ */
+export const stageOf = sql<Stage>`(CASE WHEN status IN ('resolved', 'closed') THEN 'closed'
+  WHEN assigned_admin_id IS NOT NULL OR left_at IS NOT NULL OR cardinality(worked_by) > 0 OR first_reply_at IS NOT NULL THEN 'ongoing' ELSE 'new' END)`;
+/** `closed` = stage closed, both stored states; `resolved` = those of them with status resolved. */
+export type SideCounts = Record<State | Stage | "unread", number>;
 
 /** The tickets of each side per state, and those with a message no staff member has answered. `query` holds the zone rule. */
 export async function countsPerSide(query: TicketQuery): Promise<Record<PersonKind, SideCounts>> {
-  const none = (): SideCounts => ({ open: 0, pending: 0, resolved: 0, closed: 0, unread: 0 });
+  const none = (): SideCounts => ({ open: 0, pending: 0, resolved: 0, closed: 0, unread: 0, new: 0, ongoing: 0 });
   const out = { rider: none(), driver: none() };
   const rows = (await query
     .clearSelect()
-    .select([sql`(rider_id IS NOT NULL)`.as("of_rider"), "status", sql`count(*)`.as("tickets"), sql`count(waiting_since)`.as("unread")])
+    .select([sql`(rider_id IS NOT NULL)`.as("of_rider"), "status", stageOf.as("stage"), sql`count(*)`.as("tickets"), sql`count(waiting_since)`.as("unread")])
     .where(sql<boolean>`(rider_id IS NOT NULL OR driver_id IS NOT NULL)`)
-    .groupBy([sql`(rider_id IS NOT NULL)`, "status"])
-    .execute()) as { of_rider: boolean; status: State; tickets: string; unread: string }[];
+    .groupBy([sql`(rider_id IS NOT NULL)`, "status", stageOf])
+    .execute()) as { of_rider: boolean; status: State; stage: Stage; tickets: string; unread: string }[];
   for (const r of rows) {
     const side = out[r.of_rider ? "rider" : "driver"];
-    side[r.status] = Number(r.tickets);
+    side[r.stage] += Number(r.tickets);
+    if (r.status !== "closed") side[r.status] += Number(r.tickets);
     side.unread += Number(r.unread);
   }
   return out;
