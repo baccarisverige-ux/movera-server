@@ -40,6 +40,8 @@ async function driver(): Promise<string> {
 }
 type Kind = "radar" | "exclusive" | "assigned" | "next_trip" | "reservation";
 async function offers(driverId: string, count: number, kind: Kind, status: "claimed" | "declined" = "claimed", days = 1, tripId?: string) {
+  // As the accept of an offer writes it (dispatch/runtime/answers.ts).
+  if (tripId) await database.db.updateTable("trips").set({ accept_pickup_meters: 500 }).where("trip_id", "=", tripId).execute();
   for (let i = 0; i < count; i += 1) {
     await database.db.insertInto("offers").values({
       offer_id: newId("ofr"), trip_id: tripId ?? (await insertTrip(database.db, riderId, { status: "completed" })), driver_id: driverId, kind, status, round: 1, group_id: null, reason_code: null, currency: "SEK",
@@ -134,7 +136,7 @@ describe("v0.18.290 the cancellation % counts every ride he confirmed", () => {
     await database.db.updateTable("trips").set({ zone_id: "Z001", category_id: "economy", scheduled_at: new Date(clock.now.getTime() + DAY), accepted_at: ago(2), updated_at: ago(2) }).where("trip_id", "=", tripId).execute();
     expect(await driverPerformance(database.db, d, clock.now)).toMatchObject({ ridesConfirmed: 1, tripsCancelled: 0 });
     const { version } = await database.db.selectFrom("trips").select("version").where("trip_id", "=", tripId).executeTakeFirstOrThrow();
-    await database.db.transaction().execute((trx) => driverCancel(trx, d, tripId, { expectedVersion: Number(version), reasonCode: "vehicle_problem" }, clock.now));
+    await database.db.transaction().execute((trx) => driverCancel(trx, d, tripId, { expectedVersion: Number(version), reasonCode: "rider_requested_cancel" }, clock.now));
     const after = await database.db.selectFrom("trips").select(["driver_id", "accepted_at"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow();
     expect(after).toEqual({ driver_id: null, accepted_at: null });
     expect(await driverPerformance(database.db, d, clock.now)).toMatchObject({ ridesConfirmed: 1, tripsCancelled: 1 });

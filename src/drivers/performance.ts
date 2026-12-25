@@ -24,6 +24,9 @@ export type DriverPerformance = {
   rating: number | null;
 };
 
+/** A cancel from these gives the ride back; later the rider is on board and the ride stays his. */
+const BEFORE_PICKUP = new Set(["accepted", "driver_to_pickup", "arrived"]);
+
 export type PerformanceCounts = { answerable: number; accepted: number; confirmed: number; cancelled: number };
 
 /**
@@ -51,29 +54,36 @@ export async function performanceCounts(ex: Executor, driverIds: readonly string
     .where("sent_at", "<=", now)
     .groupBy("driver_id")
     .execute();
-  const ids = sql.join([...driverIds]);
-  const cancels = await sql<{ driver_id: string; n: string; given_back: string }>`
-    SELECT c.driver_id, count(*) AS n,
-           count(*) FILTER (WHERE t.kind = 'scheduled' AND c.from_status IN ('accepted', 'driver_to_pickup', 'arrived') AND took.yes IS NULL) AS given_back
-      FROM driver_cancels c JOIN trips t ON t.trip_id = c.trip_id
-      LEFT JOIN LATERAL (SELECT true AS yes FROM offers o WHERE t.kind = 'scheduled' AND o.trip_id = t.trip_id AND o.status = 'claimed' AND o.driver_id = c.driver_id LIMIT 1) took ON true
-     WHERE c.driver_id IN (${ids}) AND c.at > ${since} AND c.at <= ${now} GROUP BY c.driver_id`.execute(ex);
-  // greatest(...) is the index trips_driver_last (0091): a ride accepted in the window was also written in it.
-  const booked = await sql<{ driver_id: string; n: string }>`
-    SELECT t.driver_id, count(*) AS n FROM trips t
-     WHERE t.driver_id IN (${ids}) AND greatest(t.arrived_at, t.boarded_at, t.ended_at, t.updated_at) > ${since}
-       AND t.kind = 'scheduled' AND t.accepted_at > ${since} AND t.accepted_at <= ${now} 
-       AND NOT EXISTS (SELECT 1 FROM offers o WHERE o.trip_id = t.trip_id AND o.status = 'claimed' AND o.driver_id = t.driver_id)
-     GROUP BY t.driver_id`.execute(ex);
+  const ids = [...new Set(driverIds)];
+  // Per driver on driver_cancels_driver (OFFSET 0 keeps it so): his own rows of the window, never the whole table.
+  const cancels = await sql<{ driver_id: string; trip_id: string; from_status: string; at: Date }>`
+    SELECT d.driver_id, c.trip_id, c.from_status, c.at FROM unnest(${ids}::text[]) AS d(driver_id)
+     CROSS JOIN LATERAL (SELECT trip_id, from_status, at FROM driver_cancels WHERE driver_id = d.driver_id AND at > ${since} AND at <= ${now} OFFSET 0) c`.execute(ex);
+  const before = cancels.rows.filter((c) => BEFORE_PICKUP.has(c.from_status));
+  // Each time he confirmed a booked ride from the list (no offer), once: the rides that are his (small index
+  // trips_driver_booked, 0248), and those he gave back before the pickup. A given-back ride does not count here when he took
+  // it as an offer before (counted there), nor when the trip is still his from before the cancel (it is in the first part).
+  // accept_pickup_meters is written whenever a driver takes an offer: null = this driver took it from the list, no look-up.
+  const listed = await sql<{ driver_id: string; n: string }>`
+    SELECT driver_id, count(*) AS n FROM (
+      SELECT t.driver_id FROM trips t
+        LEFT JOIN LATERAL (SELECT true AS yes FROM offers o WHERE t.accept_pickup_meters IS NOT NULL AND o.trip_id = t.trip_id AND o.status = 'claimed' AND o.driver_id = t.driver_id LIMIT 1) offered ON true
+       WHERE t.driver_id = ANY(${ids}::text[]) AND t.kind = 'scheduled' AND t.accepted_at > ${since} AND t.accepted_at <= ${now} AND offered.yes IS NULL
+      UNION ALL
+      SELECT c.driver_id FROM unnest(${before.map((c) => c.trip_id)}::text[], ${before.map((c) => c.driver_id)}::text[], ${before.map((c) => c.at.toISOString())}::timestamptz[]) AS c(trip_id, driver_id, at)
+        JOIN trips t ON t.trip_id = c.trip_id
+       WHERE t.kind = 'scheduled' AND (t.driver_id = c.driver_id AND t.accepted_at <= c.at) IS NOT TRUE
+         AND NOT EXISTS (SELECT 1 FROM offers o WHERE o.trip_id = c.trip_id AND o.status = 'claimed' AND o.driver_id = c.driver_id AND o.sent_at <= c.at)) l
+     GROUP BY driver_id`.execute(ex);
   const offerOf = new Map(offers.map((o) => [o.driver_id, o]));
-  const cancelOf = new Map(cancels.rows.map((c) => [c.driver_id, c]));
-  const bookedOf = new Map(booked.rows.map((b) => [b.driver_id, Number(b.n)]));
+  const listedOf = new Map(listed.rows.map((l) => [l.driver_id, Number(l.n)]));
+  const cancelOf = new Map<string, number>();
+  for (const c of cancels.rows) cancelOf.set(c.driver_id, (cancelOf.get(c.driver_id) ?? 0) + 1);
   return {
     since,
     of: (id) => {
       const o = offerOf.get(id);
-      const c = cancelOf.get(id);
-      return { answerable: Number(o?.all ?? 0), accepted: Number(o?.took ?? 0), confirmed: Number(o?.confirmed ?? 0) + (bookedOf.get(id) ?? 0) + Number(c?.given_back ?? 0), cancelled: Number(c?.n ?? 0) };
+      return { answerable: Number(o?.all ?? 0), accepted: Number(o?.took ?? 0), confirmed: Number(o?.confirmed ?? 0) + (listedOf.get(id) ?? 0), cancelled: cancelOf.get(id) ?? 0 };
     },
   };
 }
