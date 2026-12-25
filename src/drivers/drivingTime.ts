@@ -10,25 +10,34 @@ import type { Executor } from "../db/db.js";
  * driver's first zone or its country standard; 0 = no limit). The counter starts again once the driver was offline
  * resetAfterOfflineHours (default 6) in a row; otherwise it covers at most the last 24 hours. After the limit: no new
  * offers and no going online; a running trip is always finished.
+ * v0.18.288 (contract.json#drivingLimits.switches): `on` false = no limit at all, the same as 0 hours; `blockOnline` false
+ * = warn only: `reached` is still told, but nothing is refused and offers go on. Missing or wrong = as before.
  */
 
-export type DrivingLimits = { maxHoursPerDay: number; resetAfterOfflineHours: number };
+export type DrivingLimits = { maxHoursPerDay: number; resetAfterOfflineHours: number; blockOnline: boolean };
+type LimitsDocument = { drivingLimits?: Partial<DrivingLimits> & { on?: boolean } };
 export type DrivingTime = { drivenMinutes: number; maxMinutes: number; reached: boolean; resetAfterOfflineHours: number; canDriveAt?: string };
 
-const DEFAULTS = (contract as unknown as { configDefaults: { drivingLimits: DrivingLimits } }).configDefaults.drivingLimits;
+const DEFAULTS = (contract as unknown as { configDefaults: { drivingLimits: DrivingLimits & { on: boolean } } }).configDefaults.drivingLimits;
 const DAY_MS = 24 * 3600_000;
 const TERMINAL = ["completed", "cancelled_by_rider", "cancelled_by_driver", "cancelled_by_admin", "cancelled_by_system", "no_show", "expired", "failed"];
 
 const num = (value: unknown, min: number, max: number, fallback: number) => (typeof value === "number" && Number.isFinite(value) && value >= min && value <= max ? value : fallback);
 
-export function drivingLimitsOf(doc: { drivingLimits?: Partial<DrivingLimits> } | null | undefined): DrivingLimits {
+/** The limits in force: 0 hours when the limit is switched off. */
+export function drivingLimitsOf(doc: LimitsDocument | null | undefined): DrivingLimits {
   const d = doc?.drivingLimits ?? {};
-  return { maxHoursPerDay: num(d.maxHoursPerDay, 0, 24, DEFAULTS.maxHoursPerDay), resetAfterOfflineHours: num(d.resetAfterOfflineHours, 1, 24, DEFAULTS.resetAfterOfflineHours) };
+  const on = typeof d.on === "boolean" ? d.on : DEFAULTS.on;
+  return {
+    maxHoursPerDay: on ? num(d.maxHoursPerDay, 0, 24, DEFAULTS.maxHoursPerDay) : 0,
+    resetAfterOfflineHours: num(d.resetAfterOfflineHours, 1, 24, DEFAULTS.resetAfterOfflineHours),
+    blockOnline: typeof d.blockOnline === "boolean" ? d.blockOnline : DEFAULTS.blockOnline,
+  };
 }
 
 export async function drivingLimitsFor(ex: Executor, zoneId: string | undefined): Promise<DrivingLimits> {
   if (!zoneId) return drivingLimitsOf(null);
-  const live = await liveDocument<{ drivingLimits?: Partial<DrivingLimits> }>(ex, "driver_app_config", zoneId);
+  const live = await liveDocument<LimitsDocument>(ex, "driver_app_config", zoneId);
   return drivingLimitsOf(live?.document);
 }
 
@@ -70,6 +79,7 @@ export async function countedSeconds(ex: Executor, driverId: string, from: Date,
  * him: after resetAfterOfflineHours offline in a row the count is already rested (he sees 0, not "Rest until"), and while
  * resting canDriveAt = went offline + resetAfterOfflineHours (before: now + resetAfterOfflineHours on every read, a time
  * that moved away). Without it (online, dispatch) the count is as before and canDriveAt = now + the reset.
+ * v0.18.288: at the limit canDriveAt is there only when the limit blocks (blockOnline); see limitBlocks.
  */
 export async function drivingTimeOf(ex: Executor, driver: { driver_id: string; zone_ids: string[]; driving_since: Date | null; offlineSince?: Date | null }, now: Date): Promise<DrivingTime> {
   const limits = await drivingLimitsFor(ex, driver.zone_ids[0]);
@@ -85,9 +95,12 @@ export async function drivingTimeOf(ex: Executor, driver: { driver_id: string; z
     maxMinutes,
     reached,
     resetAfterOfflineHours: limits.resetAfterOfflineHours,
-    ...(reached ? { canDriveAt: new Date((offlineSince ?? now).getTime() + resetMs).toISOString() } : {}),
+    ...(reached && limits.blockOnline ? { canDriveAt: new Date((offlineSince ?? now).getTime() + resetMs).toISOString() } : {}),
   };
 }
+
+/** v0.18.288: at the limit, and the limit blocks (blockOnline): no going online and no new offers. */
+export const limitBlocks = (time: DrivingTime): boolean => time.reached && time.canDriveAt !== undefined;
 
 /** Going online: the counter starts again after resetAfterOfflineHours offline in a row. Returns the new driving_since. */
 export async function resetOnOnline(ex: Executor, driver: { driver_id: string; zone_ids: string[]; went_offline_at: Date | null; driving_since: Date | null }, now: Date): Promise<Date | null> {
@@ -98,22 +111,25 @@ export async function resetOnOnline(ex: Executor, driver: { driver_id: string; z
   return now;
 }
 
-/** Dispatch: no new offers once the limit is reached. */
+/** Dispatch: no new offers once the limit is reached (not when it only warns). */
 export async function drivingLimitReached(ex: Executor, driverId: string, now: Date): Promise<boolean> {
   const driver = await ex.selectFrom("drivers").select(["driver_id", "zone_ids", "driving_since"]).where("driver_id", "=", driverId).executeTakeFirst();
   if (!driver) return false;
-  return (await drivingTimeOf(ex, driver, now)).reached;
+  return limitBlocks(await drivingTimeOf(ex, driver, now));
 }
 
 /**
  * Job 1 (fix plan R1 d; the per-driver countedSeconds was the top query by time in the stress test): the drivers of
- * `drivers` who reached their driving-time limit, with the very rules of drivingTimeOf, in one query for all of them.
+ * `drivers` whom their driving-time limit blocks (limitBlocks), with the very rules of drivingTimeOf, in one query for all of them.
  */
 export async function driversAtDrivingLimit(ex: Executor, drivers: Array<{ driver_id: string; zone_ids: string[]; driving_since: Date | null }>, now: Date): Promise<Set<string>> {
   if (drivers.length === 0) return new Set();
   const limitOf = new Map<string, DrivingLimits>();
   for (const zoneId of new Set(drivers.map((d) => d.zone_ids[0] ?? ""))) limitOf.set(zoneId, await drivingLimitsFor(ex, zoneId || undefined));
-  const limited = drivers.filter((d) => limitOf.get(d.zone_ids[0] ?? "")!.maxHoursPerDay > 0);
+  const limited = drivers.filter((d) => {
+    const limits = limitOf.get(d.zone_ids[0] ?? "")!;
+    return limits.maxHoursPerDay > 0 && limits.blockOnline;
+  });
   if (limited.length === 0) return new Set();
   const ids = limited.map((d) => d.driver_id);
   const froms = limited.map((d) => new Date(Math.max(now.getTime() - DAY_MS, d.driving_since?.getTime() ?? 0)).toISOString());
