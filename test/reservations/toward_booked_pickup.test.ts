@@ -44,11 +44,13 @@ const book = async () => {
   return made.json().tripId as string;
 };
 /** A booked ride the driver holds: pickup at `place` in `inMin` minutes. */
-const hold = async (place: { lat: number; lng: number }, inMin: number) => {
+const hold = async (place: { lat: number; lng: number }, inMin: number, own: { duration_seconds?: number } = {}) => {
   const tripId = await book();
-  await database.db.updateTable("trips").set({ kind: "scheduled", status: "accepted", driver_id: driver.id, scheduled_at: min(inMin), pickup: JSON.stringify({ ...NORRMALM, ...place }), reservation: JSON.stringify({ mode: "list", held: true, dispatchAt: min(inMin - 15).toISOString() }) }).where("trip_id", "=", tripId).execute();
+  await database.db.updateTable("trips").set({ kind: "scheduled", status: "accepted", driver_id: driver.id, scheduled_at: min(inMin), pickup: JSON.stringify({ ...NORRMALM, ...place }), reservation: JSON.stringify({ mode: "list", held: true, dispatchAt: min(inMin - 15).toISOString() }), ...own }).where("trip_id", "=", tripId).execute();
   await database.db.deleteFrom("timers").execute();
 };
+/** A booked trip of 10 minutes: 30 minutes after its pickup time the overlap rule (trip + spareMin) is over, only the direction could count. */
+const SHORT = { duration_seconds: 600 };
 /** A live ride to the south is searched: the kinds of offer the driver got for it. */
 const offered = async () => {
   const tripId = await book();
@@ -130,6 +132,17 @@ describe("W1-12: toward the booked pickup", () => {
   it("outside the window (90 minutes): offered", async () => {
     await hold(NORTH, 90);
     expect(await offered()).toEqual(["exclusive"]);
+  });
+
+  it("30 minutes past its pickup time and still accepted: it holds no ride back any more, as in the driver app", async () => {
+    await hold(NORTH, -30, SHORT);
+    expect(await offered()).toEqual(["exclusive"]);
+  });
+
+  it("a booked ride past its pickup time does not hide the next one: that one counts", async () => {
+    await hold(SOUTH, -30, SHORT);
+    await hold(NORTH, 40);
+    expect(await offered()).toEqual([]);
   });
 
   it("no booked ride: offered", async () => {
