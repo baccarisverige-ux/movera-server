@@ -212,13 +212,13 @@ describe("Fable W1/W2/W4 (step 6 GO conditions)", () => {
     }
   });
 
-  it("W4: a dearer route on a wallet ride without a row: 402 wallet_no_higher_price, no extra hold; with a row: as before", async () => {
+  it("W4: a dearer route on a wallet ride without a row: 402 wallet_no_higher_price, no extra hold; with a row the same: only a new approval in the sheet is held (owner 2026-12-25)", async () => {
     const FAR = { address: "Bromma", lat: 59.3544, lng: 17.9415 };
-    const change = async (tripId: string) => {
+    const change = async (tripId: string, more: Json = {}) => {
       const v = (await rider.get(`/trips/${tripId}`)).body["version"];
       const quote = await rider.post(`/trips/${tripId}/route-quote`, { expectedVersion: v, dropoff: FAR, stops: [] });
       expect(quote.status, JSON.stringify(quote.body)).toBe(201);
-      return rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, routeQuoteId: quote.body["routeQuoteId"] });
+      return rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, routeQuoteId: quote.body["routeQuoteId"], ...more });
     };
     const booked = await book("apple_pay", "pm_apple_pay_w4", { walletAgreement: WA() });
     expect(booked.status, JSON.stringify(booked.body)).toBe(201);
@@ -230,7 +230,9 @@ describe("Fable W1/W2/W4 (step 6 GO conditions)", () => {
     expect(holds()).toBe(before);
     expect(await db().selectFrom("trip_card_holds").select("payment_intent_id").where("trip_id", "=", tripId).execute()).toEqual([]);
     await db().insertInto("wallet_agreements").values({ rider_id: rider.id, wallet_type: "apple_pay", text_version: 1, text_hash: "d".repeat(64), language: "sv", accepted_at: sim.clock.now, last_accepted_at: sim.clock.now, first_trip_id: null }).execute();
-    const ok = await change(tripId);
+    const saved = await change(tripId);
+    expect([saved.status, saved.body["reason"], holds()]).toEqual([402, "wallet_no_higher_price", before]);
+    const ok = await change(tripId, { walletPaymentMethodId: "pm_apple_pay_w4_new" });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(holds()).toBe(before + 1);
   });

@@ -246,18 +246,21 @@ describe("a raised offer by app version", () => {
 describe("an Apple Pay ride, the agreement asked", () => {
   beforeAll(() => setWalletAgreementRequired(true));
   afterAll(() => setWalletAgreementRequired(null));
-  it("with her saved agreement: the rest is held on that Apple Pay, also after a bank check", async () => {
+  it("with her saved agreement: a new approval is still needed (owner 2026-12-25); the rest is held on it, also after a bank check", async () => {
     const { id, price } = await booked("apple_pay");
     const inc = Math.floor(price * 0.8);
+    const no = await raise(id, inc);
+    expect([no.status, no.body["reason"], fake.ops("hold")]).toEqual([402, "wallet_no_higher_price", []]);
+    const approved = async () => sim.request("POST", `/trips/${id}/raise-price`, rider.token, { increase: sek(inc), expectedVersion: (await rider.trip(id))["version"], walletPaymentMethodId: "pm_apple_raise_new" }, { headers: { "x-contract-version": "0.18.245" } });
     fake.state.holdStatus = "requires_action";
-    const ask = await raise(id, inc);
+    const ask = await approved();
     expect([ask.status, ask.body["reason"]]).toEqual([402, "payment_action_required"]);
     const pi = String((ask.body["details"] as string[])[0]).replace("paymentIntentId:", "");
     fake.state.holdStatus = "requires_capture";
     fake.holds.find((h) => h.id === pi)!.status = "requires_capture";
-    const res = await raise(id, inc);
+    const res = await approved();
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(fake.ops("hold").map((h) => [h["amountMinor"], h["paymentMethodId"], h["offSession"] ?? false])).toEqual([[wanted(price, inc), "pm_apple_raise", false]]);
+    expect(fake.ops("hold").map((h) => [h["amountMinor"], h["paymentMethodId"], h["offSession"] ?? false])).toEqual([[wanted(price, inc), "pm_apple_raise_new", false]]);
     expect((await extras(id)).map((x) => [x.payment_intent_id, x.status])).toEqual([[pi, "held"]]);
   });
   it("without one: its own word, for a raise and for a route change", async () => {

@@ -2,6 +2,7 @@ import type { Db, Executor, Trx } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
 import { ApiError } from "../http/errors.js";
 import { sql } from "kysely";
+import { z } from "zod";
 import { readOwnTrip } from "../trips/commands.js";
 import { claimOp, recordOp } from "./cardOps.js";
 import { holdAmountOf, isCardMethod } from "./cardZone.js";
@@ -9,8 +10,8 @@ import { cardPays } from "./cardPays.js";
 import { cancelHoldQuietly, cancelLogged, cardFlows, customerOf, declined, HOLD_LIFETIME_MS, holdPercentOf } from "./rideCard.js";
 import { CardDeclined, chargeable, StripeRefused, type CardIntent, type StoredIntent } from "./stripe.js";
 import "./cardSchema.js";
-import { recordCardFailure } from "./cardLimits.js";
-import { tripWalletOffSessionAllowed } from "./walletAgreement.js";
+import { cardAttempt, checkWalletPaymentMethod, recordCardFailure } from "./cardLimits.js";
+import { isWalletMethod } from "./walletAgreement.js";
 
 /**
  * Owner rule 2026-12-14 (contract.json#cardPayments.routeChangeHold): on a card ride whose card is held, a stop or new
@@ -26,7 +27,15 @@ import { tripWalletOffSessionAllowed } from "./walletAgreement.js";
  * Payment audit 2b (Fable 1, 2026-12-22): a raised offer uses the same step (prepareRaiseHold, trips/service.ts raisePrice;
  * key ride_hold_extra:<trip>:raise:<new price>). A refused or cancelled hold is noted, and the next try of the same price
  * sends a new key (:1, :2 …), because Stripe repeats its first answer on an old one (finding 13).
+ * Owner 2026-12-25: every change here is the RIDER's own (route, raised offer, booked change). On an Apple Pay / Google Pay
+ * ride she approves it in the wallet's sheet: the request brings the sheet's new payment method (walletPaymentMethodId) and
+ * the missing part is held on THAT one; without it 402 wallet_no_higher_price and nothing is asked at Stripe. Apple Pay's
+ * terms forbid confirming a saved method while the customer is in the app (docs.stripe.com/apple-pay/apple-pay-recurring).
+ * The ride keeps its first hold and its own payment method.
  */
+/** The wallet sheet's new payment method on the rider's dearer change (contract: walletPaymentMethodId). */
+export const WalletPaymentMethodId = z.string().regex(/^pm_[A-Za-z0-9_]{1,250}$/).optional();
+
 export type PreparedExtra = { intentId: string; amountMinor: number; holdEnd: Date; /** L-TWO-HOLDS: asked while the ride had no hold of its own. */ bare?: boolean };
 
 /** The new price of a route change: its total and its fare lines (Movera's discount line stays on them). */
@@ -54,13 +63,13 @@ export async function neededExtra(ex: Executor, trip: TripRow, price: NewPrice, 
  * repeats PATCH with paymentIntentId, which is adopted only when it is this rider's, this trip's and this route quote's
  * held extra hold covering the amount (else 402 payment_declined). A check never finished is cancelled by the orphan sweep.
  */
-export async function prepareExtraHold(db: Db, riderId: string, tripId: string, routeQuoteId: string, now: Date, paymentIntentId?: string): Promise<PreparedExtra | null> {
+export async function prepareExtraHold(db: Db, riderId: string, tripId: string, routeQuoteId: string, now: Date, paymentIntentId?: string, walletPaymentMethodId?: string): Promise<PreparedExtra | null> {
   const trip = await readOwnTrip(db, tripId, { actor: "rider", subjectId: riderId });
   const quote = await db.selectFrom("route_quotes").select(["total_minor", "fare_lines", "used_at"]).where("route_quote_id", "=", routeQuoteId).where("trip_id", "=", tripId).executeTakeFirst();
   if (!quote || quote.used_at !== null) return null; // the transaction gives the answer
   const amount = await neededExtra(db, trip, quote, now);
   if (amount <= 0) return null;
-  return placeExtra(db, trip, amount, { key: `ride_hold_extra:${trip.trip_id}:${routeQuoteId}`, meta: { routeQuoteId } }, now, (card) => (paymentIntentId ? adoptExtraHold(db, card, trip, routeQuoteId, amount, paymentIntentId, now) : null));
+  return placeExtra(db, trip, amount, { key: `ride_hold_extra:${trip.trip_id}:${routeQuoteId}`, meta: { routeQuoteId }, approved: walletPaymentMethodId }, now, (card, pmId) => (paymentIntentId ? adoptExtraHold(db, card, trip, routeQuoteId, amount, { paymentIntentId, pmId }, now) : null));
 }
 
 /**
@@ -68,7 +77,7 @@ export async function prepareExtraHold(db: Db, riderId: string, tripId: string, 
  * the bank's check, with no new field: the ride's own waiting hold for that new price is found here. A waiting hold for
  * another new price is cancelled.
  */
-export async function prepareRaiseHold(db: Db, trip: TripRow, fareMinor: number, fareLines: unknown, now: Date): Promise<PreparedExtra | null> {
+export async function prepareRaiseHold(db: Db, trip: TripRow, fareMinor: number, fareLines: unknown, now: Date, walletPaymentMethodId?: string): Promise<PreparedExtra | null> {
   const family = `ride_hold_extra:${trip.trip_id}:raise:`;
   const key = `${family}${fareMinor}`;
   const card = cardFlows();
@@ -81,7 +90,7 @@ export async function prepareRaiseHold(db: Db, trip: TripRow, fareMinor: number,
     }
   }
   const amount = await neededExtra(db, trip, { total_minor: fareMinor, fare_lines: fareLines }, now);
-  return amount > 0 ? placeExtra(db, trip, amount, { key, meta: { raiseTo: String(fareMinor) } }, now) : null;
+  return amount > 0 ? placeExtra(db, trip, amount, { key, meta: { raiseTo: String(fareMinor) }, approved: walletPaymentMethodId }, now) : null;
 }
 
 /**
@@ -89,9 +98,9 @@ export async function prepareRaiseHold(db: Db, trip: TripRow, fareMinor: number,
  * ride_hold_extra:<trip>:reschedule:<quoteId>; the same change sent again after the bank's check finds its own waiting hold.
  * A change that is not dearer for the card asks nothing, also when the first hold has run out (renewHold's work).
  */
-export async function prepareBookedChangeHold(db: Db, trip: TripRow, quoteId: string, price: NewPrice, now: Date): Promise<PreparedExtra | null> {
+export async function prepareBookedChangeHold(db: Db, trip: TripRow, quoteId: string, price: NewPrice, now: Date, walletPaymentMethodId?: string): Promise<PreparedExtra | null> {
   const amount = dearerForCard(trip, price) ? await neededExtra(db, trip, price, now) : 0;
-  return amount > 0 ? placeExtra(db, trip, amount, { key: `ride_hold_extra:${trip.trip_id}:${BOOKED_CHANGE}${quoteId}`, meta: { quoteId } }, now) : null;
+  return amount > 0 ? placeExtra(db, trip, amount, { key: `ride_hold_extra:${trip.trip_id}:${BOOKED_CHANGE}${quoteId}`, meta: { quoteId }, approved: walletPaymentMethodId }, now) : null;
 }
 const BOOKED_CHANGE = "reschedule:";
 const dearerForCard = (trip: TripRow, price: NewPrice): boolean => cardPays({ fare_minor: price.total_minor, wallet_applied_minor: trip.wallet_applied_minor, fare_lines: price.fare_lines }) > cardPays(trip);
@@ -110,8 +119,8 @@ export async function bookedChangeHold(trx: Trx, trip: TripRow, changed: TripRow
 
 type Card = NonNullable<ReturnType<typeof cardFlows>>;
 /**
- * Auditor 2026-12-22, Fable 1: an Apple Pay / Google Pay ride with no saved agreement cannot hold more than its sheet
- * allowed. Its own word (no bank was asked, so nothing is counted), for a raised offer and a dearer route change alike.
+ * Auditor 2026-12-22, Fable 1; owner 2026-12-25: an Apple Pay / Google Pay ride cannot hold more than its sheet allowed
+ * without a new approval. Its own word (no bank was asked, so nothing is counted), for each of the rider's dearer changes.
  */
 export const NO_HIGHER_PRICE = "wallet_no_higher_price";
 const noHigherPrice = (method: string | null) =>
@@ -119,51 +128,64 @@ const noHigherPrice = (method: string | null) =>
 const bankAsks = (intentId: string) => new ApiError("conflict", "Your bank asks you to confirm this payment.", { reason: "payment_action_required", httpStatus: 402, details: [`paymentIntentId:${intentId}`] });
 
 /** The ONE extra-hold step: a hold already waiting for this very price is used, else a new one is asked. */
-async function placeExtra(db: Db, trip: TripRow, amount: number, ask: { key: string; meta: Record<string, string> }, now: Date, named: (card: Card) => Promise<PreparedExtra> | null = () => null): Promise<PreparedExtra> {
+async function placeExtra(db: Db, trip: TripRow, amount: number, ask: { key: string; meta: Record<string, string>; /** walletPaymentMethodId, used on a wallet ride only. */ approved: string | undefined }, now: Date, named: (card: Card, pmId: string) => Promise<PreparedExtra> | null = () => null): Promise<PreparedExtra> {
   const card = cardFlows();
   if (!card) throw new ApiError("unavailable", "Card payment is not available now.", { reason: "payments_unavailable" });
-  if (!trip.payment_method_id) throw declined();
+  const wallet = isWalletMethod(trip.payment_method) ? trip.payment_method : null;
+  const pmId = wallet ? ask.approved : trip.payment_method_id;
+  if (wallet && !pmId) throw noHigherPrice(wallet);
+  if (!pmId) throw declined();
   const customerId = await customerOf(db, card, trip.rider_id, now);
-  const adopted = named(card);
+  const adopted = named(card, pmId);
   if (adopted) return adopted;
-  if (!(await tripWalletOffSessionAllowed(db, trip.trip_id))) throw noHigherPrice(trip.payment_method); // v0.18.226 P1 step 6 (walletAgreement.offSession)
   // The tries of this price before: each refused or cancelled one used up its key.
   const tried = await db.selectFrom("card_ops").select(["op_key", "status", "stripe_id"]).where("ref_id", "=", trip.trip_id).where("kind", "=", "hold_extra").where((eb) => eb.or([eb("op_key", "=", ask.key), sql<boolean>`starts_with(op_key, ${`${ask.key}:`})`])).execute();
   let used = tried.filter((t) => t.status === "declined").length;
   const waiting = tried.find((t) => t.status === "pending" && t.stripe_id !== null);
   if (waiting) {
-    const found = await waitingHold(db, card, trip, amount, { key: waiting.op_key, id: waiting.stripe_id! }, now);
+    const found = await waitingHold(db, card, trip, amount, { key: waiting.op_key, id: waiting.stripe_id!, pmId }, now);
     if (found) return found;
     used += 1;
   }
-  const key = used > 0 ? `${ask.key}:${used}` : ask.key;
-  await claimOp(db, { key, kind: "hold_extra", ref: trip.trip_id, payload: { amountMinor: amount } }, now);
-  // v0.18.226 (contract.json#cardPayments.cardTestingLimits): a refused extra hold is one refused card attempt; not on a
-  // ride whose card is already held (Fable 1, 2026-12-22): that card has proved itself.
+  // Stripe refuses one key for two payment methods: a wallet's key names the approval it was asked for.
+  const key = wallet ? `${ask.key}:${used}:${pmId}` : used > 0 ? `${ask.key}:${used}` : ask.key;
   const proven = trip.card_state !== null && trip.payment_intent_id !== null;
-  const refused = async (id: string | null) => {
-    await recordOp(db, key, id ? { id, ok: false } : null, now);
-    if (!proven) await recordCardFailure(db, trip.rider_id, "route_change", now);
-    return declined();
+  const place = async (): Promise<PreparedExtra> => {
+    await claimOp(db, { key, kind: "hold_extra", ref: trip.trip_id, payload: { amountMinor: amount } }, now);
+    const refused = async (id: string | null) => {
+      await recordOp(db, key, id ? { id, ok: false } : null, now);
+      // v0.18.226 (contract.json#cardPayments.cardTestingLimits): a refused extra hold is one refused card attempt; not on a
+      // ride whose card is already held (Fable 1, 2026-12-22): that card has proved itself. A wallet's new method has not:
+      // cardAttempt below counts it.
+      if (!proven && !wallet) await recordCardFailure(db, trip.rider_id, "route_change", now);
+      return declined();
+    };
+    let intent: CardIntent;
+    try {
+      intent = await card.hold({ amountMinor: amount, currency: trip.currency, customerId, paymentMethodId: pmId, metadata: { purpose: "ride_fare_extra", tripId: trip.trip_id, riderId: trip.rider_id, ...ask.meta, op: key, ...(proven ? {} : { noHoldBefore: "true" }) }, idempotencyKey: key });
+    } catch (e) {
+      // As at booking (rideCard.ts): Stripe refusing the wallet's method itself (HTTP 400) is a refusal for the rider.
+      if (e instanceof CardDeclined || (wallet && e instanceof StripeRefused)) throw await refused(null);
+      throw e;
+    }
+    if (intent.status === "requires_action") {
+      // Fable security M3: kept open for the app to finish (never cancelled here); only the id is named, never the secret.
+      await db.updateTable("card_ops").set({ stripe_id: intent.id }).where("op_key", "=", key).where("status", "=", "pending").execute();
+      throw bankAsks(intent.id);
+    }
+    if (intent.status !== "requires_capture") {
+      await cancelLogged(card, intent.id);
+      throw await refused(intent.id);
+    }
+    await recordOp(db, key, { id: intent.id, ok: true }, now);
+    return { intentId: intent.id, amountMinor: amount, holdEnd: intent.captureBefore ?? new Date(now.getTime() + HOLD_LIFETIME_MS), bare: !proven };
   };
-  let intent: CardIntent;
-  try {
-    intent = await card.hold({ amountMinor: amount, currency: trip.currency, customerId, paymentMethodId: trip.payment_method_id, metadata: { purpose: "ride_fare_extra", tripId: trip.trip_id, riderId: trip.rider_id, ...ask.meta, op: key, ...(proven ? {} : { noHoldBefore: "true" }) }, idempotencyKey: key });
-  } catch (e) {
-    if (e instanceof CardDeclined) throw await refused(null);
-    throw e;
-  }
-  if (intent.status === "requires_action") {
-    // Fable security M3: kept open for the app to finish (never cancelled here); only the id is named, never the secret.
-    await db.updateTable("card_ops").set({ stripe_id: intent.id }).where("op_key", "=", key).where("status", "=", "pending").execute();
-    throw bankAsks(intent.id);
-  }
-  if (intent.status !== "requires_capture") {
-    await cancelLogged(card, intent.id);
-    throw await refused(intent.id);
-  }
-  await recordOp(db, key, { id: intent.id, ok: true }, now);
-  return { intentId: intent.id, amountMinor: amount, holdEnd: intent.captureBefore ?? new Date(now.getTime() + HOLD_LIFETIME_MS), bare: !proven };
+  if (!wallet) return place();
+  // walletBinding and cardTestingLimits: a payment method new to the server, checked and limited as at a booking or a switch.
+  return cardAttempt(db, trip.rider_id, "route_change", now, true, async (ctx) => {
+    await checkWalletPaymentMethod(card, { method: wallet, paymentMethodId: pmId, customerId }, ctx);
+    return place();
+  });
 }
 
 /**
@@ -173,7 +195,7 @@ async function placeExtra(db: Db, trip: TripRow, amount: number, ask: { key: str
 const askedBare = (held: StoredIntent): boolean => (held.metadata as Record<string, string> | undefined)?.["noHoldBefore"] === "true";
 
 /** The hold the bank wanted to check: used when the check is done, asked again while it is open; null = it cannot be used any more. */
-async function waitingHold(db: Db, card: Card, trip: TripRow, amount: number, op: { key: string; id: string }, now: Date): Promise<PreparedExtra | null> {
+async function waitingHold(db: Db, card: Card, trip: TripRow, amount: number, op: { key: string; id: string; /** The method this change is asked on now. */ pmId: string }, now: Date): Promise<PreparedExtra | null> {
   let held: StoredIntent;
   try {
     held = await card.retrieveIntent(op.id);
@@ -185,7 +207,7 @@ async function waitingHold(db: Db, card: Card, trip: TripRow, amount: number, op
     }
     throw new ApiError("unavailable", "Card payment is not available now.", { reason: "payments_unavailable" });
   }
-  const fits = held.amountMinor >= amount && held.currency === trip.currency && held.paymentMethodId === trip.payment_method_id;
+  const fits = held.amountMinor >= amount && held.currency === trip.currency && held.paymentMethodId === op.pmId;
   if (fits && held.status === "requires_action") throw bankAsks(held.id);
   if (fits && held.status === "requires_capture") {
     await recordOp(db, op.key, { id: held.id, ok: true }, now);
@@ -200,7 +222,7 @@ async function waitingHold(db: Db, card: Card, trip: TripRow, amount: number, op
 }
 
 /** The repeat after a finished bank check: the named hold must be exactly this change's (Fable security M3). */
-async function adoptExtraHold(db: Db, card: Card, trip: TripRow, routeQuoteId: string, amount: number, paymentIntentId: string, now: Date): Promise<PreparedExtra> {
+async function adoptExtraHold(db: Db, card: Card, trip: TripRow, routeQuoteId: string, amount: number, check: { paymentIntentId: string; pmId: string }, now: Date): Promise<PreparedExtra> {
   // v0.18.226: every refused adoption is one refused card attempt (cardTestingLimits, source adopt).
   const refuse = async () => {
     await recordCardFailure(db, trip.rider_id, "adopt", now);
@@ -208,7 +230,7 @@ async function adoptExtraHold(db: Db, card: Card, trip: TripRow, routeQuoteId: s
   };
   let held: StoredIntent;
   try {
-    held = await card.retrieveIntent(paymentIntentId);
+    held = await card.retrieveIntent(check.paymentIntentId);
   } catch (e) {
     // Stripe does not know it: refused like any wrong id. No answer from Stripe: nobody's refusal, tried again.
     if (e instanceof StripeRefused) throw await refuse();
@@ -217,8 +239,8 @@ async function adoptExtraHold(db: Db, card: Card, trip: TripRow, routeQuoteId: s
   const m = held.metadata;
   if (m["purpose"] !== "ride_fare_extra" || m["tripId"] !== trip.trip_id || m["riderId"] !== trip.rider_id || m["routeQuoteId"] !== routeQuoteId) throw await refuse();
   if (held.status !== "requires_capture" || held.amountMinor < amount || held.currency !== trip.currency) throw await refuse();
-  // v0.18.226 walletBinding: the extra hold is on the ride's own payment method.
-  if (held.paymentMethodId !== trip.payment_method_id) throw await refuse();
+  // v0.18.226 walletBinding: the extra hold is on the ride's own payment method; on a wallet ride on the approval sent.
+  if (held.paymentMethodId !== check.pmId) throw await refuse();
   if (await db.selectFrom("trip_card_holds").select("payment_intent_id").where("payment_intent_id", "=", held.id).executeTakeFirst()) throw await refuse();
   const key = held.metadata["op"] ?? `ride_hold_extra:${trip.trip_id}:${routeQuoteId}`;
   await recordOp(db, key, { id: held.id, ok: true }, now);
