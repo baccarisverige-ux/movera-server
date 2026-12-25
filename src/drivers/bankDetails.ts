@@ -77,7 +77,7 @@ async function mayTypeBank(ex: Executor, driverId: string, sessionId: string, no
   if ((await contactChanges(ex, driverId, now)).length > 0) throw conflict("Your phone number or e-mail address was changed recently. Try again later.", RECENT_CHANGE);
 }
 
-/** The holder's name is the driver's own, or the company owner's (today only the owner of a company comes this far). */
+/** The holder's name is the driver's own, or the company owner's (ownerOpen.q18 A: only the owner of a company comes this far, compared with their own name). */
 async function checkHolder(ex: Executor, driverId: string, holderName: string): Promise<void> {
   const person = await payeeOf(ex, driverId);
   if (sameHolder(person.first, person.last, holderName)) return;
@@ -88,10 +88,10 @@ async function payeeOf(ex: Executor, driverId: string): Promise<{ whose: "own" |
     .selectFrom("drivers as d")
     .leftJoin("fleets as f", "f.fleet_id", "d.fleet_id")
     .leftJoin("drivers as o", "o.driver_id", "f.owner_driver_id")
-    .select(["d.fleet_id", "d.first_name", "d.last_name", "o.first_name as owner_first", "o.last_name as owner_last"])
+    .select(["d.fleet_id", "f.owner_driver_id", "d.first_name", "d.last_name", "o.first_name as owner_first", "o.last_name as owner_last"])
     .where("d.driver_id", "=", driverId)
     .executeTakeFirstOrThrow();
-  return row.fleet_id === null ? { whose: "own", first: row.first_name, last: row.last_name } : { whose: "company", first: row.owner_first ?? "", last: row.owner_last ?? "" };
+  return row.fleet_id === null || row.owner_driver_id === driverId ? { whose: "own", first: row.first_name, last: row.last_name } : { whose: "company", first: row.owner_first ?? "", last: row.owner_last ?? "" };
 }
 
 /** Is money of the driver waiting: a payout above 0 not paid yet, or earnings Movera still owes (contract hold, first add)? */
