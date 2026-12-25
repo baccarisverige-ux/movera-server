@@ -141,6 +141,26 @@ async function itemsOf(ex: Executor, payoutId: string, cap: number, now: Date): 
   });
 }
 
+type PlanInput = { payoutId: string; driverId: string; zoneId: string | null; currency: string; accountId: string; gross: number; periodStart: Date };
+
+/**
+ * What the transfer of one payout is: the plan an earlier run stored (reused as it is), else a new one. The ONE place that
+ * works it out: the claim sends it, and the balance check before the run (plannedOf) adds the same plans up. `nettedBefore`
+ * = older owes already taken off by the driver's earlier payouts of the same run that are not recorded yet (the check only;
+ * in the run itself they are recorded, so olderOwes no longer counts them).
+ */
+async function planOf(ex: Executor, p: PlanInput, now: Date, nettedBefore = 0): Promise<{ plan: TransferPlan; stored: boolean; sent: boolean }> {
+  const before = await ex.selectFrom("card_ops").select(["payload", "status"]).where("op_key", "=", `card_payout:${p.payoutId}`).executeTakeFirst();
+  if (before?.payload) return { plan: before.payload as TransferPlan, stored: true, sent: before.status === "done" };
+  const { gross } = p;
+  // Fable 2026-12-14 (4): the payout already has this period's cash taken off; only OLDER owes (negative payouts of
+  // earlier periods still pending) are taken from it, recorded as "Driver paid Movera". Never the current period twice.
+  const netted = Math.min(Math.max(0, (await olderOwes(ex, p.driverId, p.currency, p.periodStart)) - nettedBefore), gross);
+  const items = await itemsOf(ex, p.payoutId, gross - netted, now);
+  const heldOut = items.filter((i) => i.held).reduce((sum, i) => sum + i.amountMinor, 0);
+  return { plan: { payoutId: p.payoutId, driverId: p.driverId, zoneId: p.zoneId, currency: p.currency, accountId: p.accountId, gross, netted, amount: gross - netted - heldOut, items }, stored: false, sent: false };
+}
+
 /**
  * Claim (one short transaction, driver then payout locked): the payout is still pending and untransferred; the plan
  * (netted older owes, held-out rides, the amount) is written once as the card_ops row of key card_payout:<payout>.
@@ -161,22 +181,14 @@ async function claimTransfer(db: Db, driverId: string, payoutId: string, skipCur
     if (!payout || payout.status !== "pending" || Number(payout.amount_minor) <= 0 || skipCurrencies.has(payout.currency)) return null;
     if (await trx.selectFrom("card_transfers").select("payout_id").where("payout_id", "=", payoutId).executeTakeFirst()) return null;
     const key = `card_payout:${payoutId}`;
-    const before = await trx.selectFrom("card_ops").select("payload").where("op_key", "=", key).executeTakeFirst();
     const stopped = await isCompanySendStopped(trx, payoutId);
-    if (before?.payload) {
-      const plan = before.payload as TransferPlan;
+    const { plan, stored } = await planOf(trx, { payoutId, driverId, zoneId: payout.zone_id ?? driver.zone_ids[0] ?? null, currency: payout.currency, accountId: account.account_id, gross: Number(payout.amount_minor), periodStart: payout.period_start }, now);
+    if (stored) {
       if (stopped) return plan.amount > 0 ? { plan, stopped } : null;
       await forgetNotSent(trx, key);
       return { plan, stopped };
     }
     if (stopped) return null;
-    const gross = Number(payout.amount_minor);
-    // Fable 2026-12-14 (4): the payout already has this period's cash taken off; only OLDER owes (negative payouts of
-    // earlier periods still pending) are taken from it, recorded as "Driver paid Movera". Never the current period twice.
-    const netted = Math.min(await olderOwes(trx, driverId, payout.currency, payout.period_start), gross);
-    const items = await itemsOf(trx, payoutId, gross - netted, now);
-    const heldOut = items.filter((i) => i.held).reduce((sum, i) => sum + i.amountMinor, 0);
-    const plan: TransferPlan = { payoutId, driverId, zoneId: payout.zone_id ?? driver.zone_ids[0] ?? null, currency: payout.currency, accountId: account.account_id, gross, netted, amount: gross - netted - heldOut, items };
     await trx.insertInto("card_ops").values({ op_key: key, kind: "transfer", ref_id: payoutId, status: "pending", stripe_id: null, result: null, payload: JSON.stringify(plan), created_at: now, done_at: null }).onConflict((oc) => oc.column("op_key").doNothing()).execute();
     return { plan, stopped };
   });
@@ -341,44 +353,85 @@ export async function transferRun(db: Db, now: Date, limit = 50): Promise<number
   return sent;
 }
 
+/**
+ * The payouts a transfer run may work on: pending, above 0, not transferred yet, of a driver with an active account, no
+ * manual hold and no bank change pause (driverPayable's rule).
+ */
+const payable = (db: Db, now: Date) =>
+  db
+    .selectFrom("driver_payout_accounts as a")
+    .innerJoin("payouts as p", "p.driver_id", "a.driver_id")
+    .innerJoin("drivers as d", "d.driver_id", "a.driver_id")
+    .where("a.status", "=", "active")
+    .where("p.status", "=", "pending")
+    .where("p.amount_minor", ">", "0")
+    .where("d.payout_hold_at", "is", null)
+    .where(noBankHoldSql(sql.ref("a.driver_id"), now))
+    .where(({ not, exists, selectFrom }) => not(exists(selectFrom("card_transfers").select("card_transfers.payout_id").whereRef("card_transfers.payout_id", "=", "p.payout_id"))))
+    // Company stop: a company's payout is in the run only for a transfer that may already be at Stripe (to record it).
+    .where(sql<boolean>`(NOT ${companySendStopSql(sql.ref("p.payout_id"))} OR ${maybeSentSql(sql`'card_payout:' || p.payout_id`)})`);
+
+type PayablePayout = { payout_id: string; driver_id: string; account_id: string; zone_id: string | null; currency: string; amount_minor: string; period_start: Date; stopped: boolean };
+
+/** Every payable payout by currency, each driver's in the order the run sends them (pendingPayouts). */
+async function payablePayouts(db: Db, now: Date): Promise<Map<string, PayablePayout[]>> {
+  const rows = await payable(db, now)
+    .select(["p.payout_id", "p.driver_id", "a.account_id", "p.zone_id", "p.currency", "p.amount_minor", "p.period_start", companySendStopSql(sql.ref("p.payout_id")).as("stopped")])
+    .orderBy("p.driver_id")
+    .orderBy("p.period_start")
+    .execute();
+  const by = new Map<string, PayablePayout[]>();
+  for (const r of rows) {
+    const list = by.get(r.currency);
+    if (list) list.push(r);
+    else by.set(r.currency, [r]);
+  }
+  return by;
+}
+
+/** M22: the sum the run would really send of these payouts of ONE currency: the plans themselves (planOf), added up. */
+async function plannedOf(db: Db, rows: readonly PayablePayout[], now: Date): Promise<number> {
+  let sum = 0;
+  let driverId = "";
+  let netted = 0;
+  for (const r of rows) {
+    if (r.driver_id !== driverId) [driverId, netted] = [r.driver_id, 0];
+    const { plan, sent } = await planOf(db, { payoutId: r.payout_id, driverId, zoneId: r.zone_id, currency: r.currency, accountId: r.account_id, gross: Number(r.amount_minor), periodStart: r.period_start }, now, netted);
+    netted += plan.netted;
+    // A company's payout is only recorded, never sent; one Stripe already made has left the balance.
+    if (!r.stopped && !sent) sum += plan.amount;
+  }
+  return sum;
+}
+
 /** transferRun's work; the caller holds CARD_JOB_LOCK. */
 export async function transferRunLocked(db: Db, now: Date, limit = 50): Promise<number> {
   const card = cardFlows();
   if (!card) return 0;
-  const drivers = await db
-    .selectFrom("driver_payout_accounts as a")
-    .innerJoin("payouts as p", "p.driver_id", "a.driver_id")
-    .select("a.driver_id")
-    .distinct()
-    .where("a.status", "=", "active")
-    .where("p.status", "=", "pending")
-    .where("p.amount_minor", ">", "0")
-    .where(notBackedOff(sql<string>`'driver:' || a.driver_id`, now))
-    // Company stop: a company's payout is in the run only for a transfer that may already be at Stripe (to record it).
-    .where(sql<boolean>`(NOT ${companySendStopSql(sql.ref("p.payout_id"))} OR ${maybeSentSql(sql`'card_payout:' || p.payout_id`)})`)
-    .limit(limit)
-    .execute();
   // Fable security 10: the platform balance must cover the planned transfers of each currency; if not, an alert for the
   // admin and that currency waits for the next run (never a half run).
-  const planned = await db
-    .selectFrom("payouts as p")
-    .innerJoin("driver_payout_accounts as a", "a.driver_id", "p.driver_id")
-    .select(["p.currency", sql<string>`sum(p.amount_minor)`.as("sum")])
-    .where("a.status", "=", "active")
-    .where("p.status", "=", "pending")
-    .where("p.amount_minor", ">", "0")
-    .where(({ not, exists, selectFrom }) => not(exists(selectFrom("card_transfers").select("card_transfers.payout_id").whereRef("card_transfers.payout_id", "=", "p.payout_id"))))
-    .where(sql<boolean>`NOT ${companySendStopSql(sql.ref("p.payout_id"))}`)
-    .groupBy("p.currency")
-    .execute();
   const short = new Set<string>();
-  for (const row of planned) {
-    const available = await card.availableBalance(row.currency);
-    if (available < Number(row.sum)) {
-      short.add(row.currency);
-      await alertOnce(db, `low_balance:${row.currency}:${now.toISOString().slice(0, 10)}`, { title: "Stripe balance is below the planned driver card payouts", detail: `${row.currency}: available ${available}, planned ${row.sum}` }, now);
+  for (const [currency, rows] of await payablePayouts(db, now)) {
+    const available = await card.availableBalance(currency);
+    // A transfer is never above its payout, so a balance that covers the full payouts covers the plans: nothing to work out.
+    if (available >= rows.reduce((sum, r) => sum + (r.stopped ? 0 : Number(r.amount_minor)), 0)) continue;
+    const planned = await plannedOf(db, rows, now);
+    if (available < planned) {
+      short.add(currency);
+      await alertOnce(db, `low_balance:${currency}:${now.toISOString().slice(0, 10)}`, { title: "Stripe balance is below the planned driver card payouts", detail: `${currency}: available ${available}, planned ${planned}` }, now);
     }
   }
+  // M23: only drivers who can be paid now take a place (no hold, no bank change pause, no currency that waits), the oldest
+  // pending payout first; the claim checks the holds again under the driver's lock.
+  let due = payable(db, now)
+    .select("a.driver_id")
+    .where(notBackedOff(sql<string>`'driver:' || a.driver_id`, now))
+    .groupBy("a.driver_id")
+    .orderBy(sql`min(p.period_start)`)
+    .orderBy("a.driver_id")
+    .limit(limit);
+  if (short.size > 0) due = due.where("p.currency", "not in", [...short]);
+  const drivers = await due.execute();
   let sent = 0;
   for (const d of drivers) {
     try {
