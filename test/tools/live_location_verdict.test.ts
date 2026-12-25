@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { liveSends, verdict, type LoadReport } from "../../tools/loadtest/liveLocationVerdict.mjs";
 
+const row = (problems: string[] = []) => ({ visits: 1, due: 5, sent: 5, calls: 5, edge: 0, problems });
 const report = (o: Partial<LoadReport> = {}, sends = 0): LoadReport => ({
   pass: true,
   states: { "rider.waiting": { endpoints: { "PUT /trips/{id}/live-location (rider)": { count: sends }, "GET /x": { count: 999 } } } },
@@ -8,6 +9,7 @@ const report = (o: Partial<LoadReport> = {}, sends = 0): LoadReport => ({
   errors: {},
   toolLagMs: { p95: 5 },
   latencyFromPlannedMs: { p95: 40 },
+  timers: { "rider x": row() },
   extra: {},
   ...o,
 });
@@ -23,6 +25,11 @@ describe("live location load test: the verdict", () => {
   it("a position refused because the rider just got in is not a fault", () => {
     expect(verdict(off, on({ errors: { "rider PUT /trips/{id}/live-location (rider) → 409 live_location_not_active": 9 } })).pass).toBe(true);
   });
+  it("shows the old check (one even rate) without judging by it", () => {
+    const v = verdict(off, on({ pass: false }));
+    expect(v.pass).toBe(true);
+    expect(v.shown.oldCallCountCheck).toEqual({ off: true, on: false });
+  });
   it("shows refusals for too many requests, also when it passes", () => {
     const key = "rider GET /rider/nearby-vehicles (choose) → 429 too_many_requests Too many requests.";
     const v = verdict(off, on({ errors: { [key]: 7, "driver POST /offers/{id}/accept → 409 version_mismatch": 2 } }));
@@ -32,7 +39,9 @@ describe("live location load test: the verdict", () => {
   it.each<[string, LoadReport, LoadReport]>([
     ["enough positions sent", off, on({ extra: { "live.frames": 90 } }, 100)],
     ["none sent in the run with sharing off", report({}, 3), on()],
-    ["call counts as the apps send them", off, on({ pass: false })],
+    ["every timer sends exactly what the app's timer gives", off, on({ timers: { "rider x": row(), "rider y": row(["1 too few"]) } })],
+    ["every timer sends exactly what the app's timer gives", report({ timers: { "rider x": row(["1 too many"]) } }), on()],
+    ["every timer sends exactly what the app's timer gives", off, on({ timers: {} })],
     ["no position refused", off, on({ errors: { "driver PUT /trips/{id}/live-location (driver) → 429 rate_limited": 1 } })],
     ["no server error or lost answer", off, on({ status: { "200": 900, "503": 1 } })],
     ["no server error or lost answer", off, on({ status: { "200": 900, "0": 1 } })],

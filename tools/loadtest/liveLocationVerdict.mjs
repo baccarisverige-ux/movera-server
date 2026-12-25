@@ -17,6 +17,9 @@ export function liveSends(report) {
   return n;
 }
 
+const wrong = (r) => Object.fromEntries(Object.entries(r.timers ?? {}).filter(([, t]) => t.problems.length > 0).map(([k, t]) => [k, t.problems]));
+const exact = (r) => Object.keys(r.timers ?? {}).length > 0 && Object.keys(wrong(r)).length === 0;
+
 export function verdict(off, on, bar = BAR) {
   const sends = liveSends(on);
   const frames = on.extra?.["live.frames"] ?? 0;
@@ -29,7 +32,8 @@ export function verdict(off, on, bar = BAR) {
   const checks = [
     { name: "enough positions sent", ok: sends >= bar.minSends, got: sends, bar: bar.minSends },
     { name: "none sent in the run with sharing off", ok: liveSends(off) === 0, got: liveSends(off), bar: 0 },
-    { name: "call counts as the apps send them", ok: on.pass === true && off.pass === true, got: `${off.pass}/${on.pass}`, bar: "true/true" },
+    // Until 2026-12-25: every call within 10 % of ONE EVEN RATE per state, which short visits cannot give (now only shown).
+    { name: "every timer sends exactly what the app's timer gives", ok: exact(off) && exact(on), got: { off: wrong(off), on: wrong(on) }, bar: "no difference, visit by visit" },
     { name: "no position refused", ok: badLive.length === 0, got: Object.fromEntries(badLive), bar: "none" },
     { name: "no server error or lost answer", ok: serverErrors(on) === 0, got: serverErrors(on), bar: 0 },
     { name: "positions reach the other phone", ok: sends > 0 && frames / sends >= bar.minFrameShare, got: sends ? Math.round((frames / sends) * 100) / 100 : 0, bar: bar.minFrameShare },
@@ -38,6 +42,6 @@ export function verdict(off, on, bar = BAR) {
   ];
   // Shown, never judged: refusals for too many requests, and every timer's ticks against what the app's timer gives.
   const tooMany = (r) => Object.fromEntries(Object.entries(r.errors ?? {}).filter(([k]) => k.includes("→ 429")));
-  const shown = { tooManyRequests: { off: tooMany(off), on: tooMany(on) }, timers: { off: off.timers ?? {}, on: on.timers ?? {} } };
+  const shown = { tooManyRequests: { off: tooMany(off), on: tooMany(on) }, timers: { off: off.timers ?? {}, on: on.timers ?? {} }, oldCallCountCheck: { off: off.pass === true, on: on.pass === true } };
   return { pass: checks.every((c) => c.ok), checks, shown, p95: { off: p95Off, on: p95On } };
 }

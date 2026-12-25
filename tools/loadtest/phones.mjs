@@ -4,6 +4,7 @@
 // lib/core/api/api_client.dart:235, driver lib/core/api/api_client.dart:87-99). Clock and transport are injected, so the
 // same code runs live (phone-load.mjs) and in simulated time (simulate.mjs, the request-budget test).
 import { CADENCES, LIVE_SHARE, ON_ENTER, REACTIONS } from "./cadences.mjs";
+import { timerKey } from "./timerCheck.mjs";
 import { expWait } from "./clock.mjs";
 import { near } from "./zones.mjs";
 
@@ -47,7 +48,6 @@ export class Auth {
   }
 }
 
-const timerKey = (e) => e.timer ?? e.id;
 
 /** What both phones share: state, timers that survive a state change when the next state has the same entry. */
 class Phone {
@@ -77,7 +77,7 @@ class Phone {
       if (keep.has(key)) continue;
       this.clock.cancel(t.handle);
       this.timers.delete(key);
-      this.counter.timer?.(this.app, key, t, now);
+      this.counter.timers.stopped(this.app, key, { from: t.from, end: now, sent: t.fired, answers: t.answers });
     }
     for (const e of entries) if (!this.timers.has(timerKey(e))) this.startTimer(e, now);
     for (const e of ON_ENTER[this.app][state] ?? []) void this.send(e.id, e.method, typeof e.path === "function" ? e.path(this.ctx) : e.path, this.bodyFor(e));
@@ -86,7 +86,7 @@ class Phone {
   /** App Timer.periodic: the first tick one period after start. Planned times stay on the grid (open model). */
   startTimer(first, from) {
     const key = timerKey(first);
-    const t = { handle: null, every: first.every, from, immediate: first.immediate === true, dynamic: first.dynamic !== undefined, fired: 0 };
+    const t = { handle: null, every: first.every, from, fired: 0, answers: [] };
     this.timers.set(key, t);
     const tick = (planned) => {
       t.handle = this.clock.at(planned, () => {
@@ -99,7 +99,10 @@ class Phone {
           void this.send(entry.id, entry.method, p, entry.body ? this.bodyFor(entry) : undefined, planned).then((r) => {
             const d = entry.dynamic;
             const v = r?.json?.[d?.field];
-            if (d && typeof v === "number") t.every = Math.min(d.max, Math.max(d.min, v));
+            if (d && typeof v === "number") {
+              t.every = Math.min(d.max, Math.max(d.min, v));
+              t.answers.push([this.clock.now(), v]);
+            }
           });
         tick(planned + t.every * 1000);
       });

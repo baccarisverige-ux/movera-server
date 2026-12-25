@@ -1,6 +1,7 @@
 // Measured request counts per app and phone state, compared with the cadence table (global plan step 60 proof:
 // "G0 counts = request budgets within 10 %"). A count is filed under the state the phone was in when it SENT.
 import { CADENCES, REACTIONS, budgetPerMinute } from "./cadences.mjs";
+import { TimerCheck } from "./timerCheck.mjs";
 
 const quantile = (a, p) => {
   if (!a.length) return null;
@@ -9,7 +10,8 @@ const quantile = (a, p) => {
 };
 
 export class Counter {
-  constructor() {
+  /** `edgeMs`: 0 in simulated time, EDGE_MS (timerCheck.mjs) with a real clock. */
+  constructor({ edgeMs = 0 } = {}) {
     this.requests = new Map(); // app|state|id → n
     this.stayMs = new Map(); // app|state → ms
     this.events = new Map(); // app|state|kind → n
@@ -18,7 +20,7 @@ export class Counter {
     this.lagMs = []; // planned send time → actual send (does the TOOL keep up?)
     this.latencyMs = []; // planned send time → answer (open model: includes the tool's own delay)
     this.extra = {}; // refreshes, sign-outs, failed steps …
-    this.timers = {}; // app timer → spans that ended, ticks the app's timer gives in exactly those spans, ticks sent
+    this.timers = new TimerCheck(edgeMs); // every timer's ticks against what the app's timer gives, visit by visit
   }
   request(app, state, id, { status, lagMs = 0, latencyMs = 0, reason } = {}) {
     const k = `${app}|${state}|${id}`;
@@ -30,18 +32,6 @@ export class Counter {
     }
     if (this.lagMs.length < 200_000) this.lagMs.push(lagMs);
     if (this.latencyMs.length < 200_000) this.latencyMs.push(latencyMs);
-  }
-  /** A phone's timer stopped at `now`: how many ticks an app timer of that period gives in that span, and how many went out. */
-  timer(app, key, t, now) {
-    if (t.dynamic) return; // the server's answer sets its period
-    const k = `${app} ${key} (every ${t.every} s)`;
-    const row = (this.timers[k] ??= { spans: 0, due: 0, sent: 0, atOneRate: 0 });
-    const ms = Math.max(0, now - t.from);
-    row.spans++;
-    // Ticks before the end: a timer stopped at the very moment of a tick no longer gives it.
-    row.due += Math.max(0, Math.ceil(ms / (t.every * 1000)) - 1) + (t.immediate && ms > 0 ? 1 : 0);
-    row.sent += t.fired;
-    row.atOneRate += ms / (t.every * 1000);
   }
   stay(app, state, ms) {
     const k = `${app}|${state}`;
@@ -117,7 +107,7 @@ export class Counter {
       errors: this.errors,
       toolLagMs: { p50: quantile(this.lagMs, 50), p95: quantile(this.lagMs, 95), max: quantile(this.lagMs, 100) },
       latencyFromPlannedMs: { p50: quantile(this.latencyMs, 50), p95: quantile(this.latencyMs, 95) },
-      timers: Object.fromEntries(Object.entries(this.timers).map(([k, r]) => [k, { ...r, atOneRate: Math.round(r.atOneRate) }])),
+      timers: this.timers.report(this.stayMs, this.requests),
       extra: this.extra,
     };
   }

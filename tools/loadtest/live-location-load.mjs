@@ -62,7 +62,8 @@ try {
     console.log("  shown, not judged:");
     for (const share of ["off", "on"]) {
       console.log(`    too many requests (429), sharing ${share}: ${JSON.stringify(v.shown.tooManyRequests[share])}`);
-      for (const [name, t] of Object.entries(v.shown.timers[share])) console.log(`    sharing ${share}, ${name}: sent ${t.sent}, the app's timer gives ${t.due}, one even rate would be ${t.atOneRate} (${t.spans} spans)`);
+      console.log(`    the old call count check (one even rate, within 10 %), sharing ${share}: ${v.shown.oldCallCountCheck[share] ? "ok" : "NOT"}`);
+      for (const [name, t] of Object.entries(v.shown.timers[share])) console.log(`    sharing ${share}, ${name}: ${t.sent} ticks sent, ${t.due} due, ${t.calls} calls, ${t.edge} at the edge, ${t.visits} visits`);
     }
   }
   process.exit(pass ? 0 : 1);

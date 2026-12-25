@@ -29,6 +29,7 @@ import pg from "pg";
 import { realClock, poissonArrivals, seededRandom } from "./clock.mjs";
 import { cadenceRows } from "./cadences.mjs";
 import { Counter, summaryLines } from "./counts.mjs";
+import { EDGE_MS } from "./timerCheck.mjs";
 import { checkPhoneLimits, checkTarget, dropAllowed, LoadtestGuardError, redact, serverEnv } from "./guards.mjs";
 import { Auth, DriverPhone, RiderPhone } from "./phones.mjs";
 import { httpTransport } from "./transport.mjs";
@@ -149,7 +150,7 @@ try {
   if (!healthy) throw new Error(`the server never became healthy on 127.0.0.1:${PORT}: ${redact(serverErr)}`);
 
   /* ------------------------------------------------------------ phones */
-  const counter = new Counter();
+  const counter = new Counter({ edgeMs: EDGE_MS });
   const transport = httpTransport(PORT, counter);
   const phones = new Set();
   const zonesSeen = { rider: {}, driver: {} };

@@ -13,7 +13,7 @@ export type PhoneReport = {
   errors: Record<string, number>;
   toolLagMs: { p50: number | null; p95: number | null; max: number | null };
   latencyFromPlannedMs: { p50: number | null; p95: number | null };
-  timers: Record<string, { spans: number; due: number; sent: number; atOneRate: number }>;
+  timers: Record<string, import("./timerCheck.mjs").TimerRow>;
   extra: Record<string, number>;
 };
 export function runVirtual(options?: {
