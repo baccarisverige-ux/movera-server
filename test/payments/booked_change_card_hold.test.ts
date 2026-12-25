@@ -4,6 +4,7 @@ import { setLaterRideCards } from "../../src/payments/cardZone.js";
 import { setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Json, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * L-RESCHEDULE-HOLD: a booked card ride changed to a dearer ride has its rest held BEFORE the change is saved, as a dearer
@@ -40,6 +41,7 @@ async function unchanged(id: string, before: Awaited<ReturnType<typeof row>>) {
 beforeAll(async () => {
   setLaterRideCards(true);
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   const owner = await sim.owner();
   await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, paymentMethods: ["cash", "card", "apple_pay"], cardPayments: { on: true, holdPercent: 20 } }));

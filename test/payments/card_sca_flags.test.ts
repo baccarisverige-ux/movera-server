@@ -4,6 +4,7 @@ import { extraHoldForChange } from "../../src/payments/extraHold.js";
 import { stripeFromEnv } from "../../src/payments/stripe.js";
 import { PLACES, Sim, type Admin, type Driver, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * Fable security H3 + research M2 / M3 (2026-12-15): the right SCA flags.
@@ -49,6 +50,7 @@ async function routeQuote(who: Rider, tripId: string) {
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   driver = await sim.driver(0, PLACES.nearSergels);
   owner = await sim.owner();

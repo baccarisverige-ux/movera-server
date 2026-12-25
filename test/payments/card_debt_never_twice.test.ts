@@ -5,6 +5,7 @@ import { setCardStripe } from "../../src/payments/rideCard.js";
 import { Sim, type Rider } from "../e2e/harness.js";
 import { insertRider, insertTrip } from "../support/seed.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * Plan job 7, points 1a + 1b (Fable GO 2026-12-22): a card debt is never charged twice. Stripe took a Pay now but its answer
@@ -51,6 +52,7 @@ const payNow = (tripId: string, card = 1) => rider.post(`/rider/card-debts/${tri
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   const owner = await sim.owner();
   await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, cardDebtRetry: { enabled: true, triesPerDay: 1, maxTries: 8 } }));

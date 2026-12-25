@@ -5,6 +5,7 @@ import { feeIntoWallet } from "../../src/riders/debt.js";
 import { PLACES, Sim, type Rider } from "../e2e/harness.js";
 import { insertTrip } from "../support/seed.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * Two small payment rows (2026-12-22), through the real card job:
@@ -21,6 +22,7 @@ const at = (ms: number) => new Date(sim.clock.now.getTime() + ms);
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   await sim.driver(0, PLACES.nearSergels);
 });

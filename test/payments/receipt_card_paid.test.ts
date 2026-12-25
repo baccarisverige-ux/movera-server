@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /** L-RECEIPT-PAID-BY-CARD (contract 0.18.247): Receipt.cardPart, cardPaid and cardOpen say what the card really paid. */
 const fake = cardFake();
@@ -27,6 +28,7 @@ const debt = (tripId: string) => db().selectFrom("rider_card_debts").selectAll()
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   driver = await sim.driver(0, PLACES.nearSergels);
   owner = await sim.owner();

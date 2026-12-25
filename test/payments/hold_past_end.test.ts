@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { Sim, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * L-HOLD-PAST-END (payment audit 14): when Stripe does not say how long a hold lasts, 5 days are assumed. A ride that ends
@@ -40,6 +41,7 @@ async function ended(o: { free?: boolean; extraEnded?: boolean } = {}): Promise<
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
 });
 afterAll(async () => {

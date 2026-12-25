@@ -19,7 +19,8 @@ export const KEPT_KEYS: Partial<Record<ConfigDoc, readonly string[]>> = {
   dispatch: listed["dispatch"] as string[],
   // v0.18.220 (contract.json#silentWhileOnline.settings): the two silence settings are kept keys. Listed here until the
   // contract copy's configDocs.keptKeys.driver_app_config carries them.
-  driver_app_config: [...new Set([...(listed["driver_app_config"] as string[]), "offers.autoOffline.silentExcludeSeconds", "offers.autoOffline.silentPushSeconds"])],
+  // v0.18.300 (contract.json#bankPayouts.kept): the bank payouts switch too, until the copy carries it.
+  driver_app_config: [...new Set([...(listed["driver_app_config"] as string[]), "offers.autoOffline.silentExcludeSeconds", "offers.autoOffline.silentPushSeconds", "bankPayouts"])],
   rider_app_config: listed["rider_app_config"] as string[],
   // v0.18.222 (contract.json#pickupLock.setting, configDocs.keptKeys.pricing): a pricing save that leaves pickupLock out
   // keeps the stored radius; with none stored nothing is written (GET still serves the default 300, read-only).

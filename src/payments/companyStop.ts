@@ -73,10 +73,6 @@ export const leftStayMoneySql = (driverId: RawBuilder<unknown>) => sql<boolean>`
 /** SQL: nothing of the payout `payoutId` may be sent to the driver: the company's now (companyPayoutSql) or of a company they left. */
 export const companySendStopSql = (payoutId: RawBuilder<unknown>) => sql<boolean>`(${companyPayoutSql(payoutId)} OR ${leftCompanyPayoutSql(payoutId)})`;
 
-export async function isCompanySendStopped(ex: Executor, payoutId: string): Promise<boolean> {
-  return (await sql<{ stop: boolean }>`SELECT ${companySendStopSql(sql`${payoutId}`)} AS stop`.execute(ex)).rows[0]!.stop;
-}
-
 export async function isCompanyPayout(ex: Executor, payoutId: string): Promise<boolean> {
   return (await sql<{ company: boolean }>`SELECT ${companyPayoutSql(sql`${payoutId}`)} AS company`.execute(ex)).rows[0]!.company;
 }

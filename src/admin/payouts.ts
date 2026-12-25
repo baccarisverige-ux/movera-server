@@ -17,6 +17,7 @@ import { notify } from "../notifications/service.js";
 import { ownLanguage, personCountry, pickNoticeLanguage } from "../notifications/noticeLanguage.js";
 import { moneyShown } from "../rules/money.js";
 import { payoutDetails, type PayoutDetails } from "./payoutDetails.js";
+import { isBankPayoutsOn } from "../config/bankPayouts.js";
 import { runningBankHold } from "../payments/bankChange.js";
 import { COMPANY_STOP_REASON, companyOfPayout, insideCompany, isCompanyMember, leftStaysOf, refuseCompanyPayout, splitCompanyOf } from "../payments/companyStop.js";
 
@@ -279,13 +280,15 @@ async function paidAfterPeriod(trx: Trx, driverId: string, currency: string, per
 }
 
 /** payoutView for a page of payouts, each with its summary (one batched read for the page). */
-export async function payoutViews(ex: Executor, rows: readonly PayoutRow[], viewer: "admin" | "driver", dueLocal: string | null = null) {
+export async function payoutViews(ex: Executor, rows: readonly PayoutRow[], viewer: "admin" | "driver", dueLocal: string | null = null, dayShown: (zoneId: string | null) => Promise<boolean> = async () => true) {
   const summaries = await payoutSummaries(ex, rows, viewer);
   // v0.18.209 (moveraCredit.payoutParts.frozen): a paid payout's frozen rows, else read live (entries never move).
   const live = await moveraPartsOf(ex, rows.filter((r) => frozenPartsOf(r) === undefined).map((r) => r.payout_id));
   // v0.18.225 (driverPayoutDetails.breakdown): moveraGets is the viewer's Payout.summary.moveraGets.
   const details = await payoutDetails(ex, rows, viewer, (id) => summaries.get(id)?.moveraGets);
-  return rows.map((row) => payoutView(row, viewer, summaries.get(row.payout_id), frozenPartsOf(row) ?? live.get(row.payout_id), details.get(row.payout_id), dueLocal));
+  const due = new Map<string, string | null>();
+  for (const row of rows) due.set(row.payout_id, dueLocal !== null && row.status !== "paid" && (await dayShown(row.zone_id)) ? dueLocal : null);
+  return rows.map((row) => payoutView(row, viewer, summaries.get(row.payout_id), frozenPartsOf(row) ?? live.get(row.payout_id), details.get(row.payout_id), due.get(row.payout_id)));
 }
 
 /** The first payout of makePayouts (kept for callers that make one period of one currency). */
@@ -506,13 +509,13 @@ export async function listPayouts(ex: Executor, who: Principal, input: { cursor?
  * v0.18.94 job A5 / BQ-M13 (contract.json#payouts.schedule.nextPayout; owner G10-2 "Admin sets day and time" … "driver
  * app shows next payout", Rules decisions/driver-g10.md:6): when the driver's next payout is made — the end of his period
  * that holds `now` (his country's schedule, his first zone's time zone else his country's, as the payout job). Null while
- * his payouts are paused (no scheduled payout is made then) or he is unknown.
+ * his payouts are paused (no scheduled payout is made then) or he is unknown. zoneId: the zone that payout gets (createPayout).
  */
-export async function nextPayoutOf(ex: Executor, driverId: string, now: Date): Promise<{ nextPayoutAt: string; nextPayoutLocal: string; nextPayoutTimeZone: string } | null> {
+export async function nextPayoutOf(ex: Executor, driverId: string, now: Date): Promise<{ nextPayoutAt: string; nextPayoutLocal: string; nextPayoutTimeZone: string; zoneId: string | null } | null> {
   const row = await ex
     .selectFrom("drivers as d")
     .leftJoin("zones as z", (j) => j.on(sql<boolean>`z.zone_id = d.zone_ids[1]`))
-    .select([sql<string | null>`z.time_zone`.as("time_zone"), sql<string | null>`coalesce(z.country, d.country)`.as("country"), "d.payout_hold_at"])
+    .select([sql<string | null>`z.time_zone`.as("time_zone"), sql<string | null>`coalesce(z.country, d.country)`.as("country"), "d.payout_hold_at", sql<string | null>`d.zone_ids[1]`.as("first_zone")])
     .where("d.driver_id", "=", driverId)
     .executeTakeFirst();
   if (row === undefined || row.payout_hold_at !== null) return null;
@@ -524,7 +527,21 @@ export async function nextPayoutOf(ex: Executor, driverId: string, now: Date): P
   const live = row.country ? await ex.selectFrom("config_live").select("document").where("doc", "=", "country_rules").where("zone_id", "=", standardKey(row.country)).executeTakeFirst() : undefined;
   const { end } = await periodOf(ex, now, timeZone, payoutScheduleOf(live?.document as { payoutSchedule?: Partial<PayoutSchedule> } | undefined));
   const local = await sql<{ local: string }>`SELECT to_char(${end}::timestamptz AT TIME ZONE ${timeZone}, 'YYYY-MM-DD"T"HH24:MI') AS local`.execute(ex);
-  return { nextPayoutAt: end.toISOString(), nextPayoutLocal: local.rows[0]!.local, nextPayoutTimeZone: timeZone };
+  return { nextPayoutAt: end.toISOString(), nextPayoutLocal: local.rows[0]!.local, nextPayoutTimeZone: timeZone, zoneId: row.first_zone };
+}
+
+/**
+ * v0.18.300 (contract.json#bankPayouts.payoutDay): may a day be shown for a payout of `zoneId`? Not while the zone's bank payouts switch holds it back
+ * for this driver: one with an ACTIVE payout account. Any other driver is paid by hand and keeps the day.
+ */
+async function payoutDayRule(ex: Executor, driverId: string): Promise<(zoneId: string | null) => Promise<boolean>> {
+  const account = await ex.selectFrom("driver_payout_accounts").select("status").where("driver_id", "=", driverId).executeTakeFirst();
+  if (account?.status !== "active") return async () => true;
+  const known = new Map<string | null, boolean>();
+  return async (zoneId) => {
+    if (!known.has(zoneId)) known.set(zoneId, await isBankPayoutsOn(ex, zoneId));
+    return known.get(zoneId)!;
+  };
 }
 
 /** GET /driver/payouts: the driver's own payouts, totals only; v0.18.94 (A5) with his next payout moment. */
@@ -540,7 +557,9 @@ export async function driverPayouts(ex: Executor, driverId: string, input: { cur
   const page = rows.slice(0, input.limit);
   const last = page[page.length - 1];
   const next = await nextPayoutOf(ex, driverId, now);
-  return { items: await payoutViews(ex, page as PayoutRow[], "driver", next?.nextPayoutLocal ?? null), nextCursor: rows.length > input.limit && last ? cursorOf(last.created_at, last.payout_id) : null, ...(next ?? {}) };
+  const dayShown = await payoutDayRule(ex, driverId);
+  const { zoneId, ...day } = next ?? { zoneId: null };
+  return { items: await payoutViews(ex, page as PayoutRow[], "driver", next?.nextPayoutLocal ?? null, dayShown), nextCursor: rows.length > input.limit && last ? cursorOf(last.created_at, last.payout_id) : null, ...(next && (await dayShown(zoneId)) ? day : {}) };
 }
 
 /**
@@ -554,7 +573,7 @@ export async function driverPayoutWeek(ex: Executor, driverId: string, input: { 
   const row = await q.orderBy("created_at", "desc").orderBy("payout_id", "desc").limit(1).executeTakeFirst();
   if (row === undefined) throw notFound("No payout for that week.", "payout_not_found");
   const next = await nextPayoutOf(ex, driverId, now);
-  return (await payoutViews(ex, [row as PayoutRow], "driver", next?.nextPayoutLocal ?? null))[0]!;
+  return (await payoutViews(ex, [row as PayoutRow], "driver", next?.nextPayoutLocal ?? null, await payoutDayRule(ex, driverId)))[0]!;
 }
 
 async function payoutForAdmin(ex: Executor, who: Principal, payoutId: string, lock = false): Promise<PayoutRow> {
@@ -624,7 +643,11 @@ export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string,
   const outside = Number(row.amount_minor) > 0 ? (splitCompany !== null ? await splitCompanyOf(trx, splitCompany) : await companyOfPayout(trx, row)) : null;
   if (outside && !body.reason) throw new ApiError("invalid_request", "This driver left a company with money earned there: write how the company was paid.", { reason: "reason_required", details: ["company"] });
   const closedTransfer = await closeRefusedTransfer(trx, who, payoutId, body.reason, now, outside !== null);
-  if (!closedTransfer && (await cardPaysPayout(trx, payoutId, outside ? null : row.driver_id))) throw new ApiError("conflict", "This payout is paid by card transfer (Stripe Connect).", { reason: "paid_by_card_transfer" });
+  // v0.18.300 (contract.json#bankPayouts.byHand; the owner: "manual or automatic"): while the zone's bank payouts switch is
+  // off the card job sends nothing for this payout, so an active account does not refuse the payment by hand. A transfer
+  // that was made or claimed still does. The payout is locked above, and the card job claims under the same lock: one pays.
+  const accountPays = !outside && (await isBankPayoutsOn(trx, row.zone_id));
+  if (!closedTransfer && (await cardPaysPayout(trx, payoutId, accountPays ? row.driver_id : null))) throw new ApiError("conflict", "This payout is paid by card transfer (Stripe Connect).", { reason: "paid_by_card_transfer" });
   await trx.updateTable("payouts").set({ status: "paid", paid_at: now, paid_by: who.subjectId, ...(body.note ? { note: body.note } : {}) }).where("payout_id", "=", payoutId).execute();
   // v0.18.95 BQ-M26 (payoutSummary.frozenWhenPaid): the numbers at this moment are the payout's numbers from now on.
   await freezePayoutSummary(trx, row);

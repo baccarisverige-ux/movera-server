@@ -5,6 +5,7 @@ import { releaseHeldShares, transferRun } from "../../src/payments/connect.js";
 import { setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Admin, type Driver } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * Fable security H1 (2026-12-15): a driver transfer Stripe refused once (HTTP 400) was recorded as final: the payout
@@ -36,6 +37,7 @@ async function pendingPayout(amountMinor: number): Promise<string> {
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   driver = await sim.driver(0, PLACES.nearSergels);
   owner = await sim.owner();
 });

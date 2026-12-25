@@ -9,6 +9,7 @@ import { setCardStripe } from "../../src/payments/rideCard.js";
 import { newKey, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 import { insertTrip } from "../support/seed.js";
 import { cardFake } from "../payments/cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * v0.18.259 (contract.json#cleaningClaims; owner decisions 185-188; MONEY): after a finished ride the driver asks for a
@@ -93,6 +94,7 @@ async function approvedClaim(approved = 30_000): Promise<{ tripId: string; claim
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   other = await sim.rider(1);
   driver = await sim.driver(0, PLACES.nearSergels);

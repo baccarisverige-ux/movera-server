@@ -6,6 +6,7 @@ import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Admin, type Driver, type Rider } from "../e2e/harness.js";
 import { insertTrip } from "../support/seed.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * M22: the balance check before a transfer run compares Stripe's balance with what the run would really send (the plans
@@ -48,6 +49,7 @@ const lowAlerts = async () => (await db().selectFrom("card_alerts").select("deta
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   a = await sim.driver(0, PLACES.nearSergels);
   b = await sim.driver(1, PLACES.nearSergels);
   rider = await sim.rider(0);

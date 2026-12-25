@@ -10,6 +10,7 @@ import { newId } from "../../src/ids.js";
 import { readFileSync } from "node:fs";
 import { CONTRACTS_DIR } from "../../src/contract/contract.js";
 import { drive, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * v0.18.223 (contract.json#cardPayments; CARD-APPLEPAY, owner 2026-12-14; Stripe TEST fake). Fails on the base branch
@@ -142,6 +143,7 @@ const noCompany = (d: { id: string }) => sim.database.db.updateTable("drivers").
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   driver = await sim.driver(0, PLACES.nearSergels);
   owner = await sim.owner();

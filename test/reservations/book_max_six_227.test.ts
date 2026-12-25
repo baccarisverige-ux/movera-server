@@ -5,6 +5,7 @@ import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { RESERVATION_DEFAULTS } from "../../src/reservations/plan.js";
 import { PLACES, Sim, type Admin, type Json, type Rider } from "../e2e/harness.js";
 import { cardFake } from "../payments/cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * v0.18.227 step B BOOK-MAX-6-DAYS (owner 2026-12-15 "max 6 days ahead"; 2026-12-16 answers: no database step, live zones
@@ -20,6 +21,7 @@ const DAY = 1440;
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api, now: new Date("2026-12-16T08:00:00Z") });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   owner = await sim.owner();
 });

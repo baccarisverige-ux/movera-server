@@ -3,6 +3,7 @@ import { STRIPE_API_VERSION } from "../../src/payments/stripe.js";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Admin, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * B1 (PROD 2026-12-21, plan job 1): "A card refund was made outside Movera" although nobody refunded anything.
@@ -84,6 +85,7 @@ const alarms = async (tripId: string) =>
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   await sim.driver(0, PLACES.nearSergels);
   owner = await sim.owner();

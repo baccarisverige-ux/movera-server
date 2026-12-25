@@ -6,6 +6,7 @@ import { cardJobRun } from "../../src/jobs/cardSweep.js";
 import { setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Admin, type Driver } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * L-COMPANY-PAY, release 1a (supervisor NO on #486; leading 2026-12-23 08:53): each new earnings entry is stamped with
@@ -59,6 +60,7 @@ const companyOwner = (d: Driver) => db().updateTable("fleets").set({ owner_drive
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   boss = await sim.driver(0, PLACES.nearSergels);
   member = await sim.driver(1, PLACES.nearSergels);
   admin = await sim.owner();

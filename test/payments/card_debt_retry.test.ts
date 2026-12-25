@@ -9,6 +9,7 @@ import { cardSweep, customerOf, setCardStripe } from "../../src/payments/rideCar
 import { Sim, type Admin, type Rider } from "../e2e/harness.js";
 import { insertRider, insertTrip } from "../support/seed.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * v0.18.228 (contract.json#debtWallet.dailyRetry / tries / hardStop / networkGuard / notices; P3 step 4): the daily
@@ -48,6 +49,7 @@ const decline = (code: string, advice: string | null = null) => Object.assign(fa
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   owner = await sim.owner();
   await db().updateTable("riders").set({ last_seen_zone_id: "Z001", language: "en" }).where("rider_id", "=", rider.id).execute();
