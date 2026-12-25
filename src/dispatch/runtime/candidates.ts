@@ -1,7 +1,7 @@
 import { overOwesLimit } from "../../drivers/owes.js";
 import { driversWithClashingBooking, driversWithCurrentTrip } from "../../reservations/service.js";
 import { driversAtDrivingLimit } from "../../drivers/drivingTime.js";
-import { PERFORMANCE, performanceFromCounts, scoreInputs } from "../../drivers/performance.js";
+import { performanceCounts, performanceFromCounts, scoreInputs } from "../../drivers/performance.js";
 import { TimerBusy } from "../../jobs/timers.js";
 import { sql } from "kysely";
 import { documentsExpiredFor } from "../../drivers/reminders.js";
@@ -334,19 +334,11 @@ async function roundFacts(trx: Trx, trip: TripRow, drivers: Array<{ driver_id: s
     for (const id of await driversAtDrivingLimit(trx, drivers.filter((d) => !out.has(d.driver_id)), now)) out.add(id);
   }
   // Score numbers (contract.json#driverHome.performance), as driverPerformance, for all drivers at once.
-  const since = new Date(now.getTime() - PERFORMANCE.windowDays * 24 * 3600_000);
-  const free = ids.filter((id) => !out.has(id));
-  const offers = free.length ? await trx.selectFrom("offers").select(["driver_id", sql<string>`count(*) FILTER (WHERE status = 'claimed')`.as("took"), sql<string>`count(*) FILTER (WHERE status = 'claimed' OR (status IN ('declined', 'expired') AND NOT driver_on_trip))`.as("all")]).where("driver_id", "in", free).where("kind", "in", ["exclusive", "assigned"]).where("sent_at", ">", since).where("sent_at", "<=", now).groupBy("driver_id").execute() : [];
-  const cancels = free.length ? await trx.selectFrom("driver_cancels").select(["driver_id", (eb) => eb.fn.countAll<string>().as("n")]).where("driver_id", "in", free).where("at", ">", since).where("at", "<=", now).groupBy("driver_id").execute() : [];
-  const offerOf = new Map(offers.map((o) => [o.driver_id, o]));
-  const cancelOf = new Map(cancels.map((c) => [c.driver_id, Number(c.n)]));
+  const counts = await performanceCounts(trx, ids.filter((id) => !out.has(id)), now);
   return {
     free: (id: string) => !out.has(id),
     radarFull: (id: string) => radarFull.has(id),
-    score: (id: string, ratingSum: number | string | null, ratingCount: number | string | null) => {
-      const o = offerOf.get(id);
-      return scoreInputs(performanceFromCounts(since, Number(o?.all ?? 0), Number(o?.took ?? 0), cancelOf.get(id) ?? 0, Number(ratingSum ?? 0), Number(ratingCount ?? 0)));
-    },
+    score: (id: string, ratingSum: number | string | null, ratingCount: number | string | null) => scoreInputs(performanceFromCounts(counts.since, counts.of(id), Number(ratingSum ?? 0), Number(ratingCount ?? 0))),
   };
 }
 
