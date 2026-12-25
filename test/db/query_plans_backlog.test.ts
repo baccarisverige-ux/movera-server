@@ -313,6 +313,14 @@ describe("hot queries at backlog size (global plan step 64, T4)", () => {
   it("cancellation rate: the cancels of the round's drivers (drivers/performance.ts)", async () => {
     await noProblems(() => inTrx((trx) => candidatesFor(trx, searchTrip.row, null, now)), (s) => s.includes("driver_cancels"));
   });
+  it("late give-back pause of a booked ride's round: the late cancels of its drivers (reservations/latePause.ts)", async () => {
+    const published = await traced.insertInto("config_live").values(["Z001", "Z002"].map((zone_id) => ({ doc: "driver_app_config", zone_id, version: 1, document: JSON.stringify({ reservations: { latePause: true } }), published_at: now, published_by: null }))).returning("zone_id").execute();
+    try {
+      await noProblems(() => inTrx((trx) => candidatesFor(trx, { ...searchTrip.row, kind: "scheduled", scheduled_at: now } as TripRow, null, now)), (s) => s.includes("late_seconds"));
+    } finally {
+      await traced.deleteFrom("config_live").where("doc", "=", "driver_app_config").where("zone_id", "in", published.map((p) => p.zone_id)).execute();
+    }
+  });
   it("B1.11 fixed (0091): one driver's counted driving seconds (drivers/drivingTime.ts)", async () => {
     await noProblems(() => countedSeconds(traced, "d300", new Date(now.getTime() - 24 * 3600_000), now));
   });

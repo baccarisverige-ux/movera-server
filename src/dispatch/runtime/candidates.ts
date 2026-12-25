@@ -1,4 +1,5 @@
 import { overOwesLimit } from "../../drivers/owes.js";
+import { driversLatePaused } from "../../reservations/latePause.js";
 import { driversWithClashingBooking, driversWithCurrentTrip } from "../../reservations/service.js";
 import { driversAtDrivingLimit } from "../../drivers/drivingTime.js";
 import { performanceCounts, performanceFromCounts, scoreInputs } from "../../drivers/performance.js";
@@ -332,6 +333,8 @@ async function roundFacts(trx: Trx, trip: TripRow, drivers: Array<{ driver_id: s
     }
     // v0.18.13 (contract.json#drivingLimits.enforced): no new offers after the driving-time limit.
     for (const id of await driversAtDrivingLimit(trx, drivers.filter((d) => !out.has(d.driver_id)), now)) out.add(id);
+    // contract.json#bookLater.driver.latePause.effect: no booked ride for a driver paused after late give-backs (a live one as before).
+    if (trip.kind === "scheduled") for (const id of await driversLatePaused(trx, drivers.filter((d) => !out.has(d.driver_id)), now)) out.add(id);
   }
   // Score numbers (contract.json#driverHome.performance), as driverPerformance, for all drivers at once.
   const counts = await performanceCounts(trx, ids.filter((id) => !out.has(id)), now);

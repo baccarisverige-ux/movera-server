@@ -71,6 +71,39 @@ export async function latePauseOf(ex: Executor, driver: { driver_id: string; zon
   return latePauseFrom(rows.rows.map((r) => r.at), rule, now);
 }
 
+/**
+ * Dispatch: the drivers of `drivers` whose pause runs, with the very rule of latePauseOf, in one read for all of them.
+ * Nothing is read when the setting is off in all their first zones. Per driver on driver_cancels_driver (OFFSET 0 keeps it
+ * so); the rides are looked up only for a driver with at least as many cancels as the limit: fewer can never pause him.
+ */
+export async function driversLatePaused(ex: Executor, drivers: Array<{ driver_id: string; zone_ids: string[] }>, now: Date): Promise<Set<string>> {
+  const ruleOf = new Map<string, LatePauseRule>();
+  for (const zoneId of new Set(drivers.flatMap((d) => d.zone_ids.slice(0, 1)))) {
+    const rule = latePauseRuleOf((await liveDocument<{ reservations?: unknown }>(ex, "driver_app_config", zoneId))?.document.reservations);
+    if (rule.on) ruleOf.set(zoneId, rule);
+  }
+  const asked = drivers.flatMap((d) => {
+    const rule = d.zone_ids[0] ? ruleOf.get(d.zone_ids[0]) : undefined;
+    return rule ? [{ id: d.driver_id, rule, since: new Date(now.getTime() - (rule.periodDays + rule.pauseDays) * DAY_MS).toISOString() }] : [];
+  });
+  if (asked.length === 0) return new Set();
+  const rows = await sql<{ driver_id: string; at: Date }>`
+    SELECT d.driver_id, l.at
+      FROM unnest(${asked.map((a) => a.id)}::text[], ${asked.map((a) => a.since)}::timestamptz[], ${asked.map((a) => a.rule.hours * 3600)}::double precision[], ${asked.map((a) => a.rule.limit)}::int[]) AS d(driver_id, since, late_seconds, least)
+     CROSS JOIN LATERAL (
+      SELECT c.at FROM (SELECT trip_id, at, count(*) OVER () AS n FROM driver_cancels
+                         WHERE driver_id = d.driver_id AND at > d.since AND at <= ${now}::timestamptz AND from_status IN (${sql.join(BEFORE_BOARDING)}) OFFSET 0) c
+        JOIN trips t ON t.trip_id = c.trip_id AND t.kind = 'scheduled'
+        LEFT JOIN LATERAL (
+          SELECT (e.projection->>'scheduledAt')::timestamptz AS pickup_at FROM trip_events e
+           WHERE e.trip_id = c.trip_id AND e.occurred_at = c.at AND e.projection->>'scheduledAt' IS NOT NULL LIMIT 1) e ON true
+       WHERE c.n >= d.least AND coalesce(e.pickup_at, t.scheduled_at) <= c.at + make_interval(secs => d.late_seconds)
+       ORDER BY c.at DESC LIMIT ${MOST}) l`.execute(ex);
+  const lateOf = new Map<string, Date[]>();
+  for (const r of rows.rows) lateOf.set(r.driver_id, [...(lateOf.get(r.driver_id) ?? []), r.at]);
+  return new Set(asked.filter((a) => latePauseFrom(lateOf.get(a.id) ?? [], a.rule, now).pausedUntil !== null).map((a) => a.id));
+}
+
 /** What DriverReservationPage tells him; nothing while the setting is off. */
 export const latePauseFields = (pause: LatePause | null): { lateCancels?: number; pausedUntil?: string } =>
   pause ? { lateCancels: pause.lateCancels, ...(pause.pausedUntil ? { pausedUntil: pause.pausedUntil.toISOString() } : {}) } : {};
