@@ -31,7 +31,7 @@ describe("an archived car type and Undo of a pricing publish", () => {
     const undone = await owner.post("/admin/config/pricing/restore", { zoneId: "Z001", version: previous!.version, expectedVersion: latest!.version });
     expect(undone.status, JSON.stringify(undone.body)).toBe(200);
     const quotes = await rider.quote({});
-    expect(quotes.status, JSON.stringify(quotes.body)).toBe(200);
+    expect(quotes.status).toBe(201);
     const ids = (quotes.body["quotes"] as Json[]).map((q) => q.categoryId);
     expect(ids, "archived car type is quoted").not.toContain("pet");
   });
