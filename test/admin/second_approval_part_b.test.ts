@@ -232,7 +232,7 @@ describe("payouts: the numbers asked are the numbers approved", () => {
     const listed = (queue.body["items"] as { approvalId: string; run?: unknown }[]).find((i) => i.approvalId === String(asked.body["approvalId"]));
     expect(listed?.run).toEqual({ count: rows.length, total });
     // Fable fact 2: the requester's zones / role / permissions stay in the stored payload only; the list never returns them.
-    expect(Object.keys(listed!).sort()).toEqual(["action", "amount", "approvalId", "country", "expiresAt", "periodEnd", "reason", "requestedAt", "requestedBy", "run", "status", "targetId", "targetType"]);
+    expect(Object.keys(listed!).sort()).toEqual(["action", "amount", "approvalId", "country", "expiresAt", "periodEnd", "periodStart", "reason", "requestedAt", "requestedBy", "run", "status", "targetId", "targetType"]);
     expect(JSON.stringify(queue.body)).not.toMatch(/_requester|"perms"|"zones"|gateMinor/);
     await db().updateTable("payouts").set({ amount_minor: Number(rows[0]!.amount_minor) + 1 }).where("payout_id", "=", rows[0]!.payout_id).execute();
     const decided = await finance.post(`/admin/approvals/${String(asked.body["approvalId"])}/approve`, {});

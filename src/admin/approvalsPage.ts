@@ -48,8 +48,9 @@ export type ApprovalView = {
   run?: { count: number; total: Money[] };
   /** Whom the money is about, the same as the details. */
   person?: { type: "rider" | "driver"; id: string; firstName?: string };
-  /** A weekly payout run only: its country and the end of its period. */
+  /** A weekly payout run only: its country, the earliest start of its payouts (not known = left out) and the end of its period. */
   country?: string;
+  periodStart?: string;
   periodEnd?: string;
 };
 type Person = NonNullable<ApprovalView["person"]>;
@@ -131,22 +132,51 @@ export async function approvalViews(ex: Executor, rows: readonly ApprovalRow[], 
   const drivers = driverIds.length ? await ex.selectFrom("drivers").select(["driver_id as id", "first_name"]).where("driver_id", "in", driverIds).execute() : [];
   const named = (list: { id: string; first_name: string | null }[]) => new Map(list.flatMap((a) => (a.first_name?.trim() ? [[a.id, a.first_name] as const] : [])));
   const names = { admin: named(admins), rider: named(riders), driver: named(drivers) };
+  const starts = await runStarts(ex, rows);
   return rows.map((row, i) => {
     const person = people[i];
     const firstName = person ? names[person.type].get(person.id) : undefined;
     return {
       ...view(row, now, names.admin, wordsOf(row.payload) ?? refundOf(row)?.reason ?? null),
       ...(person ? { person: { ...person, ...(firstName ? { firstName } : {}) } } : {}),
-      ...(row.action === "money.payout_run" ? periodOf(row.payload) : {}),
+      ...(row.action === "money.payout_run" ? periodOf(row.payload, starts.get(row.approval_id)) : {}),
     };
   });
 }
-/** A weekly run's country and the end of its period, as it was asked. */
-const periodOf = (payload: unknown): Pick<ApprovalView, "country" | "periodEnd"> => {
+/** A weekly run's country and period: the end as it was asked, the start from its payouts. */
+const periodOf = (payload: unknown, start: Date | undefined): Pick<ApprovalView, "country" | "periodStart" | "periodEnd"> => {
   const p = (payload ?? {}) as { country?: unknown; periodEnd?: unknown };
   const [country, end] = [text(p.country), text(p.periodEnd)];
-  return { ...(country ? { country } : {}), ...(end && !Number.isNaN(Date.parse(end)) ? { periodEnd: new Date(end).toISOString() } : {}) };
+  return { ...(country ? { country } : {}), ...(start ? { periodStart: start.toISOString() } : {}), ...(end && !Number.isNaN(Date.parse(end)) ? { periodEnd: new Date(end).toISOString() } : {}) };
 };
+
+/**
+ * Which payouts each weekly run is about (approval_id, payout_id), for all the rows in one read: those kept with the
+ * request (payoutIds), or, for a run approved before they were kept, the payouts that carry its approval (the same
+ * moment, admin and period end). null = not known for any of them.
+ */
+function runPayouts(rows: readonly ApprovalRow[]): RawBuilder<unknown> | null {
+  const kept: { run: string; payout: string }[] = [];
+  const older: { run: string; at: Date; by: string; end: string }[] = [];
+  for (const row of rows) {
+    if (row.action !== "money.payout_run") continue;
+    const p = (row.payload ?? {}) as { payoutIds?: unknown; periodEnd?: unknown };
+    if (Array.isArray(p.payoutIds)) kept.push(...(p.payoutIds as string[]).map((payout) => ({ run: row.approval_id, payout })));
+    else if (row.status === "approved" && row.decided_at && text(p.periodEnd)) older.push({ run: row.approval_id, at: row.decided_at, by: row.requested_by, end: text(p.periodEnd)! });
+  }
+  const parts: RawBuilder<unknown>[] = [];
+  if (kept.length) parts.push(sql`SELECT k.run AS approval_id, k.payout AS payout_id FROM jsonb_to_recordset(${JSON.stringify(kept)}::jsonb) AS k(run text, payout text)`);
+  if (older.length) parts.push(sql`SELECT o.run AS approval_id, x.payout_id FROM jsonb_to_recordset(${JSON.stringify(older)}::jsonb) AS o(run text, at timestamptz, by text, "end" timestamptz) JOIN payouts x ON x.approved_at = o.at AND x.approved_by = o.by AND x.period_end = o."end"`);
+  return parts.length ? sql.join(parts, sql` UNION ALL `) : null;
+}
+/** The earliest period start of each run's payouts; a run without all of its payouts is left out: its start is not known. */
+async function runStarts(ex: Executor, rows: readonly ApprovalRow[]): Promise<Map<string, Date>> {
+  const payouts = runPayouts(rows);
+  if (!payouts) return new Map();
+  const counts = new Map(rows.map((r) => [r.approval_id, runOf(r.payload)?.count]));
+  const found = await sql<{ approval_id: string; start: Date; n: number }>`SELECT r.approval_id, min(p.period_start) AS start, count(*)::int AS n FROM (${payouts}) r JOIN payouts p ON p.payout_id = r.payout_id GROUP BY r.approval_id`.execute(ex);
+  return new Map(found.rows.flatMap((r) => (r.n === counts.get(r.approval_id) ? [[r.approval_id, r.start] as const] : [])));
+}
 
 /** A handler that finds the payout or run changed rejects it with this at the start of the note (moneyApprovals.ts). */
 const changed = (row: ApprovalRow): boolean => row.status === "rejected" && ((row.action === "money.payout_create" && !!row.decision_note?.startsWith("payout_changed: ")) || (row.action === "money.payout_run" && !!row.decision_note?.startsWith("run_changed: ")));
@@ -293,19 +323,16 @@ async function payerOf(ex: Executor, row: ApprovalRow): Promise<"driver" | "move
   return refund ? (refund.from_driver ? "driver" : "movera") : null;
 }
 
-/**
- * The payouts of a weekly run: those kept with the request (payoutIds), or, for a run approved before they were kept,
- * the payouts that carry its approval (the same moment and admin). Not known = no items, complete false.
- */
+/** The payouts of a weekly run (runPayouts). Not known = no items, complete false. */
 async function payoutsOf(ex: Executor, row: ApprovalRow) {
   const run = row.action === "money.payout_run" ? runOf(row.payload) : null;
   if (!run) return null;
-  const kept = (row.payload as { payoutIds?: unknown }).payoutIds;
-  let query = ex.selectFrom("payouts as p").innerJoin("drivers as d", "d.driver_id", "p.driver_id").select(["p.payout_id", "p.driver_id", "d.first_name", "p.trip_count", "p.amount_minor", "p.currency", "p.status"]);
-  if (Array.isArray(kept)) query = query.where("p.payout_id", "in", kept.length ? (kept as string[]) : ["-"]);
-  else if (row.status === "approved" && row.decided_at) query = query.where("p.approved_at", "=", row.decided_at).where("p.approved_by", "=", row.requested_by).where("p.period_end", "=", new Date(String((row.payload as { periodEnd?: unknown }).periodEnd)));
-  else return { items: [], total: run.total, complete: false };
-  const payouts = await query.orderBy("d.first_name").orderBy("p.payout_id").execute();
+  const known = runPayouts([row]);
+  if (!known) return { items: [], total: run.total, complete: false };
+  const { rows: payouts } = await sql<{ payout_id: string; driver_id: string; first_name: string; trip_count: number; amount_minor: string | number; currency: string; status: string }>`
+    SELECT p.payout_id, p.driver_id, d.first_name, p.trip_count, p.amount_minor, p.currency, p.status
+      FROM (${known}) r JOIN payouts p ON p.payout_id = r.payout_id JOIN drivers d ON d.driver_id = p.driver_id
+     ORDER BY d.first_name, p.payout_id`.execute(ex);
   return {
     items: payouts.map((p) => ({ payoutId: p.payout_id, driverId: p.driver_id, ...(p.first_name.trim() ? { driverFirstName: p.first_name } : {}), rides: p.trip_count, amount: { amountMinor: Number(p.amount_minor), currency: p.currency }, status: p.status })),
     total: run.total,
