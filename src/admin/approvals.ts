@@ -128,6 +128,8 @@ export type ApprovalView = {
   decisionNote?: string;
   /** v0.18.226 adminApproval: the money asked for. */
   amount?: { amountMinor: number; currency: string };
+  /** v0.18.319 (contract.json#adminApproval.moneyDirection): the driver gets the money or loses it; the amount has no sign. */
+  moneyDirection?: "added" | "taken";
   reasonCode?: string;
   /** v0.18.226 Part B (Fable ruling 7): a weekly payout run shows its count and its total per currency (never added). */
   run?: { count: number; total: { amountMinor: number; currency: string }[] };
@@ -148,11 +150,22 @@ function view(row: Selectable<ApprovalsTable>, now: Date): ApprovalView {
     ...(row.decided_at ? { decidedAt: row.decided_at.toISOString() } : {}),
     ...(row.decision_note ? { decisionNote: row.decision_note } : {}),
     ...(row.amount_minor !== null && row.amount_minor !== undefined && row.currency ? { amount: { amountMinor: Number(row.amount_minor), currency: row.currency } } : {}),
+    ...(directionOf(row.action, row.payload) ? { moneyDirection: directionOf(row.action, row.payload)! } : {}),
     // v0.18.226 P1 step 5 (finish.refund.reasons.approval): the refund's reason pick, shown in the queue (never changed there).
     ...(reasonCodeOf(row.payload) ? { reasonCode: reasonCodeOf(row.payload)! } : {}),
     ...(runOf(row.payload) ? { run: runOf(row.payload)! } : {}),
   };
 }
+/**
+ * v0.18.319: read from the kept request, so one that was already waiting says it too. Not a number, or no change = not
+ * known: the field is left out, never guessed.
+ */
+const directionOf = (action: string, payload: unknown): ApprovalView["moneyDirection"] | null => {
+  const p = (payload ?? {}) as Record<string, { amountMinor?: unknown } | undefined>;
+  const minor = (key: string) => (typeof p[key]?.amountMinor === "number" ? (p[key].amountMinor as number) : Number.NaN);
+  const change = action === "money.payout_adjustment" ? minor("amount") : action === "money.driver_pay" ? minor("change") : action === "trip.adjust" ? minor("after") - minor("before") : Number.NaN;
+  return change > 0 ? "added" : change < 0 ? "taken" : null;
+};
 const runOf = (payload: unknown): ApprovalView["run"] | null => {
   const p = payload as { count?: unknown; total?: unknown } | null;
   if (typeof p?.count !== "number" || !Array.isArray(p.total)) return null;
