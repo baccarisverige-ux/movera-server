@@ -47,11 +47,16 @@ async function otherNames({ db }: ReadContext, side: Side, tripIds: string[]): P
   return new Map(rows.map((r) => [r.trip_id, named(r)]));
 }
 
+const SAFETY_KINDS = ["safety_ticket", "safety_case", "need_help"];
+
 async function reports(c: ReadContext, side: Side, id: string): Promise<Part> {
-  const all = reportRows(side, id, zonesFor(c.who));
+  const rowsOf = reportRows(side, id, zonesFor(c.who));
+  // contract.json#ticketContext.safety: who is not shown the safety kinds gets no line, no count and no zone mark of them,
+  // and always the same mark, whether there is one or not.
+  const all = c.seesSafety ? rowsOf : sql<ReportRow>`SELECT * FROM (${rowsOf}) every_kind WHERE NOT (kind = ANY(${SAFETY_KINDS}))`;
   const counts = (await sql<{ n: string; outside: string }>`WITH r AS (${all}) SELECT count(*) FILTER (WHERE in_zone) AS n, count(*) FILTER (WHERE NOT in_zone) AS outside FROM r`.execute(c.db)).rows[0]!;
-  const outside = Number(counts.outside) > 0 ? { outsideZones: true } : {};
-  if (Number(counts.n) === 0) return Number(counts.outside) > 0 ? present({ count: 0, items: [], ...outside }) : NONE;
+  const marks = { ...(Number(counts.outside) > 0 ? { outsideZones: true } : {}), ...(c.seesSafety ? {} : { safetyHidden: true }) };
+  if (Number(counts.n) === 0) return Object.keys(marks).length > 0 ? present({ count: 0, items: [], ...marks }) : NONE;
   const rows = (await sql<ReportRow>`WITH r AS (${all}) SELECT * FROM r WHERE in_zone ORDER BY at DESC, ref_id LIMIT ${TICKET_CONTEXT.reportsLimit}`.execute(c.db)).rows;
   const names = await otherNames(c, side, [...new Set(rows.map((r) => r.trip_id))]);
   return present({
@@ -63,7 +68,7 @@ async function reports(c: ReadContext, side: Side, id: string): Promise<Part> {
         tripId: r.trip_id, stars: r.stars, hidden: r.hidden || undefined, words: r.words?.trim() || undefined, outcome: r.outcome, ref: { type: r.ref_type, id: r.ref_id },
       });
     }),
-    ...outside,
+    ...marks,
   });
 }
 

@@ -17,8 +17,8 @@ export const notReadable = (why: Why, more: Record<string, unknown> = {}): Part 
 export const present = (facts: Record<string, unknown>): Part => ({ state: "present", ...facts });
 export const list = (items: readonly unknown[]): Part => (items.length ? present({ items }) : NONE);
 
-/** What every reader gets: the plain database (no transaction, so one failed part leaves the others), the admin, the clock. */
-export type ReadContext = { db: Executor; who: Principal; now: Date; failed: (part: string, error: unknown) => void };
+/** What every reader gets: the plain database (no transaction, so one failed part leaves the others), the admin, whether he is shown the safety parts, the clock. */
+export type ReadContext = { db: Executor; who: Principal; seesSafety: boolean; now: Date; failed: (part: string, error: unknown) => void };
 
 /** One part: a read that fails is marked and logged, the others go on. */
 export async function part(c: ReadContext, name: string, read: () => Promise<Part>): Promise<Part> {

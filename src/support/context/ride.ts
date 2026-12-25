@@ -6,11 +6,11 @@ import { firstNameOf } from "../desk.js";
 import { iso, known, list, money, named, NONE, notReadable, parts, present, type Part, type ReadContext } from "./parts.js";
 
 /** contract.json#ticketContext, TicketContextRide: the ticket's own ride. No position, no closing note of a safety case. */
-export async function rideContext(c: ReadContext, trip: TripRow | undefined, seesSafety: boolean): Promise<Part> {
+export async function rideContext(c: ReadContext, trip: TripRow | undefined): Promise<Part> {
   if (!trip) return NONE;
   const facts = await parts(c, "ride", {
-    safetyCases: async () => (seesSafety ? safetyCases(c, trip.trip_id) : notReadable("no_right")),
-    rideChecks: async () => (seesSafety ? rideChecks(c, trip.trip_id) : notReadable("no_right")),
+    safetyCases: async () => (c.seesSafety ? safetyCases(c, trip.trip_id) : notReadable("no_right")),
+    rideChecks: async () => (c.seesSafety ? rideChecks(c, trip.trip_id) : notReadable("no_right")),
     refunds: () => refunds(c, trip.trip_id),
     cleaningClaim: () => cleaningClaim(c, trip.trip_id),
     reviews: () => reviews(c, trip.trip_id),

@@ -16,14 +16,14 @@ const ID = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 type Opened = TicketPersons & { zoneId: string | null; trip: TripRow | undefined; seesSafety: boolean };
 
 /**
- * contract.json#ticketContext.safety (owner 2026-12-25): SOS and Ride Check of the ride are for the admin who holds this
+ * contract.json#ticketContext.safety (owner 2026-12-25): SOS and Ride Check of the ride, and the safety kinds in the reports, are for the admin who holds this
  * conversation now, and a Super admin; a role with incidents.read reads the same cases on the safety page. A free or
  * ended conversation has no holder.
  */
 const seesSafety = (who: Principal, holder: string | null | undefined): boolean =>
   who.role === "super" || holder === who.subjectId || (who.perms ?? []).includes("incidents.read");
 
-/** The log names the safety parts of the ride that were shown. */
+/** The log names the safety parts of the ride that were shown; the reports read names reports.safety. */
 const safetyShown = (ride: unknown): string[] =>
   ["safetyCases", "rideChecks"].filter((name) => { const p = (ride as Record<string, { state?: string }> | undefined)?.[name]; return p !== undefined && p.state !== "not_readable"; }).map((name) => `ride.${name}`);
 
@@ -38,24 +38,24 @@ async function openTicket(db: Db, who: Principal, ticketId: string): Promise<Ope
 export async function ticketContextRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret: string; clock?: () => Date }): Promise<void> {
   const guard = { db: deps.db, jwtSecret: deps.jwtSecret, ...(deps.clock ? { clock: deps.clock } : {}) };
 
-  const read = async (request: FastifyRequest, action: string, facts: (c: ReadContext, t: Opened) => Promise<Record<string, unknown>>) => {
+  const read = async (request: FastifyRequest, action: string, shown: (c: ReadContext, body: Record<string, unknown>) => string[], facts: (c: ReadContext, t: Opened) => Promise<Record<string, unknown>>) => {
     const who = await authenticateAdmin(request, guard, "support.reply");
     const { ticketId } = parseBody(z.object({ ticketId: ID }), request.params);
     const now = deps.clock?.() ?? new Date();
     const t = await openTicket(deps.db, who, ticketId);
-    const c: ReadContext = { db: deps.db, who, now, failed: (name, error) => request.log.error({ err: error, part: name }, "a part of the ticket's facts could not be read") };
+    const c: ReadContext = { db: deps.db, who, seesSafety: t.seesSafety, now, failed: (name, error) => request.log.error({ err: error, part: name }, "a part of the ticket's facts could not be read") };
     const body = await facts(c, t);
     // contract.json#ticketContext.log: who read, which ticket, ride and persons; never what was read. No row, no answer.
-    await audit(deps.db, { adminId: who.subjectId, action, targetType: "ticket", targetId: ticketId, zoneId: t.zoneId, detail: { tripId: t.trip?.trip_id ?? null, riderId: t.riderId, driverId: t.driverId, parts: [...Object.keys(body), ...safetyShown(body["ride"])] }, at: now });
+    await audit(deps.db, { adminId: who.subjectId, action, targetType: "ticket", targetId: ticketId, zoneId: t.zoneId, detail: { tripId: t.trip?.trip_id ?? null, riderId: t.riderId, driverId: t.driverId, parts: [...Object.keys(body), ...shown(c, body)] }, at: now });
     return { ticketId, at: now.toISOString(), ...body };
   };
 
-  app.get(`${API_PREFIX}/admin/tickets/:ticketId/context`, (request) => read(request, "support.ticket_context_viewed", async (c, t) => {
-    const [ride, rider, driver] = await Promise.all([part(c, "ride", () => rideContext(c, t.trip, t.seesSafety)), part(c, "rider", () => riderContext(c, t)), part(c, "driver", () => driverContext(c, t))]);
+  app.get(`${API_PREFIX}/admin/tickets/:ticketId/context`, (request) => read(request, "support.ticket_context_viewed", (_c, body) => safetyShown(body["ride"]), async (c, t) => {
+    const [ride, rider, driver] = await Promise.all([part(c, "ride", () => rideContext(c, t.trip)), part(c, "rider", () => riderContext(c, t)), part(c, "driver", () => driverContext(c, t))]);
     return { ride, rider, driver };
   }));
 
-  app.get(`${API_PREFIX}/admin/tickets/:ticketId/context/reports`, (request) => read(request, "support.ticket_reports_viewed", async (c, t) => {
+  app.get(`${API_PREFIX}/admin/tickets/:ticketId/context/reports`, (request) => read(request, "support.ticket_reports_viewed", (c) => (c.seesSafety ? ["reports.safety"] : []), async (c, t) => {
     const [rider, driver] = await Promise.all([part(c, "rider.reports", () => personReports(c, t, "rider")), part(c, "driver.reports", () => personReports(c, t, "driver"))]);
     return { rider, driver };
   }));
