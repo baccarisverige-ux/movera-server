@@ -266,7 +266,34 @@ describe("a row of the list names the person, and a weekly run its country and p
     expect(await rowOf(id, "approved")).toMatchObject({ country: "SE", periodEnd: PERIOD_END.toISOString() });
     const other = await rowOf(await waiting(await adjust(await driverWithMoney(["Z001"])), "Z001"), "pending_approval");
     expect(other).not.toHaveProperty("country");
+    expect(other).not.toHaveProperty("periodStart");
     expect(other).not.toHaveProperty("periodEnd");
+  });
+  it("a weekly run's period starts with the earliest of its own payouts; a run whose payouts are not known has no start", async () => {
+    const start = async (id: string, status: string) => {
+      const row = await rowOf(id, status);
+      expect(((await details(id, superAdmin)).body["approval"] as Json)["periodStart"]).toBe(row["periodStart"]);
+      return row["periodStart"];
+    };
+    const early = new Date("2026-11-02T07:00:00.000Z");
+    await run(["Z001", "Z002"]);
+    const one = await db().selectFrom("payouts").select("payout_id").where("status", "=", "pending_approval").executeTakeFirstOrThrow();
+    await db().updateTable("payouts").set({ period_start: early }).where("payout_id", "=", one.payout_id).execute();
+    const kept = await waiting(await approveRun(2), null);
+    const older = await waiting(await approveRun(2), null);
+    await db().updateTable("approvals").set({ payload: sql`payload - 'payoutIds'` as never }).where("approval_id", "=", older).execute();
+    expect(await start(kept, "pending_approval")).toBe(early.toISOString());
+    expect(await start(older, "pending_approval")).toBeUndefined();
+    clock.now = new Date(clock.now.getTime() + 60_000); // no other run was approved at this moment
+    expect((await decide(older, "approve", allZones)).statusCode).toBe(200);
+    expect(await start(older, "approved")).toBe(early.toISOString());
+    // Another run on the same page keeps its own start.
+    await run(["Z001"]);
+    expect(await start(await waiting(await approveRun(1), null), "pending_approval")).toBe("2026-11-09T07:00:00.000Z");
+    expect(await start(kept, "pending_approval")).toBe(early.toISOString());
+    // One of its payouts is gone: its earliest start is not known.
+    await db().deleteFrom("payouts").where("payout_id", "=", one.payout_id).execute();
+    expect(await start(kept, "pending_approval")).toBeUndefined();
   });
   it("an approved refund carries the moment it was made in decidedAt", async () => {
     const { tripId } = await paidRide();
