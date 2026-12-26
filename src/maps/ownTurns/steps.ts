@@ -4,17 +4,19 @@
  * side, the lanes of an intersection); never the route server's seconds or weights (point 5).
  *
  * Point 12 (the owner: names are French, English or Swedish only): every text a driver could read that holds a letter
- * outside the Latin script is emptied whole; the step, its turn and its length stay. Latin letters with accents,
+ * outside the Latin script, or an Arabic-Indic digit, is emptied whole; the step, its turn and its length stay. Latin letters with accents,
  * digits, spaces and punctuation are kept.
  */
 type Json = Record<string, unknown>;
 
 const LETTER = /\p{L}/u;
 const LATIN = /\p{Script=Latin}/u;
+/** Arabic-Indic and Extended Arabic-Indic digits (the boss, 26 Dec 20:11 UTC: emptied like Arabic letters). */
+const ARABIC_DIGIT = /[\u0660-\u0669\u06F0-\u06F9]/u;
 
-/** True when every letter of the text is a Latin letter. */
+/** True when every letter of the text is a Latin letter and it holds no Arabic-Indic digit. */
 export function latinOnly(text: string): boolean {
-  for (const ch of text) if (LETTER.test(ch) && !LATIN.test(ch)) return false;
+  for (const ch of text) if ((LETTER.test(ch) && !LATIN.test(ch)) || ARABIC_DIGIT.test(ch)) return false;
   return true;
 }
 

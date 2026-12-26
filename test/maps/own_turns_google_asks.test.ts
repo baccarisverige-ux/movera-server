@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { alongRoute, decodePolyline } from "../../src/maps/polyline.js";
-import { ON, turnsWorld, type TurnsWorld } from "../support/ownTurns.js";
+import { OFF, ON, turnsWorld, type TurnsWorld } from "../support/ownTurns.js";
 import { FAR, MID } from "../support/roadLines171.js";
 
 /**
@@ -51,7 +51,7 @@ describe("off the line, asked of Google (own turns)", () => {
   });
 
   it("GET /routes/driving, a leg on Google's line: 120 m beside it asks Google, as before", async () => {
-    await t.dispatch({});
+    await t.dispatch(OFF);
     await leg();
     await t.w.moveTo(t.road(MID.lat));
     t.isToday(await t.nav(t.road(MID.lat)));
@@ -79,7 +79,7 @@ describe("off the line, asked of Google (own turns)", () => {
   /** Our line 180 m beside Google's (inside the 200 m guard), and the zone's off-route distance 100 m. */
   const near = async (own = true) => {
     t.fake.state.east = 180;
-    await t.dispatch({ ...(own ? ON : {}), liveTraffic: { on: true, offRouteMeters: 100 } });
+    await t.dispatch({ ...(own ? ON : OFF), liveTraffic: { on: true, offRouteMeters: 100 } });
   };
 
   it("the ETA tick, on our line 180 m beside Google's (off-route 100 m): Google is not asked, the time still comes from Google's line", async () => {

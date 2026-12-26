@@ -7,6 +7,8 @@ import { eastDeg, FAR, roadWorld } from "./roadLines171.js";
 type Step = Record<string, unknown> & { maneuver: Record<string, unknown> };
 export type Answer = { code: string; source: string; routedBy: string; routes: Array<{ distance: number; duration: number; geometry: { coordinates: [number, number][] }; legs: Array<Record<string, unknown> & { steps: Step[] }> }> };
 export const ON = { ownTurns: { on: true } };
+/** The only way to switch the turns off (contract.json#ownTurns.setting: missing = on). */
+export const OFF = { ownTurns: { on: false } };
 export type TurnsWorld = Awaited<ReturnType<typeof turnsWorld>>;
 
 export async function turnsWorld() {

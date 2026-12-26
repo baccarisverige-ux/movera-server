@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { alongRoute, decodePolyline } from "../../src/maps/polyline.js";
 import { SERVER_METERS, SERVER_SECONDS } from "../support/fakeRouteServer.js";
-import { turnsWorld, type TurnsWorld } from "../support/ownTurns.js";
+import { OFF, turnsWorld, type TurnsWorld } from "../support/ownTurns.js";
 import { FAR, MID } from "../support/roadLines171.js";
 
 /**
@@ -64,14 +64,19 @@ describe("the driver's line and turns from our own route server", () => {
     expect(url.searchParams.get("geometries")).toBe("geojson");
   });
 
-  it("switch missing or off: the answer without it, the route server is not asked", async () => {
-    for (const fields of [{}, { ownTurns: { on: false } }]) {
-      await t.dispatch(fields);
-      await t.w.reset();
-      await t.w.accepted();
-      t.isToday(await t.nav(FAR));
-    }
+  it("switch off ({ on: false }): the answer without it, the route server is not asked", async () => {
+    await t.dispatch(OFF);
+    await t.w.reset();
+    await t.w.accepted();
+    t.isToday(await t.nav(FAR));
     expect(t.fake.state.asks).toHaveLength(0);
+  });
+
+  it("switch missing: ON (the owner 2026-12-26 \"Don't start it off, start it on\"): our line and steps", async () => {
+    await t.dispatch({});
+    await t.w.reset();
+    await t.w.accepted();
+    t.isOwn(await t.nav(FAR));
   });
 
   it("a point outside the three areas: the answer without it, the route server is not asked", async () => {

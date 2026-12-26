@@ -4,7 +4,7 @@ import { contract } from "../../src/contract/contract.js";
 import { readEnv } from "../../src/env.js";
 import { insideTurnArea, TURN_AREAS } from "../../src/maps/ownTurns/areas.js";
 import { OwnRouteServer } from "../../src/maps/ownTurns/server.js";
-import { ownTurnsProblem } from "../../src/maps/ownTurns/settings.js";
+import { ownTurnsOnIn, ownTurnsProblem } from "../../src/maps/ownTurns/settings.js";
 import { OWN_LINE_GUARD_METERS } from "../../src/maps/ownTurns/answer.js";
 import { stepForDriver } from "../../src/maps/ownTurns/steps.js";
 import { fakeRouteServer, type FakeRouteServer } from "../support/fakeRouteServer.js";
@@ -28,6 +28,11 @@ describe("street names are never in Arabic letters", () => {
   });
   it("a name in two scripts is emptied whole", () => {
     expect(stepForDriver(step("Route Nationale 1 / الطريق الوطنية 1"))["name"]).toBe("");
+  });
+  it("Arabic-Indic digits are emptied too (the boss, 26 Dec 20:11 UTC); Latin digits stay", () => {
+    for (const text of ["Route ١", "RN ۹", "٣"]) expect(stepForDriver(step(text))["name"]).toBe("");
+    expect(stepForDriver(step("Rue X", { ref: "C ٢٠" }))["ref"]).toBe("");
+    expect(stepForDriver(step("RN 9"))["name"]).toBe("RN 9");
   });
   it("any other script too, and every text a driver could read", () => {
     const out = stepForDriver(step("Проспект", { ref: "ط و 1", destinations: "تونس", exits: "ب" }));
@@ -66,6 +71,12 @@ describe("the setting and the address", () => {
   it("ownTurns is { on } and nothing else; missing is fine", () => {
     for (const ok of [{}, { ownTurns: { on: true } }, { ownTurns: { on: false } }]) expect(ownTurnsProblem(ok)).toBeNull();
     for (const bad of [{ ownTurns: true }, { ownTurns: {} }, { ownTurns: { on: "yes" } }, { ownTurns: null }]) expect(ownTurnsProblem(bad)).toContain("ownTurns");
+  });
+  it("missing or { on: true } is ON; only { on: false } is OFF", () => {
+    expect(ownTurnsOnIn({})).toBe(true);
+    expect(ownTurnsOnIn({ ownTurns: { on: true } })).toBe(true);
+    expect(ownTurnsOnIn({ ownTurns: { on: false } })).toBe(false);
+    expect(ownTurnsOnIn(null)).toBe(true);
   });
   it("is a kept key: another screen's save that leaves it out does not wipe it", () => {
     expect(KEPT_KEYS.dispatch).toContain("ownTurns");

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { decodePolyline, encodePolyline } from "../../src/maps/polyline.js";
-import { ON, turnsWorld, type TurnsWorld } from "../support/ownTurns.js";
+import { OFF, ON, turnsWorld, type TurnsWorld } from "../support/ownTurns.js";
 import { FAR, MID } from "../support/roadLines171.js";
 
 /** contract.json#ownTurns: one leg, one maker of the line, kept on the trip; a fall back is for good and always carries a line. */
@@ -28,7 +28,7 @@ describe("who makes the line of a leg (own turns)", () => {
   });
 
   it("a leg that began with Google's line stays there when the switch goes on; the next leg is ours", async () => {
-    await t.dispatch({});
+    await t.dispatch(OFF);
     const { tripId } = await t.w.accepted();
     t.isToday(await t.nav(FAR));
     await t.dispatch(ON);
@@ -44,7 +44,7 @@ describe("who makes the line of a leg (own turns)", () => {
   it("the switch goes off in the middle of a leg: the answer without it, at once", async () => {
     await t.w.accepted();
     t.isOwn(await t.nav(FAR));
-    await t.dispatch({});
+    await t.dispatch(OFF);
     t.isToday(await t.nav(FAR));
     await t.dispatch(ON);
     t.isToday(await t.nav(FAR));
