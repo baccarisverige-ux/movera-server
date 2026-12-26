@@ -6,8 +6,8 @@ import { MIGRATIONS_DIR, migrate } from "../../src/db/migrate.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 
 /**
- * Batch 1 (contract 0.18.331): 0233_document_file_opened_index.sql reaches a database where 0245 and 0250 have already run
- * (release 3). The next start applies it, once, and nothing else of before; the rows that are there stay as they are.
+ * Batch 1 (contract 0.18.331): 0233_document_file_opened_index.sql reaches a database where 0232, 0245 and 0250 have already run
+ * (release 3 and the right price at the end). The next start applies it, once, and nothing else of before; the rows that are there stay as they are.
  */
 const LATE = "0233_document_file_opened_index.sql";
 let database: TestDatabase;
@@ -16,7 +16,7 @@ let before: string;
 beforeAll(async () => {
   database = await freshDatabase({ migrated: false });
   before = mkdtempSync(join(tmpdir(), "movera-before-0233-"));
-  // The database of release 3: every step up to 0250 except 0233.
+  // The database before this batch: every step up to 0250 except 0233.
   cpSync(MIGRATIONS_DIR, before, { recursive: true, filter: (src) => { const step = /(\d{4}_[a-z0-9_]+\.sql)$/.exec(src)?.[1]; return !step || (step !== LATE && step < "0251"); } });
 });
 afterAll(async () => {
@@ -31,6 +31,7 @@ describe("0233 on a database already at 0250", () => {
   it("runs on the next start, once, and changes no row that is there", async () => {
     const first = await migrate(database.pool, before);
     expect(first.at(-1)).toBe("0250_old_contact_person.sql");
+    expect(first).toContain("0232_complete_preview_price_key.sql");
     expect(first).toContain("0245_route_quote_line.sql");
     expect(first).not.toContain(LATE);
     expect(await index()).toEqual([]);
