@@ -3,6 +3,7 @@ import { contract } from "../contract/contract.js";
 import { noticeTexts } from "../notifications/noticeTexts.js";
 import { notify } from "../notifications/service.js";
 import { onboardingSettings, typeInfo } from "./onboardingSettings.js";
+import { BANK_STATEMENT } from "./bankReviewState.js";
 import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
 
 /**
@@ -38,9 +39,12 @@ export async function noticeDocumentReview(
   ex: Executor,
   doc: { document_id: string; driver_id: string; owner_kind: "driver" | "vehicle"; owner_id: string; type: string },
   decision: "approved" | "rejected",
-  note: string | null,
+  reason: string | null,
   now: Date,
 ): Promise<void> {
+  // v0.18.332 (driverBankDetails.review.notices): a clear statement is not told; a rejected one is, without the reason.
+  if (doc.type === BANK_STATEMENT && decision === "approved") return;
+  const note = doc.type === BANK_STATEMENT ? null : reason;
   let to = doc.driver_id;
   let country: string | null = null;
   if (doc.owner_kind === "vehicle") {

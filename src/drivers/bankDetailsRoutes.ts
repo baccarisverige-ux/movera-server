@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { withSecondFactorFailures } from "../admin/secondFactor.js";
+import { narrowToZones, parseQuery, ZoneFilterQuery } from "../admin/zoneFilter.js";
 import { authenticate, authenticateAdmin } from "../auth/guard.js";
 import type { Db } from "../db/db.js";
 import { readIdempotencyKey, runIdempotent } from "../http/idempotency.js";
@@ -8,7 +9,10 @@ import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
 import { sendBankNotices } from "../payments/bankChange.js";
 import { adminBankDetails, driverBankDetails, refuseWithoutKeys, revealBank, saveDriverBank, tellRefusedSave } from "./bankDetails.js";
+import { BANK_FILTERS, bankReviewWindow, listBankReviews } from "./bankReview.js";
 import { bankKeys } from "./bankDetailsStore.js";
+
+const BankListQuery = { filter: z.enum(BANK_FILTERS).default("waiting"), cursor: z.string().max(200).optional(), limit: z.coerce.number().int().min(1).max(200).default(50), ...ZoneFilterQuery };
 
 /** contract.json#driverBankDetails (v0.18.281): the driver's typed bank and the admin's masked read and reveal. */
 export async function bankDetailsRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret: string; clock?: () => Date }): Promise<void> {
@@ -37,6 +41,19 @@ export async function bankDetailsRoutes(app: FastifyInstance, deps: { db: Db; jw
   app.get(`${API_PREFIX}/admin/drivers/:driverId/bank-details`, async (request) => {
     const who = await authenticateAdmin(request, guard, "finance.read");
     return adminBankDetails(deps.db, who, driverIdOf(request), now());
+  });
+
+  // v0.18.332 (driverBankDetails.review): both to compare, in full and not kept anywhere; and the list of banks to check.
+  app.get(`${API_PREFIX}/admin/drivers/:driverId/bank-details/review`, async (request, reply) => {
+    void reply.header("Cache-Control", "no-store");
+    const who = await authenticateAdmin(request, guard, "documents.approve");
+    return deps.db.transaction().execute((trx) => bankReviewWindow(trx, who, driverIdOf(request), now()));
+  });
+  app.get(`${API_PREFIX}/admin/bank-reviews`, async (request) => {
+    const who = await authenticateAdmin(request, guard, "documents.approve");
+    const query = parseQuery(BankListQuery, request.query);
+    const { zones } = await narrowToZones(deps.db, who, query);
+    return listBankReviews(deps.db, zones.includes("*") ? null : zones, { filter: query.filter, limit: query.limit, ...(query.cursor ? { cursor: query.cursor } : {}) });
   });
 
   // The idempotency layer would store the answer, so it is not used (as admin/revealRoutes.ts): a code works once anyway.

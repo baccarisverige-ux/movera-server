@@ -9,6 +9,7 @@ import { PHOTO_TYPES, daysLeft, largestWarnDays, onboardingSettings, publishedOn
 import { expiredBlockers, isTestDriver, pickableCars, vehicleDocumentBlockers } from "./readiness.js";
 import { markSetOffline } from "./offlineReason.js";
 import { scheduleTimer } from "../jobs/timers.js";
+import { BANK_STATEMENT, bankReviewOf, shownStatus } from "./bankReviewState.js";
 import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
 
 /**
@@ -83,14 +84,16 @@ function documentLines(required: string[], docs: DocRow[], scope: Scope, setting
     const fix = { target: "document", documentType: type, scope, ...(vehicleId ? { vehicleId } : {}) };
     const base = { scope, documentType: type, ...(vehicleId ? { vehicleId } : {}), ...(doc ? { documentId: doc.document_id } : {}) };
     const kind = typeInfo(settings, type)?.kind;
+    // v0.18.332 (driverBankDetails.review.driverView): the bank statement never stops a driver from going online.
+    const todo: Level = type === BANK_STATEMENT ? "due_soon" : "blocks_online";
     if (kind === "admin_check" && doc?.status !== "approved" && doc?.status !== "rejected") {
       // The info session has its "How to book" page; an admin_check type of the admin's own only waits (item 14).
       if (type === INFO.type) out.push({ kind: "info_session_waiting", level: "waiting", ...base, status: INFO.status, fix: { target: "info_session", contentSlot: INFO.contentSlot } });
       else out.push({ kind: "admin_check_waiting", level: "waiting", ...base, status: INFO.status });
       continue;
     }
-    if (doc === undefined || doc.status === "missing") out.push({ kind: "document_needed", level: "blocks_online", ...base, status: "needed", fix });
-    else if (doc.status === "rejected") out.push({ kind: "document_rejected", level: "blocks_online", ...base, status: "rejected", ...(doc.review_note ? { reviewNote: doc.review_note } : {}), fix });
+    if (doc === undefined || doc.status === "missing") out.push({ kind: "document_needed", level: todo, ...base, status: "needed", fix });
+    else if (doc.status === "rejected") out.push({ kind: "document_rejected", level: todo, ...base, status: "rejected", ...(doc.review_note ? { reviewNote: doc.review_note } : {}), fix });
     else if (doc.status === "in_review") out.push({ kind: "document_in_review", level: "waiting", ...base, status: "in_review" });
     else if (doc.expires_at !== null) {
       const left = daysLeft(doc.expires_at, now);
@@ -101,6 +104,14 @@ function documentLines(required: string[], docs: DocRow[], scope: Scope, setting
     }
   }
   return out;
+}
+
+/** The driver's own documents; the bank statement as they may see it: approved only with the whole bank, never a reason. */
+async function ownDocs(ex: Executor, driverId: string): Promise<DocRow[]> {
+  const docs = await docsOf(ex, "driver", [driverId]);
+  if (!docs.some((d) => d.type === BANK_STATEMENT)) return docs;
+  const review = await bankReviewOf(ex, driverId);
+  return docs.map((d) => (d.type === BANK_STATEMENT ? { ...d, status: shownStatus(d, d.renewal_status ?? undefined, review), review_note: null, renewal_note: null } : d));
 }
 
 async function docsOf(ex: Executor, ownerKind: "driver" | "vehicle", ownerIds: string[]): Promise<DocRow[]> {
@@ -121,7 +132,7 @@ export async function listReminders(ex: Executor, driver: DriverLike, now: Date,
   let countrySettings: OnboardingSettings | undefined;
   if (driver.country) {
     const settings = (countrySettings = await onboardingSettings(ex, driver.country));
-    const own = await docsOf(ex, "driver", [driver.driver_id]);
+    const own = await ownDocs(ex, driver.driver_id);
     items.push(...documentLines(requiredOf(settings, "driver"), own, "driver", settings, now));
     if (driver.account_type === "fleet") items.push(...documentLines(requiredOf(settings, "fleet"), own, "fleet", settings, now));
     // The cars: an owner sees every car of his fleet; a member the one he picked.

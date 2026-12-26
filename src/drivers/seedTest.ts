@@ -2,6 +2,9 @@ import { sql } from "kysely";
 import type { Trx } from "../db/db.js";
 import { newId } from "../ids.js";
 import { type DocumentKey, sealFile } from "../documents/files.js";
+import { bankKeys, currentBank, storeBank } from "./bankDetailsStore.js";
+import { swedishAccount } from "./bankNumbers.js";
+import { BANK_STATEMENT } from "./bankReviewState.js";
 import { documentKind, requiredDocuments } from "./onboardingRules.js";
 
 /** v0.18.164 (owner 2026-11-25 upload safety): a tiny placeholder PNG (1x1) so every seeded file document has a file. */
@@ -127,6 +130,17 @@ export async function seedTestAccounts(trx: Trx, accounts: TestAccounts = DEFAUL
         await trx.insertInto("document_files").values({ document_id: saved.document_id, ...sealed }).onConflict((c) => c.column("document_id").doUpdateSet(sealed)).execute();
       }
     }
+  }
+
+  // v0.18.332 (driverBankDetails.review): the company's owner is paid, so his typed bank (made-up numbers) is there and
+  // approved with his bank statement. Only with a bank details key, and never over a bank that is there.
+  if (bankKeys() !== null && !(await currentBank(trx, ownerId))) {
+    const statement = await trx.selectFrom("documents").select(["document_id", "uploaded_at"]).where("owner_kind", "=", "driver").where("owner_id", "=", ownerId).where("type", "=", BANK_STATEMENT).executeTakeFirst();
+    const holderName = `${owner.firstName} ${owner.lastName}`;
+    const { clearingNumber, accountNumber, bankName, last4 } = swedishAccount("5491", "0000003");
+    await storeBank(trx, ownerId, { holderName, kind: "se", se: { clearingNumber, accountNumber } }, { country: "SE", last4, bankName }, now);
+    const bank = await currentBank(trx, ownerId);
+    if (statement?.uploaded_at) await trx.insertInto("driver_bank_reviews").values({ driver_id: ownerId, bank_id: bank!.bank_id, document_id: statement.document_id, file_at: statement.uploaded_at, decision: "approved", note: null, decided_by: "seed", decided_at: now }).onConflict((c) => c.doNothing()).execute();
   }
 
   // Riders: active, named.

@@ -44,7 +44,7 @@ export const companyPayoutSql = (payoutId: RawBuilder<unknown>) =>
  */
 /** The leavings of a company with money there (holdLeavingMember's audit lines), for the driver `driverId`. */
 const leavingsOf = (driverId: RawBuilder<unknown>) =>
-  sql`SELECT la.at, (la.detail->>'joinedAt')::timestamptz AS joined_at FROM admin_audit la
+  sql`SELECT la.at, (la.detail->>'joinedAt')::timestamptz AS joined_at, la.detail->>'fleetId' AS fleet_id FROM admin_audit la
        WHERE la.action = 'payout.hold' AND la.target_type = 'driver' AND la.target_id = ${driverId} AND la.admin_id IS NULL AND la.detail->>'fleetId' IS NOT NULL`;
 
 /** SQL: the earnings entry `e` was earned inside a stay the driver left (from the joining, unknown = always, to the leaving). */
@@ -73,6 +73,21 @@ export const leftStayMoneySql = (driverId: RawBuilder<unknown>) => sql<boolean>`
 
 /** SQL: nothing of the payout `payoutId` may be sent to the driver: the company's now (companyPayoutSql) or of a company they left. */
 export const companySendStopSql = (payoutId: RawBuilder<unknown>) => sql<boolean>`(${companyPayoutSql(payoutId)} OR ${leftCompanyPayoutSql(payoutId)})`;
+
+/**
+ * SQL: the driver who is PAID by the payout `payoutId`: for a company's payout (split to it, its driver a member now, or
+ * earned in a company the driver left) that company's owner, null when it has none; else the driver.
+ */
+export const payeeOfPayoutSql = (payoutId: RawBuilder<unknown>) => sql<string | null>`(SELECT CASE
+    WHEN pp.payee_split AND pp.payee_fleet_id IS NOT NULL THEN (SELECT f.owner_driver_id FROM fleets f WHERE f.fleet_id = pp.payee_fleet_id)
+    WHEN ${companyPayoutSql(sql.ref("pp.payout_id"))} THEN (SELECT f.owner_driver_id FROM drivers m JOIN fleets f ON f.fleet_id = m.fleet_id WHERE m.driver_id = pp.driver_id)
+    WHEN ${leftCompanyPayoutSql(sql.ref("pp.payout_id"))} THEN (
+      SELECT f.owner_driver_id FROM (${leavingsOf(sql.ref("pp.driver_id"))}) s LEFT JOIN fleets f ON f.fleet_id = s.fleet_id
+       WHERE CASE WHEN EXISTS (SELECT 1 FROM earnings_entries pe WHERE pe.payout_id = pp.payout_id)
+                  THEN EXISTS (SELECT 1 FROM earnings_entries pe WHERE pe.payout_id = pp.payout_id AND pe.at < s.at AND (s.joined_at IS NULL OR pe.at >= s.joined_at))
+                  ELSE pp.period_start < s.at AND (s.joined_at IS NULL OR pp.period_end > s.joined_at) END
+       ORDER BY s.at LIMIT 1)
+    ELSE pp.driver_id END FROM payouts pp WHERE pp.payout_id = ${payoutId})`;
 
 export async function isCompanyPayout(ex: Executor, payoutId: string): Promise<boolean> {
   return (await sql<{ company: boolean }>`SELECT ${companyPayoutSql(sql`${payoutId}`)} AS company`.execute(ex)).rows[0]!.company;

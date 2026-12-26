@@ -1,19 +1,21 @@
 import { sql, type RawBuilder } from "kysely";
 import type { Executor } from "../db/db.js";
+import { payeeOfPayoutSql } from "../payments/companyStop.js";
+import { bankIsApprovedSql } from "./bankReviewState.js";
 
 /**
- * Money leaves to a driver only while his bank is approved. Asked by "Mark as paid" (admin/payouts.ts) and, through
- * sendStopSql, by every transfer of the card job (payments/connect.ts). No bank has a review yet, so nobody's is approved.
+ * contract.json#driverBankDetails.approvedBank: money leaves only while the bank of the one who is PAID is approved (the
+ * driver; for a company's payout its owner), in every zone. Asked by "Mark as paid" (admin/payouts.ts) and, through
+ * sendStopSql, by every transfer of the card job (payments/connect.ts).
  */
-export const bankApprovedSql = (_driverId: RawBuilder<unknown>) => sql<boolean>`false`;
 
-/** Which payouts need the approved bank of their driver: all of them, in every zone. The one line that says so. */
-const bankNeededSql = (_payoutId: RawBuilder<unknown>) => sql<boolean>`true`;
-
-/** SQL: the payout `payoutId` (a column reference) waits, because its driver's bank is needed and not approved. */
-export const bankStopSql = (payoutId: RawBuilder<unknown>) =>
-  sql<boolean>`(${bankNeededSql(payoutId)} AND NOT EXISTS (SELECT 1 FROM payouts ba WHERE ba.payout_id = ${payoutId} AND ${bankApprovedSql(sql`ba.driver_id`)}))`;
+/** SQL: the payout `payoutId` (a column reference) waits, because the bank of the one who is paid is not approved. */
+export const bankStopSql = (payoutId: RawBuilder<unknown>) => sql<boolean>`(NOT ${bankIsApprovedSql(payeeOfPayoutSql(payoutId))})`;
 
 export async function isBankStopped(ex: Executor, payoutId: string): Promise<boolean> {
   return (await sql<{ stop: boolean }>`SELECT ${bankStopSql(sql`${payoutId}`)} AS stop`.execute(ex)).rows[0]!.stop;
+}
+/** Is this driver's own bank approved (no payout day is promised before)? */
+export async function isBankApproved(ex: Executor, driverId: string): Promise<boolean> {
+  return (await sql<{ ok: boolean }>`SELECT ${bankIsApprovedSql(sql`${driverId}`)} AS ok`.execute(ex)).rows[0]!.ok;
 }

@@ -5,7 +5,6 @@ import type { Executor, Trx } from "../db/db.js";
 import type { Principal } from "../auth/guard.js";
 import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { parseBody } from "../http/validate.js";
-import { reviewDocument } from "../documents/service.js";
 import { carRuleProblems, categoryProblem, onboardingSettings, type Fuel } from "../drivers/onboardingSettings.js";
 import { vehicleCountry, vehicleDocumentBlockers } from "../drivers/readiness.js";
 import { driverView, loadDriver, vehicleFullView, type DriverRow, type VehicleRow } from "../drivers/service.js";
@@ -37,7 +36,6 @@ const UpdateBody = z.object({
 });
 const LinkBody = z.object({ expectedVersion: z.number().int().min(1), driverId: ID.nullable() });
 const CategoriesBody = z.object({ expectedVersion: z.number().int().min(1), categoryIds: z.array(z.string().min(1).max(40)).min(1).max(20) });
-const BankBody = z.object({ decision: z.enum(["approved", "rejected"]), note: z.string().max(1000).optional() });
 
 type Car = VehicleRow & { fuel: Fuel | null };
 const covers = (who: Principal, zone: string | null | undefined) => who.zones.includes("*") || (zone !== null && zone !== undefined && who.zones.includes(zone));
@@ -187,18 +185,6 @@ export async function adminSetDriverCategories(trx: Trx, who: Principal, driverI
   await trx.updateTable("drivers").set({ category_ids: ids, version: row.version + 1, updated_at: now }).where("driver_id", "=", driverId).execute();
   await audit(trx, { adminId: who.subjectId, action: "driver.categories", targetType: "driver", targetId: driverId, zoneId: row.zone_ids[0] ?? null, detail: { from: row.category_ids, to: ids }, at: now });
   return maskDriverView(await driverView(trx, await loadDriver(trx, driverId), "admin", now), who);
-}
-
-/** POST /admin/drivers/{driverId}/bank/review (documents.approve): the bank details document's review. */
-export async function adminReviewBank(trx: Trx, who: Principal, driverId: string, rawBody: unknown, now: Date) {
-  await driverOfAdmin(trx, who, driverId);
-  const body = parseBody(BankBody, rawBody);
-  if (body.decision === "rejected" && !body.note?.trim()) throw badRequest("Say why the bank details are rejected.", "note_required");
-  const doc = await trx.selectFrom("documents").select("document_id").where("owner_kind", "=", "driver").where("owner_id", "=", driverId).where("type", "=", "bank_statement").executeTakeFirst();
-  if (doc === undefined) throw notFound("No bank details are uploaded yet.", "bank_not_uploaded");
-  // v0.18.5 (G2-D1): new bank details waiting as a renewal are the ones reviewed.
-  const renewal = await trx.selectFrom("document_renewals").select("renewal_id").where("document_id", "=", doc.document_id).where("status", "=", "in_review").executeTakeFirst();
-  return reviewDocument(trx, who, renewal?.renewal_id ?? doc.document_id, { decision: body.decision, ...(body.note ? { note: body.note } : {}) }, now);
 }
 
 const CountryBody = z.object({ expectedVersion: z.number().int().min(1), country: z.string().regex(/^[A-Z]{2}$/), reason: z.string().max(500).optional() });

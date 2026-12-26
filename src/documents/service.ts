@@ -9,6 +9,7 @@ import { openFile, sealFile, type DocumentKey } from "./files.js";
 import { applyDocumentNumbers, NUMBERS_SINCE, OLDER_PANEL, type NumbersBody } from "./documentNumbers.js";
 import { contractAtLeast } from "../drivers/reminders.js";
 import type { Principal } from "../auth/guard.js";
+import { BANK_STATEMENT, bankReviewOf, bankReviewsOf, endBankReview, lockBankOf, shownStatus, type AdminBankReview } from "../drivers/bankReviewState.js";
 
 /**
  * Driver and car documents (contract v0.5.3 §14). One row per owner and type; a new upload replaces it (back
@@ -70,6 +71,9 @@ type RenewalRow = {
   version: number;
 };
 
+/** v0.18.332 (driverBankDetails.review.driverView): no reason ever reaches the driver for the bank statement. */
+const noteFor = (note: string | null, type: string, viewer: "driver" | "admin") => (note !== null && !(viewer === "driver" && type === BANK_STATEMENT) ? { reviewNote: note } : {});
+
 /** v0.18.5 (G2-D1, documentRenewal): a renewal as a Document, renewalOf = the approved document it renews. */
 function renewalView(r: RenewalRow, main: { owner_id: string; type: string }, viewer: "driver" | "admin") {
   return {
@@ -83,7 +87,7 @@ function renewalView(r: RenewalRow, main: { owner_id: string; type: string }, vi
     mediaType: r.media_type,
     uploadedAt: r.uploaded_at.toISOString(),
     ...(r.reviewed_at ? { reviewedAt: r.reviewed_at.toISOString() } : {}),
-    ...(r.review_note !== null ? { reviewNote: r.review_note } : {}),
+    ...noteFor(r.review_note, main.type, viewer),
     version: r.version,
     renewalOf: r.document_id,
   };
@@ -103,19 +107,19 @@ export type Upload = { type: string; ownerId?: string | undefined; expiresAt?: s
 const fileUrl = (row: DocumentRow, viewer: "driver" | "admin") =>
   row.file_name === null ? {} : { fileUrl: viewer === "admin" ? `/api/v1/admin/documents/${row.document_id}/file` : `/api/v1/driver/documents/${row.document_id}/file` };
 
-export function documentView(row: DocumentRow, viewer: "driver" | "admin") {
+export function documentView(row: DocumentRow, viewer: "driver" | "admin", status: string = row.status) {
   return {
     documentId: row.document_id,
     ownerId: row.owner_id,
     type: row.type,
-    status: row.status,
+    status,
     ...(row.expires_at ? { expiresAt: row.expires_at.toISOString() } : {}),
     ...fileUrl(row, viewer),
     ...(row.file_name !== null ? { fileName: row.file_name } : {}),
     ...(row.media_type !== null ? { mediaType: row.media_type } : {}),
     ...(row.uploaded_at ? { uploadedAt: row.uploaded_at.toISOString() } : {}),
-    ...(row.reviewed_at ? { reviewedAt: row.reviewed_at.toISOString() } : {}),
-    ...(row.review_note !== null ? { reviewNote: row.review_note } : {}),
+    ...(row.reviewed_at && status === row.status ? { reviewedAt: row.reviewed_at.toISOString() } : {}),
+    ...noteFor(row.review_note, row.type, viewer),
     version: row.version,
   };
 }
@@ -135,15 +139,17 @@ export async function documentSummaries(ex: Executor, ownerKind: "driver" | "veh
 }
 
 /** S06 F9: documentSummaries of many owners in two queries (the documents, then their waiting renewals). */
-export async function documentSummariesOf(ex: Executor, ownerKind: "driver" | "vehicle", ownerIds: string[]) {
+export async function documentSummariesOf(ex: Executor, ownerKind: "driver" | "vehicle", ownerIds: string[], viewer: "driver" | "admin" = "admin") {
   const out = new Map<string, Array<ReturnType<typeof documentSummary> | { documentId: string; type: string; status: string; expiresAt?: string; renewalOf: string; hasFile: boolean }>>();
   if (ownerIds.length === 0) return out;
   const rows = await ex.selectFrom("documents").selectAll().where("owner_kind", "=", ownerKind).where("owner_id", "in", ownerIds).orderBy("created_at").orderBy("document_id").execute();
   const renewals = await renewalsOf(ex, rows.map((r) => r.document_id));
+  // v0.18.332: for the driver the bank statement is approved only with the whole bank.
+  const reviews = viewer === "driver" ? await bankReviewsOf(ex, rows.filter((r) => r.type === BANK_STATEMENT).map((r) => r.owner_id)) : undefined;
   // v0.18.5 (G2-D1): a waiting renewal is listed right after the document it renews.
   for (const r of rows) {
     const renewal = renewals.get(r.document_id);
-    const own = documentSummary(r as DocumentRow);
+    const own = { ...documentSummary(r as DocumentRow), ...(reviews ? { status: shownStatus(r, renewal?.status, reviews.get(r.owner_id)) } : {}) };
     const list = out.get(r.owner_id) ?? [];
     list.push(own);
     if (renewal) list.push({ documentId: renewal.renewal_id, type: r.type, status: renewal.status, ...(renewal.expires_at ? { expiresAt: renewal.expires_at.toISOString() } : {}), renewalOf: r.document_id, hasFile: true });
@@ -169,12 +175,15 @@ export async function listDocuments(ex: Executor, driverId: string, statuses?: s
   if (me?.account_type === "driver") q = q.where("owner_kind", "=", "driver");
   const rows = await q.orderBy("created_at").execute();
   const renewals = await renewalsOf(ex, rows.map((r) => r.document_id));
+  // v0.18.332 (driverBankDetails.review.driverView): the bank statement is approved only with the whole bank.
+  const review = rows.some((r) => r.type === BANK_STATEMENT) ? await bankReviewOf(ex, driverId) : undefined;
   const keep = (status: string) => !statuses?.length || statuses.includes(status);
   // v0.18.5 (G2-D1): the approved document and, after it, its waiting renewal.
   const items = rows.flatMap((r) => {
     const renewal = renewals.get(r.document_id);
+    const status = shownStatus(r, renewal?.status, review);
     return [
-      ...(keep(r.status) ? [documentView(r as DocumentRow, "driver")] : []),
+      ...(keep(status) ? [documentView(r as DocumentRow, "driver", status)] : []),
       ...(renewal && keep(renewal.status) ? [renewalView(renewal, r, "driver")] : []),
     ];
   });
@@ -215,7 +224,13 @@ export async function uploadDocument(trx: Trx, key: DocumentKey, driverId: strin
     ownerId = car.vehicle_id;
   }
   if (expected !== ownerKind) throw badRequest(`${upload.type} belongs to a ${expected === "vehicle" ? "car" : "person"}.`, "wrong_document_owner");
-  const expiresAt = upload.expiresAt ? new Date(upload.expiresAt) : null;
+  // v0.18.332 (driverBankDetails.review): the bank statement has no end date; a new file ends an approval, under his row lock.
+  const statement = upload.type === BANK_STATEMENT;
+  if (statement) {
+    await lockBankOf(trx, driverId);
+    await endBankReview(trx, driverId, now);
+  }
+  const expiresAt = upload.expiresAt && !statement ? new Date(upload.expiresAt) : null;
   if (expiresAt !== null && Number.isNaN(expiresAt.getTime())) throw badRequest("expiresAt is not a date.", "invalid_expires_at");
   if (expiresAt !== null) assertExpiryWithin(expiresAt, now);
 
@@ -321,6 +336,27 @@ export function addMonths(date: Date, months: number): Date {
   return out;
 }
 
+/**
+ * v0.18.332 (driverBankDetails.review.step1): the statement alone is marked clear or rejected; approved (an older admin
+ * page) counts as clear, stored as an approved document. His row is locked before the document. A rejection, or a statement
+ * that was not clear before, ends the decision on the whole bank.
+ */
+async function statementStep(trx: Trx, documentId: string, body: { decision: "approved" | "rejected" | "clear" }, now: Date): Promise<ReviewBody> {
+  const main = (await trx.selectFrom("document_renewals").select("document_id").where("renewal_id", "=", documentId).executeTakeFirst())?.document_id ?? documentId;
+  const doc = await trx.selectFrom("documents").select(["type", "driver_id"]).where("document_id", "=", main).executeTakeFirst();
+  if (doc?.type !== BANK_STATEMENT) {
+    if (body.decision === "clear") throw badRequest("Only the bank statement is marked clear.", "clear_not_allowed");
+    return body as ReviewBody;
+  }
+  await lockBankOf(trx, doc.driver_id);
+  const before = await trx.selectFrom("documents").select("status").where("document_id", "=", documentId).executeTakeFirst();
+  if (body.decision === "rejected" || before?.status !== "approved") await endBankReview(trx, doc.driver_id, now);
+  return { ...body, decision: body.decision === "rejected" ? "rejected" : "approved" };
+}
+/** The answer to staff: the statement also says how far the whole bank is. */
+const withBankReview = async <T extends { type: string }>(trx: Trx, driverId: string, view: T): Promise<T & { bankReview?: AdminBankReview }> =>
+  view.type === BANK_STATEMENT ? { ...view, bankReview: await bankReviewOf(trx, driverId) } : view;
+
 type ReviewBody = { decision: "approved" | "rejected"; expiresAt?: string | undefined; issuedAt?: string | undefined; note?: string | undefined } & NumbersBody;
 
 /** Doc dates: is the issue day (its UTC calendar day, as the admin sends it) after today in the country's own zone? */
@@ -331,6 +367,7 @@ export function issuedDayInFuture(issued: Date, now: Date, country: string | nul
 
 /** The expiry an approval sets: the admin's date, else issuedAt + validMonths, else `fallback`; checked (items 1, R9, D5.8). */
 async function approvalExpiry(trx: Trx, row: DocumentRow, body: ReviewBody, fallback: Date | null, now: Date): Promise<Date | null> {
+  if (row.type === BANK_STATEMENT) return null;
   // v0.18.0 (owner item 1, contract.json#driverOnboarding.documentExpiry): the admin types the expiry date when
   // approving a type of the country's expiringTypes; the admin's date wins over the one the driver sent.
   let typed = body.expiresAt ? new Date(body.expiresAt) : null;
@@ -360,7 +397,8 @@ async function approvalExpiry(trx: Trx, row: DocumentRow, body: ReviewBody, fall
  * rejection needs a note (G2-D5.7); a renewal's id reviews the renewal (G2-D1): approving it puts its file and end date
  * on the document (same documentId), rejecting it leaves the approved document as it was.
  */
-export async function reviewDocument(trx: Trx, who: Principal, documentId: string, body: ReviewBody, now: Date, panel: { contractVersion?: unknown } = {}) {
+export async function reviewDocument(trx: Trx, who: Principal, documentId: string, sent: Omit<ReviewBody, "decision"> & { decision: "approved" | "rejected" | "clear" }, now: Date, panel: { contractVersion?: unknown } = {}) {
+  const body = await statementStep(trx, documentId, sent, now);
   // v0.18.226 versionGate (contract.json#documentNumbers.versionGate): the typed fields are required only from a panel of 0.18.226+.
   const gate = { strict: contractAtLeast(panel.contractVersion, NUMBERS_SINCE) };
   const renewal = (await trx.selectFrom("document_renewals").selectAll().where("renewal_id", "=", documentId).forUpdate().executeTakeFirst()) as (RenewalRow & { key_id: string; iv: Buffer; tag: Buffer; ciphertext: Buffer }) | undefined;
@@ -383,8 +421,7 @@ export async function reviewDocument(trx: Trx, who: Principal, documentId: strin
   // v0.18.3 (R6): the bell notice, with the reason.
   await noticeDocumentReview(trx, row, body.decision, body.note ?? null, now);
   await audit(trx, { adminId: who.subjectId, action: "document.review", targetType: "document", targetId: documentId, zoneId: await zoneOfDocument(trx, row), detail: { driverId: row.driver_id, type: row.type, from: row.status, to: body.decision, note: body.note ?? null, ...(numbers.olderPanel ? { numbers: OLDER_PANEL } : {}) }, at: now });
-  const fresh = await trx.selectFrom("documents").selectAll().where("document_id", "=", documentId).executeTakeFirstOrThrow();
-  return documentView(fresh as DocumentRow, "admin");
+  return documentForAdmin(trx, documentId);
 }
 
 async function reviewRenewal(trx: Trx, who: Principal, renewal: RenewalRow & { key_id: string; iv: Buffer; tag: Buffer; ciphertext: Buffer }, body: ReviewBody, now: Date, gate: { strict: boolean }) {
@@ -397,7 +434,7 @@ async function reviewRenewal(trx: Trx, who: Principal, renewal: RenewalRow & { k
     await noticeDocumentReview(trx, row, "rejected", body.note ?? null, now);
     await audit(trx, { adminId: who.subjectId, action: "document.review", targetType: "document", targetId: row.document_id, zoneId, detail, at: now });
     const fresh = (await trx.selectFrom("document_renewals").select([...RENEWAL_FIELDS]).where("renewal_id", "=", renewal.renewal_id).executeTakeFirstOrThrow()) as RenewalRow;
-    return renewalView(fresh, row, "admin");
+    return withBankReview(trx, row.driver_id, renewalView(fresh, row, "admin"));
   }
   const expiresAt = await approvalExpiry(trx, row, body, renewal.expires_at, now);
   // v0.18.226 (contract.json#documentNumbers): a renewal needs the licence number / the tick too.
@@ -412,8 +449,12 @@ async function reviewRenewal(trx: Trx, who: Principal, renewal: RenewalRow & { k
   await trx.deleteFrom("document_renewals").where("renewal_id", "=", renewal.renewal_id).execute();
   await noticeDocumentReview(trx, row, "approved", body.note ?? null, now);
   await audit(trx, { adminId: who.subjectId, action: "document.review", targetType: "document", targetId: row.document_id, zoneId, detail: { ...detail, ...(numbers.olderPanel ? { numbers: OLDER_PANEL } : {}) }, at: now });
-  const fresh = await trx.selectFrom("documents").selectAll().where("document_id", "=", row.document_id).executeTakeFirstOrThrow();
-  return documentView(fresh as DocumentRow, "admin");
+  return documentForAdmin(trx, row.document_id);
+}
+/** A document as staff see it; the bank statement with bankReview. */
+export async function documentForAdmin(trx: Trx, documentId: string) {
+  const fresh = (await trx.selectFrom("documents").selectAll().where("document_id", "=", documentId).executeTakeFirstOrThrow()) as DocumentRow;
+  return withBankReview(trx, fresh.driver_id, documentView(fresh, "admin"));
 }
 
 /** v0.18.164: the kind of a document's type in its country (the country's custom type, else the contract's). */

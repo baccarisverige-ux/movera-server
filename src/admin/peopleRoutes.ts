@@ -25,7 +25,8 @@ import { cursorOf, readCursor } from "./lists.js";
 import { firstPageTotal, TotalQuery, totalAfterPage, withTotal } from "./listTotal.js";
 import { maskDriverView } from "./masking.js";
 import { narrowToZones, parseQuery, withoutZoneFilter, ZoneFilterQuery } from "./zoneFilter.js";
-import { adminLinkVehicleDriver, adminReviewBank, adminSetDriverCategories, adminSetDriverAddress, adminSetDriverCountry, adminUpdateVehicle } from "./vehicleActions.js";
+import { adminLinkVehicleDriver, adminSetDriverCategories, adminSetDriverAddress, adminSetDriverCountry, adminUpdateVehicle } from "./vehicleActions.js";
+import { adminReviewBank } from "../drivers/bankReview.js";
 
 /** contract v0.5.3 §14 (admin side): fleets, driver detail, vehicles list and review, document review and file. */
 
@@ -42,7 +43,7 @@ const VehiclesQuery = { ...Page, ...TotalQuery, status: many, driverId: ID.optio
 const FleetReviewBody = z.object({ ...Version, decision: z.enum(["approved", "rejected", "blocked"]), note: z.string().max(1000).optional() });
 const VersionBody = z.object(Version);
 const VehicleReviewBody = z.object({ ...Version, decision: z.enum(["approved", "rejected", "blocked"]), note: z.string().max(1000).optional(), categoryIds: z.array(z.string().regex(/^[a-z][a-z0-9_]{1,39}$/)).max(20).optional() });
-const DocumentReviewBody = z.object({ decision: z.enum(["approved", "rejected"]), expiresAt: z.string().datetime().optional(), issuedAt: z.string().datetime().optional(), note: z.string().max(1000).optional(),
+const DocumentReviewBody = z.object({ decision: z.enum(["approved", "rejected", "clear"]), expiresAt: z.string().datetime().optional(), issuedAt: z.string().datetime().optional(), note: z.string().max(1000).optional(),
   // v0.18.226 (contract.json#documentNumbers): the licence number typed and the "matches the document" tick.
   licenceNumber: z.string().max(100).optional(), confirm: z.object({ orgNumber: z.string().max(40).optional() }).optional(),
   // P1d-2 (contract.json#documentNumbers.plate / vat / address): the typed plate, the VAT answer, the company address.

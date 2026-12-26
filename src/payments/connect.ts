@@ -13,7 +13,7 @@ import { CARD_JOB_LOCK, noteFailure, noteSuccess, notBackedOff, recordOp, stripe
 import type { StripeCardApi } from "./stripe.js";
 import "./cardSchema.js";
 import { baselineFromAccount, driverBankHoldView, driverPayable, noBankHoldSql, runningBankHold } from "./bankChange.js";
-import { cardJobPays, cardJobPaysPayoutSql } from "../config/bankDetailsMode.js";
+import { cardJobPaysPayoutSql, payoutDayInZone } from "../config/bankDetailsMode.js";
 import { bankStopSql } from "../drivers/bankApproved.js";
 import { companySendStopSql, companyStopAlerts, forgetNotSent, isCompanyMember, maybeSentSql, payoutPauseView, refuseCompanyMember, sentBefore } from "./companyStop.js";
 
@@ -80,7 +80,7 @@ export async function driverPayoutAccount(trx: Executor, driverId: string, now: 
   // Company stop (companyStop.ts): a company's driver with an account opened before is not paid on it: the money is kept.
   const paidHere = status === "active" && !(await isCompanyMember(trx, driverId));
   const next = paidHere ? await nextPayoutOf(trx, driverId, now) : null;
-  const nextOn = next !== null && (await cardJobPays(trx, next.zoneId));
+  const nextOn = next !== null && (await payoutDayInZone(trx, next.zoneId));
   // The whole waiting sum while they are not paid here or their payouts are paused, as before.
   const waiting = next === null ? payouts.reduce((sum, p) => sum + Number(p.amount_minor), 0) + unpaid : await heldBySwitch(trx, payouts, account!.account_id, now);
   return {
@@ -89,7 +89,7 @@ export async function driverPayoutAccount(trx: Executor, driverId: string, now: 
     ...(await driverBankHoldView(trx, driverId, now)),
     heldBalance: { amountMinor: waiting, currency }, // also the waiting sum while paused
     // Never a made-up date: null while the payouts are paused (by an admin, after leaving a company, a bank change).
-    // v0.18.271 (contract.json#bankPayouts.driverView): null too while the zone of his next payout has the switch off, or is paid by hand (typed).
+    // v0.18.271 (contract.json#bankPayouts.driverView): null too while the zone of his next payout has the switch off; a typed zone, paid by hand, shows the day (driverBankDetails.approvedBank.payoutDay).
     nextPayoutAt: nextOn ? next!.nextPayoutAt : null,
     ...(await payoutPauseView(trx, driverId)),
   };

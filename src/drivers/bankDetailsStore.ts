@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 import { sql, type ColumnType } from "kysely";
 import type { Db, Executor, Trx } from "../db/db.js";
 import { ApiError } from "../http/errors.js";
+import { newId } from "../ids.js";
 
 /**
  * contract.json#driverBankDetails.store / .key (v0.18.281): the two tables of typed bank details. The numbers and the
@@ -14,7 +15,7 @@ type Sealed = { key_id: string; iv: Buffer; tag: Buffer; ciphertext: Buffer };
 type Columns = Sealed & { driver_id: string; kind: "se" | "iban"; country: string; last4: string; bank_name: string | null; changed_at: At };
 declare module "../db/schema.js" {
   interface Database {
-    driver_bank_details: Columns & { history_id: string };
+    driver_bank_details: Columns & { history_id: string; bank_id: string; saved_at: At };
     driver_bank_details_history: Columns & { history_id: ColumnType<string, never, never> };
     driver_contact_changes: { change_id: ColumnType<string, never, never>; driver_id: string; what: "phone" | "email"; old_value: string; changed_at: At };
   }
@@ -69,14 +70,15 @@ export const currentBank = (ex: Executor, driverId: string) => ex.selectFrom("dr
 export async function storeBank(trx: Trx, driverId: string, secret: BankSecret, clear: BankClear, now: Date): Promise<string> {
   const values = { driver_id: driverId, kind: secret.kind, country: clear.country, last4: clear.last4, bank_name: clear.bankName, changed_at: now, ...seal(driverId, secret) };
   const { history_id } = await trx.insertInto("driver_bank_details_history").values(values).returning("history_id").executeTakeFirstOrThrow();
-  await trx.insertInto("driver_bank_details").values({ ...values, history_id }).onConflict((oc) => oc.column("driver_id").doUpdateSet({ ...values, history_id })).execute();
+  const bankId = newId("bnk", now.getTime());
+  await trx.insertInto("driver_bank_details").values({ ...values, history_id, bank_id: bankId, saved_at: now }).onConflict((oc) => oc.column("driver_id").doUpdateSet({ ...values, history_id, bank_id: bankId, saved_at: now })).execute();
   return history_id;
 }
-/** The same bank with another holder name or BIC: the newest text replaces the stored one; it is no change of the bank. */
-export async function restateBank(trx: Trx, driverId: string, historyId: string, secret: BankSecret): Promise<void> {
+/** The same bank with another holder name or BIC: the newest text replaces the stored one; no change of the bank for the pause, a new one to approve. */
+export async function restateBank(trx: Trx, driverId: string, historyId: string, secret: BankSecret, now: Date): Promise<void> {
   const sealed = seal(driverId, secret);
   await trx.updateTable("driver_bank_details_history").set(sealed).where("history_id", "=", historyId).execute();
-  await trx.updateTable("driver_bank_details").set(sealed).where("driver_id", "=", driverId).execute();
+  await trx.updateTable("driver_bank_details").set({ ...sealed, bank_id: newId("bnk", now.getTime()), saved_at: now }).where("driver_id", "=", driverId).execute();
 }
 
 /** Rows sealed with an older key are sealed with the newest one, up to 100 per table; returns how many. A row that does not open is left. */
@@ -98,8 +100,9 @@ export async function reencryptBankDetails(db: Db): Promise<number> {
   return done;
 }
 
-/** The driver's account erase (accounts/deletion.ts): numbers, holder names, history and old contacts, with the refused bank save notices written to them (no other notice: the address may be another person's now). */
+/** The driver's account erase (accounts/deletion.ts): the decisions, numbers, holder names, history and old contacts, with the refused bank save notices written to them (no other notice: the address may be another person's now). */
 export const BANK_DETAILS_ERASE_SQL = (driverId: string) => [
+  ["driver_bank_reviews", sql`DELETE FROM driver_bank_reviews WHERE driver_id = ${driverId}`],
   ["driver_bank_details", sql`DELETE FROM driver_bank_details WHERE driver_id = ${driverId}`],
   ["driver_bank_details_history", sql`DELETE FROM driver_bank_details_history WHERE driver_id = ${driverId}`],
   ["outbound_notices_old_contacts", sql`DELETE FROM outbound_notices WHERE kind = 'bank_save_refused' AND to_address IN (SELECT old_value FROM driver_contact_changes WHERE driver_id = ${driverId})`],

@@ -36,6 +36,12 @@ export async function cardJobPays(ex: Executor, zoneId: string | null | undefine
 }
 
 /**
+ * driverBankDetails.approvedBank.payoutDay: the weekly day may be shown for a payout of this zone: the card job pays there, or
+ * its drivers type their bank and staff pay by hand.
+ */
+export const payoutDayInZone = async (ex: Executor, zoneId: string | null | undefined): Promise<boolean> => (await zoneBankDetailsMode(ex, zoneId)) === "typed" || (await cardJobPays(ex, zoneId));
+
+/**
  * SQL: the card job sends the payout `payoutId`: cardJobPaysSql in its own zone; one without a zone follows the zone its
  * driver is in now, their first (bankPayouts.noZone). A driver without any zone: no, the payout waits.
  */

@@ -18,6 +18,7 @@ import { scheduleTimer } from "../jobs/timers.js";
 import { CLEAR_OFFLINE_REASON } from "./offlineReason.js";
 import { availabilityOnTrip, noteFixAfterOutage, offlineAfterTripView } from "./presence.js";
 import { documentSummaries, documentSummariesOf } from "../documents/service.js";
+import { bankReviewsOf, type AdminBankReview } from "./bankReviewState.js";
 import { EXTRA_CATEGORIES, carRuleProblems, categoryProblem, liveRequiredDocuments, onboardingSettings, onboardingSettingsOf, requiredOf, type Fuel, type OnboardingSettings } from "./onboardingSettings.js";
 import { expiredBlockers, pickableCars, vehicleCountry, vehicleDocumentBlockers } from "./readiness.js";
 import { signUpOf } from "./reminders.js";
@@ -135,7 +136,7 @@ type FleetRow = { fleet_id: string; name: string; status: string; owner_driver_i
 type Summaries = Awaited<ReturnType<typeof documentSummariesOf>> extends Map<string, infer V> ? V : never;
 
 /** What driverView reads besides the driver row, per driver. */
-type ViewParts = { location: LocationRow | undefined; active: { trip_id: string } | undefined; fleet: FleetRow | undefined; documents: Summaries; pendingInvitations: number; settings: OnboardingSettings; signUp: Record<string, unknown> };
+type ViewParts = { location: LocationRow | undefined; active: { trip_id: string } | undefined; fleet: FleetRow | undefined; documents: Summaries; bankReview?: AdminBankReview | undefined; pendingInvitations: number; settings: OnboardingSettings; signUp: Record<string, unknown> };
 
 const firstBy = <T,>(list: T[], key: (t: T) => string | null) => {
   const m = new Map<string, T>();
@@ -164,7 +165,9 @@ async function viewParts(ex: Executor, rows: DriverRow[], viewer: "driver" | "ad
   // v0.18.17 (contract.json#bookLater): a booked ride held for later (scheduled, accepted) is not the current trip.
   const active = await ex.selectFrom("trips").select(["trip_id", "driver_id"]).where("driver_id", "in", ids).where("status", "in", [...DRIVER_ASSIGNED]).where(NOT_HELD).execute();
   const fleets = fleetIds.length ? await ex.selectFrom("fleets").select(["fleet_id", "name", "status", "owner_driver_id", "created_at"]).where("fleet_id", "in", fleetIds).execute() : [];
-  const documents = await documentSummariesOf(ex, "driver", ids);
+  const documents = await documentSummariesOf(ex, "driver", ids, viewer);
+  // v0.18.332 (driverBankDetails.review.adminViews): how far each driver's bank is, staff only.
+  const banks = viewer === "admin" ? await bankReviewsOf(ex, ids) : undefined;
   // v0.5.3: invitations waiting for this account's answer (a driver's incoming invites, an owner's incoming requests),
   // by the command's clock, not the database's (a test clock or a slow request must not change the answer).
   const memberInvites = members.length
@@ -196,6 +199,7 @@ async function viewParts(ex: Executor, rows: DriverRow[], viewer: "driver" | "ad
       active: activeOf.get(row.driver_id),
       fleet: row.fleet_id ? (fleetOf.get(row.fleet_id) as FleetRow | undefined) : undefined,
       documents: documents.get(row.driver_id) ?? [],
+      bankReview: banks?.get(row.driver_id),
       pendingInvitations: invites.get(row.driver_id) ?? 0,
       settings: rowSettings,
       signUp: signingUpIds.has(row.driver_id) && createdAt ? signUpOf(createdAt, rowSettings, sentOf.get(row.driver_id) ?? [], now) : {},
@@ -215,7 +219,7 @@ export async function driverViews(ex: Executor, rows: DriverRow[], viewer: "driv
 }
 
 export async function driverView(ex: Executor, row: DriverRow, viewer: "driver" | "admin", now: Date = new Date(), parts?: ViewParts, bankHolds?: Map<string, Record<string, unknown>>): Promise<Record<string, unknown>> {
-  const { location, active, fleet, documents, pendingInvitations, settings, signUp } = parts ?? (await viewParts(ex, [row], viewer, now)).get(row.driver_id)!;
+  const { location, active, fleet, documents, bankReview, pendingInvitations, settings, signUp } = parts ?? (await viewParts(ex, [row], viewer, now)).get(row.driver_id)!;
   const dob = row.date_of_birth;
   return {
     driverId: row.driver_id,
@@ -237,6 +241,7 @@ export async function driverView(ex: Executor, row: DriverRow, viewer: "driver" 
     categoryIds: row.category_ids,
     ...(row.vehicle_id ? { vehicleId: row.vehicle_id } : {}),
     documents,
+    ...(viewer === "admin" && bankReview ? { bankReview } : {}),
     // v0.5.3 (§14): the sign-up details, the fleet and the documents this account needs.
     ...(row.account_type ? { accountType: row.account_type } : {}),
     ...(row.last_name ? { lastName: row.last_name } : {}),

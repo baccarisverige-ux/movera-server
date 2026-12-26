@@ -18,7 +18,9 @@ import { bankKeys, bankStorageUnavailable, currentBank, openBank, restateBank, s
 import { sameHolder } from "./bankHolderName.js";
 import { ibanAccount, swedishAccount } from "./bankNumbers.js";
 import { contactChanges } from "./contactChanges.js";
-import { moveraBalanceOf } from "./owes.js";
+import { moveraBalanceOf, PAID_AFTER_PAYOUT } from "./owes.js";
+import { bankReviewOf, endBankReview } from "./bankReviewState.js";
+import { countryHome } from "./payRequest.js";
 
 /**
  * contract.json#driverBankDetails (v0.18.281): the driver types the bank in the app, only in a zone whose bankDetails.mode is
@@ -33,12 +35,36 @@ const conflict = (message: string, reason: string) => new ApiError("conflict", m
 
 /* ---- the driver ---- */
 
-/** The masked bank (DriverBankDetails): never a full number, the clearing number or the holder's name. */
-export async function driverBankDetails(ex: Executor, driverId: string, now: Date) {
-  const row = await currentBank(ex, driverId);
-  if (!row) return { status: "none" as const };
+/** The masked bank and how far it is: never a full number, the clearing number or the holder's name. */
+async function maskedBank(ex: Executor, driverId: string, now: Date) {
+  const [row, { state }] = [await currentBank(ex, driverId), await bankReviewOf(ex, driverId)];
+  if (!row) return { status: "none" as const, state };
   const hold = await runningBankHold(ex, driverId, now);
-  return { status: "saved" as const, kind: row.kind, country: row.country, last4: row.last4, ...(row.bank_name ? { bankName: row.bank_name } : {}), changedAt: row.changed_at.toISOString(), ...(hold ? { holdUntil: hold.until.toISOString() } : {}) };
+  return { status: "saved" as const, state, kind: row.kind, country: row.country, last4: row.last4, ...(row.bank_name ? { bankName: row.bank_name } : {}), changedAt: row.changed_at.toISOString(), ...(hold ? { holdUntil: hold.until.toISOString() } : {}) };
+}
+
+/** GET /driver/bank-details (DriverBankDetails). */
+export async function driverBankDetails(ex: Executor, driverId: string, now: Date) {
+  return { ...(await maskedBank(ex, driverId, now)), waitingPayouts: await waitingPayouts(ex, driverId) };
+}
+
+/**
+ * review.waitingPayouts: the finished weeks GET /driver/payouts lists as pending, one sum per currency, a week below 0 less
+ * what was paid on it since; never below 0. The running week is in no payout yet, so it is not in it.
+ */
+async function waitingPayouts(ex: Executor, driverId: string) {
+  const driver = await ex.selectFrom("drivers").select("country").where("driver_id", "=", driverId).executeTakeFirst();
+  const home = (driver?.country ? await countryHome(ex, driver.country) : null)?.currency ?? "SEK";
+  const rows = await ex
+    .selectFrom("payouts as p")
+    .select(["p.currency", sql<string>`sum(p.amount_minor + CASE WHEN p.amount_minor < 0 THEN ${PAID_AFTER_PAYOUT} ELSE 0 END)`.as("sum")])
+    .where("p.driver_id", "=", driverId)
+    .where("p.status", "in", ["pending", "pending_approval"])
+    .groupBy("p.currency")
+    .orderBy("p.currency")
+    .execute();
+  const of = (currency: string) => ({ amountMinor: Math.max(0, Number(rows.find((r) => r.currency === currency)?.sum ?? 0)), currency });
+  return [home, ...rows.map((r) => r.currency).filter((c) => c !== home)].map(of);
 }
 
 const Update = z
@@ -111,11 +137,16 @@ export async function saveDriverBank(trx: Trx, driverId: string, sessionId: stri
   const before = await currentBank(trx, driverId);
   const opened = before ? openBank(before) : null;
   if (before && opened && numbersOf(opened) === numbersOf(secret)) {
-    if (JSON.stringify(opened) !== JSON.stringify(secret)) await restateBank(trx, driverId, before.history_id, secret);
+    if (JSON.stringify(opened) !== JSON.stringify(secret)) {
+      await restateBank(trx, driverId, before.history_id, secret, now);
+      await endBankReview(trx, driverId, now);
+      await audit(trx, { adminId: null, action: "bank_details.saved", targetType: "driver", targetId: driverId, detail: { kind: secret.kind, last4: clear.last4, bankName: clear.bankName, holderChanged: opened.holderName !== secret.holderName, changedAt: before.changed_at.toISOString() }, at: now });
+    }
     return driverBankDetails(trx, driverId, now);
   }
   const home = (await sql<{ currency: string | null }>`SELECT z.currency FROM drivers d LEFT JOIN zones z ON z.zone_id = d.zone_ids[1] WHERE d.driver_id = ${driverId}`.execute(trx)).rows[0]?.currency ?? "SEK";
   const historyId = await storeBank(trx, driverId, secret, clear, now);
+  await endBankReview(trx, driverId, now);
   if (before || (await moneyWaits(trx, driverId, home))) await startTypedBankHold(trx, driverId, { historyId, currency: home, oldLast4: before?.last4 ?? null, newLast4: clear.last4, bankName: clear.bankName }, now);
   await audit(trx, { adminId: null, action: "bank_details.saved", targetType: "driver", targetId: driverId, detail: { kind: secret.kind, last4: clear.last4, bankName: clear.bankName, changedAt: now.toISOString() }, at: now });
   return driverBankDetails(trx, driverId, now);
@@ -173,7 +204,7 @@ async function nameDiffers(ex: Executor, driverId: string, secret: BankSecret | 
 /** GET /admin/drivers/{driverId}/bank-details (DriverBankDetailsAdmin): masked only. */
 export async function adminBankDetails(ex: Executor, who: Principal, driverId: string, now: Date) {
   await driverInScope(ex, who, driverId);
-  const masked = await driverBankDetails(ex, driverId, now);
+  const masked = await maskedBank(ex, driverId, now);
   const row = await currentBank(ex, driverId);
   const history = await ex.selectFrom("driver_bank_details_history").select(["kind", "last4", "bank_name", "changed_at"]).where("driver_id", "=", driverId).orderBy("history_id", "desc").execute();
   const differs = row ? await nameDiffers(ex, driverId, openBank(row)) : undefined;
@@ -232,6 +263,7 @@ export async function revealBank(trx: Trx, who: Principal, driverId: string, bod
   const hold = await runningBankHold(trx, driverId, now);
   return {
     ...secret,
+    state: (await bankReviewOf(trx, driverId)).state,
     revealedAt: now.toISOString(),
     changedAt: row.changed_at.toISOString(),
     ...(hold ? { holdUntil: hold.until.toISOString() } : {}),
