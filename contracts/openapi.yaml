@@ -63839,7 +63839,12 @@ components:
             as the transfer (cardPayments.payout), after what the driver owes and without a ride share that is held. The earnings
             of the running period, in no payout, are not in it: the switch holds back payouts. It is 0 while every such zone
             is on, as before. For every other driver (no active payout account, payouts paused, a company''s driver) heldBalance
-            is as before. An app shows heldBalance above 0 also for an active account.'
+            is as before. An app shows heldBalance above 0 also for an active account. v0.18.332 (driverBankDetails.approvedBank):
+            a driver''s bank that is not approved holds payouts back too, in every zone. For the same driver (an active payout
+            account, payouts not paused, not inside another person''s company), heldBalance is the planned amount of every
+            pending payout that is held back by the switch, or because the driver''s own bank is not approved; so it is not
+            0 in a zone that is on while the bank is not approved. The running period is still not in it. A payout that is
+            paid to a company does not wait for the driver''s bank.'
         nextPayoutAt:
           oneOf:
           - $ref: '#/components/schemas/Timestamp'
