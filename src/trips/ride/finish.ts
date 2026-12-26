@@ -234,13 +234,13 @@ export async function completePreview(ex: Executor, driverId: string, tripId: st
 /**
  * R13 (owner 2026-12-24, PROOF-ORDER.md R13): one key over every trip field a later change can move the price with:
  * the drop-off and stops (route changes), the category, the payment method, the booked fare and the sum of accepted route
- * changes, the admin's change to the driver's pay, the surge, the extras and the quote; and the stored fare itself, its
+ * changes, the admin's change to the driver's pay and the driver's bonus, the surge, the extras and the quote; and the stored fare itself, its
  * lines and the driver's part, so any change that prices the ride again (an accepted route change, the paid waiting set by
  * an admin) moves it. The driver's position, the clock and the ride's timers are not in it: the waiting at a stop is stored
  * only when the ride ends, so a preview stays the price while only they move (contract v0.18.1 §26).
  */
 export function previewPriceKey(trip: TripRow): string {
-  const inputs = [trip.dropoff, trip.stops, trip.category_id, trip.payment_method, trip.payment_method_id, String(trip.booked_fare_minor), String(trip.route_delta_minor), String(trip.driver_adjustments_minor), String(trip.surge_multiplier), trip.price_extras, trip.quote_id, String(trip.fare_minor), trip.fare_lines, String(trip.driver_earnings_minor)];
+  const inputs = [trip.dropoff, trip.stops, trip.category_id, trip.payment_method, trip.payment_method_id, String(trip.booked_fare_minor), String(trip.route_delta_minor), String(trip.driver_adjustments_minor), String(trip.surge_multiplier), trip.price_extras, trip.quote_id, String(trip.fare_minor), trip.fare_lines, String(trip.driver_earnings_minor), String(trip.driver_bonus_minor)];
   return createHash("sha256").update(JSON.stringify(inputs)).digest("hex").slice(0, 32);
 }
 
@@ -263,7 +263,7 @@ export async function completeTrip(trx: Trx, who: { actor: "driver" | "admin"; s
     ? await trx.selectFrom("complete_previews").selectAll().where("trip_id", "=", trip.trip_id).where("preview_id", "=", body.previewId!).where("driver_id", "=", who.subjectId).where("expires_at", ">", now).executeTakeFirst()
     : undefined;
   // R13 (owner 2026-12-24, PROOF-ORDER.md R13, 3B row 134): a price frozen before a later change of the ride (a route
-  // change, stops, the payment method, the waiting or the driver's pay set by an admin) is never used after it: 409 price_changed with a fresh
+  // change, stops, the payment method, the waiting, the driver's pay or bonus set by an admin) is never used after it: 409 price_changed with a fresh
   // preview, so the driver shows the rider the new amount.
   if (frozen && typeof frozen.price_key === "string" && frozen.price_key !== previewPriceKey(trip)) throw new PriceChanged(trip.trip_id);
   const before = frozen

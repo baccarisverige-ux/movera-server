@@ -208,6 +208,32 @@ describe("R13: every change of the ride after the preview voids it", () => {
     expect(done.json().fare.amountMinor).toBe(fare);
   });
 
+  it.each([
+    ["at the drop-off", false],
+    ["at an early end, priced again", true],
+  ])("a driver bonus given by an admin after the preview, %s: 409 price_changed, then the right driver total and commission", async (_where, early) => {
+    const admin = await adminSession(app, database.db, "super", { now: clock.now });
+    const trip = await accepted(NORRMALM, BROMMA);
+    const v = await onBoard(trip);
+    if (!early) await moveTo(BROMMA, 60);
+    const old = (await call(app, "GET", `/driver/trips/${trip.tripId}/complete-preview`, driverA.headers)).json();
+    expect(old.repriced === true).toBe(early);
+    const given = await call(app, "POST", `/admin/trips/${trip.tripId}/driver-bonus`, admin.headers, { expectedVersion: v, amount: { amountMinor: 1000, currency: "SEK" } });
+    expect(given.statusCode, given.body).toBe(200);
+    const refused = await step(trip.tripId, "complete", given.json().version, { previewId: old.previewId, cashCollected: old.cashDue });
+    expect([refused.statusCode, refused.json().reason], refused.body).toEqual([409, "price_changed"]);
+    const fresh = refused.json().preview;
+    // The rider's price is the same; only the driver's total has the bonus.
+    expect([fresh.total, fresh.cashDue, fresh.driverTotal.amountMinor]).toEqual([old.total, old.cashDue, old.driverTotal.amountMinor + 1000]);
+    const done = await step(trip.tripId, "complete", given.json().version, { previewId: fresh.previewId, cashCollected: fresh.cashDue });
+    expect(done.statusCode, done.body).toBe(200);
+    expect(done.json().driverTotal).toEqual(fresh.driverTotal);
+    const row = await database.db.selectFrom("trips").select(["fare_minor", "driver_earnings_minor", "pickup_pay_minor", "driver_bonus_minor", "commission_minor"]).where("trip_id", "=", trip.tripId).executeTakeFirstOrThrow();
+    const booked = await database.db.selectFrom("earnings_entries").select("commission_minor").where("trip_id", "=", trip.tripId).where("kind", "=", "trip").executeTakeFirstOrThrow();
+    expect(Number(row.driver_bonus_minor)).toBe(1000);
+    expect(Number(row.commission_minor)).toBe(Number(booked.commission_minor));
+  });
+
   it("the clock of a stop that runs on after the preview changes nothing: complete ends at the frozen preview price", async () => {
     const trip = await accepted(NORRMALM, SODERMALM, [BROMMA]);
     const v = await onBoard(trip);
