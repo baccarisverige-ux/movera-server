@@ -6,8 +6,9 @@ import { creditRiderWallet } from "../riders/walletCredit.js";
 import { riderPlace } from "../riders/place.js";
 import { adminDriverPay } from "../trips/finish.js";
 import { registerApprovalHandler, runOrRequest, type PendingApproval } from "./approvals.js";
+import { refuseDriverOutsideZone, refuseRiderWithoutPlace } from "./moneyZone.js";
 import { createPayoutAdjustment, type PayoutAdjustmentBody } from "./payoutDetails.js";
-import { approvePayoutRun, createPayout, makePayouts } from "./payouts.js";
+import { approvePayoutRun, createPayout, makePayouts, waitingRun } from "./payouts.js";
 import type { SecondFactorProof } from "./secondFactor.js";
 import { adminDriverBonus, adminReverseNoShow } from "./trips.js";
 import { insideCompany } from "../payments/companyStop.js";
@@ -120,6 +121,7 @@ type WalletCreditInput = Parameters<typeof creditRiderWallet>[3];
 export async function walletCreditGated(trx: Trx, who: Principal, riderId: string, body: WalletCreditInput & Gate, now: Date) {
   const { aware, secondFactor, ...rest } = body as WalletCreditInput & Gate & Record<string, unknown>;
   const place = await riderPlace(trx, riderId);
+  if (!place) await refuseRiderWithoutPlace(trx, who, riderId);
   return gated(trx, who, { action: WALLET_CREDIT_ACTION, targetType: "rider", targetId: riderId, zoneId: place?.zoneId ?? null, permission: "finance.edit", amountMinor: rest.amount.amountMinor, currency: rest.amount.currency, window: { kind: "day" }, payload: { ...rest, riderId } }, { aware, secondFactor }, now);
 }
 registerApprovalHandler(WALLET_CREDIT_ACTION, async (trx, payload, approvedBy, requestedBy, now) => {
@@ -130,12 +132,14 @@ registerApprovalHandler(WALLET_CREDIT_ACTION, async (trx, payload, approvedBy, r
 });
 
 /* ---- (6) a payout made by hand: per driver, rolling 24 h; zone = the driver's zone; payout_changed at approval */
+type Amounts = Array<{ amountMinor: number; currency: string }>;
 type PayoutCreateBody = { driverId: string; from: string; to: string; note?: string };
-export async function payoutPreview(trx: Trx, body: PayoutCreateBody, now: Date): Promise<Array<{ amountMinor: number; currency: string }>> {
+export async function payoutPreview(trx: Trx, body: PayoutCreateBody, now: Date): Promise<Amounts> {
   const { from, to } = await insideCompany(trx, body.driverId, new Date(body.from), new Date(body.to));
   return dryRun(trx, async () => (await makePayouts(trx, { driverId: body.driverId, from, to, source: "manual", by: null }, now)).map((p) => ({ amountMinor: Number(p.amount_minor), currency: p.currency })).sort((a, b) => a.currency.localeCompare(b.currency)));
 }
 export async function payoutCreateGated(trx: Trx, who: Principal, body: PayoutCreateBody & Gate, now: Date) {
+  await refuseDriverOutsideZone(trx, who, body.driverId);
   const { aware, secondFactor, ...rest } = body;
   const preview = await payoutPreview(trx, rest, now);
   if (preview.length === 0) return { status: 201, body: await createPayout(trx, who, rest, now) }; // its own "nothing to pay" answer
@@ -145,10 +149,12 @@ export async function payoutCreateGated(trx: Trx, who: Principal, body: PayoutCr
   const ran = await gated(trx, who, { action: PAYOUT_CREATE_ACTION, targetType: "driver", targetId: rest.driverId, zoneId, permission: "finance.edit", amountMinor: over.amountMinor, currency: over.currency, window: { kind: "day" }, payload: { ...rest, preview } }, { aware, secondFactor }, now);
   return ran.status === 200 ? { status: 201, body: ran.body } : ran;
 }
+/** The same currencies with the same amounts (both sorted by currency, payoutPreview); never the stored text: jsonb orders its keys itself. */
+const sameAmounts = (now: Amounts, asked: Amounts) => now.length === asked.length && now.every((m, i) => m.currency === asked[i]!.currency && m.amountMinor === asked[i]!.amountMinor);
 registerApprovalHandler(PAYOUT_CREATE_ACTION, async (trx, payload, _by, requestedBy, now) => {
-  const body = payload as unknown as PayoutCreateBody & { preview: Array<{ amountMinor: number; currency: string }> };
+  const body = payload as unknown as PayoutCreateBody & { preview: Amounts };
   const again = await payoutPreview(trx, body, now);
-  if (JSON.stringify(again) !== JSON.stringify(body.preview)) return reject("payout_changed", "The payout changed since it was asked. Ask again.");
+  if (!sameAmounts(again, body.preview)) return reject("payout_changed", "The payout changed since it was asked. Ask again.");
   return createPayout(trx, requester(payload, requestedBy), { driverId: body.driverId, from: body.from, to: body.to, ...(body.note ? { note: body.note } : {}) }, now);
 });
 
@@ -166,11 +172,13 @@ export async function payoutRunGated(trx: Trx, who: Principal, body: RunBody & G
   const { aware, secondFactor, ...rest } = body;
   const preview = await dryRun(trx, () => approvePayoutRun(trx, who, rest, now)); // every check of the real approve (count, total, zones)
   const over = await mostOver(trx, preview.total);
-  return gated(trx, who, { action: PAYOUT_RUN_ACTION, targetType: "payout", targetId: `${rest.country}:${new Date(rest.periodEnd).toISOString()}`, zoneId: null, permission: "finance.edit", amountMinor: over.amountMinor, currency: over.currency, window: { kind: "none" }, payload: { ...rest, count: preview.approved, total: preview.total } }, { aware, secondFactor }, now);
+  // v0.18.320 (contract.json#adminApproval.page): which payouts they are, for who decides and for the history.
+  const payoutIds = (await waitingRun(trx, who, rest.country, new Date(rest.periodEnd))).mine.map((p) => p.payout_id);
+  return gated(trx, who, { action: PAYOUT_RUN_ACTION, targetType: "payout", targetId: `${rest.country}:${new Date(rest.periodEnd).toISOString()}`, zoneId: null, permission: "finance.edit", amountMinor: over.amountMinor, currency: over.currency, window: { kind: "none" }, payload: { ...rest, count: preview.approved, total: preview.total, payoutIds } }, { aware, secondFactor }, now);
 }
 registerApprovalHandler(PAYOUT_RUN_ACTION, async (trx, payload, _by, requestedBy, now) => {
-  const { _requester, gateMinor, gateCurrency, count, total, ...body } = payload as Record<string, unknown>;
-  void _requester; void gateMinor; void gateCurrency; void count; void total;
+  const { _requester, gateMinor, gateCurrency, count, total, payoutIds, ...body } = payload as Record<string, unknown>;
+  void _requester; void gateMinor; void gateCurrency; void count; void total; void payoutIds;
   try {
     return await approvePayoutRun(trx, requester(payload, requestedBy), body as unknown as RunBody, now);
   } catch (error) {
@@ -182,6 +190,7 @@ registerApprovalHandler(PAYOUT_RUN_ACTION, async (trx, payload, _by, requestedBy
 
 /* ---- (10) payout adjustments: |amount| both ways, per driver rolling 24 h; zone = the driver's zone */
 export async function payoutAdjustmentGated(trx: Trx, who: Principal, driverId: string, body: PayoutAdjustmentBody & Gate, now: Date) {
+  await refuseDriverOutsideZone(trx, who, driverId);
   const { aware, secondFactor, ...rest } = body;
   const ran = await gated(trx, who, { action: PAYOUT_ADJUSTMENT_ACTION, targetType: "driver", targetId: driverId, zoneId: await driverZone(trx, driverId), permission: "finance.edit", amountMinor: rest.amount.amountMinor, currency: rest.amount.currency, window: { kind: "day" }, payload: { ...rest, driverId } }, { aware, secondFactor }, now);
   return ran.status === 200 ? { status: 201, body: ran.body } : ran;

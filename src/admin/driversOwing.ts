@@ -6,6 +6,7 @@ import type { Executor, Trx } from "../db/db.js";
 import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { audit } from "./audit.js";
+import { refuseOutsideZone } from "./moneyZone.js";
 import { owedByDriver, owesLimitOf, type OwesLimit } from "../drivers/owes.js";
 import { PAID_AFTER_PAYOUT } from "../drivers/paidAfterPayout.js";
 import { freezePayoutSummary } from "./payoutSummary.js";
@@ -107,7 +108,7 @@ export async function driverPaidMovera(trx: Trx, who: Principal, driverId: strin
   const driver = await trx.selectFrom("drivers").select(["driver_id", "zone_ids"]).where("driver_id", "=", driverId).forUpdate().executeTakeFirst();
   if (!driver) throw notFound("No such driver.", "driver_not_found");
   const zone = driver.zone_ids[0] ?? null;
-  if (zone && !adminCoversZone(who, zone)) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
+  refuseOutsideZone(who, zone);
   const currency = body.expectedOwed.currency;
   const owedBefore = (await owedByDriver(trx, [driverId], currency)).get(driverId) ?? 0;
   if (owedBefore !== body.expectedOwed.amountMinor) {

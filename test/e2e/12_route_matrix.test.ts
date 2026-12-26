@@ -21,6 +21,8 @@ import { contractOps as contractOpsOf, serverRoutes, type Op } from "./routeMatr
 const EXTRA: Record<string, Op> = {
   // Contract 0.18.318 (contract.json#zones.ownNames): the names of an admin's own zones. Remove this one with the contract copy.
   "GET /admin/zones/names": { actors: ["admin"] },
+  // Contract 0.18.320 (contract.json#adminApproval.page). Remove it when the contract copy has it.
+  "GET /admin/approvals/:approvalId": { actors: ["admin"], permission: "overview.read" },
   // Plan job 13: card refunds the card could not take. Remove these two when the contract copy has them.
   "GET /admin/refunds/card-failed": { actors: ["admin"], permission: "finance.read" },
   "POST /admin/refunds/card-failed/:failureId/let-rider-choose": { actors: ["admin"], permission: "payments.refund" },
@@ -40,7 +42,13 @@ const EXTRA: Record<string, Op> = {
   "PUT /rider/payment-defaults": { actors: ["rider"] },
   "GET /admin/riders/:riderId/payment-defaults": { actors: ["admin"], permission: "riders.read" },
 };
-const contractOps = () => contractOpsOf(EXTRA);
+const contractOps = () => {
+  const ops = contractOpsOf(EXTRA);
+  // Contract 0.18.320 (contract.json#adminApproval.page): every signed-in admin reads his own requests, so the list has no
+  // permission of its own; what each admin sees is tested in test/admin/approvals_page.test.ts.
+  ops.set("GET /admin/approvals", { actors: ["admin"], permission: "overview.read" });
+  return ops;
+};
 
 let sim: Sim;
 let rider: Rider;
