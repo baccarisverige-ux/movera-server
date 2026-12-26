@@ -65,7 +65,7 @@ export async function blockedPairRoutes(app: FastifyInstance, deps: BlockedPairD
     await runIdempotent(deps.db, idem(request, who, {}), async (trx) => {
       const at = now();
       const row = await trx.selectFrom("blocked_pairs").select(["trip_id", "driver_id"]).where("pair_id", "=", pairId).where("removed_at", "is", null).executeTakeFirst();
-      if (row && !(await pairCovered(trx, who, row))) throw new ApiError("forbidden", "This pair is outside your zones.", { reason: "zone_out_of_scope" });
+      if (row && !(await pairCovered(trx, who, row))) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
       const pair = await removePair(trx, pairId, who.subjectId, at);
       if (!pair) throw new ApiError("not_found", "No such blocked pair.", { reason: "pair_not_found" });
       await audit(trx, { adminId: who.subjectId, action: "blocked_pair.remove", targetType: "rider", targetId: pair.riderId, detail: { pairId, driverId: pair.driverId }, at });
