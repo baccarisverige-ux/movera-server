@@ -75,19 +75,39 @@ export const leftStayMoneySql = (driverId: RawBuilder<unknown>) => sql<boolean>`
 export const companySendStopSql = (payoutId: RawBuilder<unknown>) => sql<boolean>`(${companyPayoutSql(payoutId)} OR ${leftCompanyPayoutSql(payoutId)})`;
 
 /**
- * SQL: the driver who is PAID by the payout `payoutId`: for a company's payout (split to it, its driver a member now, or
- * earned in a company the driver left) that company's owner, null when it has none; else the driver.
+ * SQL: the company (fleet id) the payout `payoutId` is paid to: one split to it, its driver a member now, or earned in a
+ * company the driver left; null: it is the driver's own.
  */
-export const payeeOfPayoutSql = (payoutId: RawBuilder<unknown>) => sql<string | null>`(SELECT CASE
-    WHEN pp.payee_split AND pp.payee_fleet_id IS NOT NULL THEN (SELECT f.owner_driver_id FROM fleets f WHERE f.fleet_id = pp.payee_fleet_id)
-    WHEN ${companyPayoutSql(sql.ref("pp.payout_id"))} THEN (SELECT f.owner_driver_id FROM drivers m JOIN fleets f ON f.fleet_id = m.fleet_id WHERE m.driver_id = pp.driver_id)
+export const companyPaidSql = (payoutId: RawBuilder<unknown>) => sql<string | null>`(SELECT CASE
+    WHEN pp.payee_split AND pp.payee_fleet_id IS NOT NULL THEN pp.payee_fleet_id
+    WHEN ${companyPayoutSql(sql.ref("pp.payout_id"))} THEN (SELECT m.fleet_id FROM drivers m WHERE m.driver_id = pp.driver_id)
     WHEN ${leftCompanyPayoutSql(sql.ref("pp.payout_id"))} THEN (
-      SELECT f.owner_driver_id FROM (${leavingsOf(sql.ref("pp.driver_id"))}) s LEFT JOIN fleets f ON f.fleet_id = s.fleet_id
+      SELECT s.fleet_id FROM (${leavingsOf(sql.ref("pp.driver_id"))}) s
        WHERE CASE WHEN EXISTS (SELECT 1 FROM earnings_entries pe WHERE pe.payout_id = pp.payout_id)
                   THEN EXISTS (SELECT 1 FROM earnings_entries pe WHERE pe.payout_id = pp.payout_id AND pe.at < s.at AND (s.joined_at IS NULL OR pe.at >= s.joined_at))
                   ELSE pp.period_start < s.at AND (s.joined_at IS NULL OR pp.period_end > s.joined_at) END
        ORDER BY s.at LIMIT 1)
-    ELSE pp.driver_id END FROM payouts pp WHERE pp.payout_id = ${payoutId})`;
+    END FROM payouts pp WHERE pp.payout_id = ${payoutId})`;
+
+/** SQL: the driver who is PAID by the payout `payoutId`: the owner of the company it is paid to, null when it has none; else the driver. */
+export const payeeOfPayoutSql = (payoutId: RawBuilder<unknown>) => sql<string | null>`(SELECT CASE
+    WHEN pc.fleet_id IS NOT NULL THEN (SELECT f.owner_driver_id FROM fleets f WHERE f.fleet_id = pc.fleet_id) ELSE pc.driver_id END
+    FROM (SELECT po.driver_id, ${companyPaidSql(sql.ref("po.payout_id"))} AS fleet_id FROM payouts po WHERE po.payout_id = ${payoutId}) pc)`;
+
+export type PayoutPayee = { kind: "driver" | "company"; fleetId?: string; name: string };
+/**
+ * Payout.payee (contract.json#companyPay.payee) of these payouts: the company one is paid to, else the driver. One of 0 or
+ * less pays nobody: it is the driver's own debt, as for "Mark as paid".
+ */
+export async function payeesOf(ex: Executor, payoutIds: string[]): Promise<Map<string, PayoutPayee>> {
+  if (payoutIds.length === 0) return new Map();
+  const { rows } = await sql<{ payout_id: string; fleet_id: string | null; company: string | null; first_name: string | null; last_name: string | null }>`
+    SELECT c.payout_id, c.fleet_id, f.name AS company, c.first_name, c.last_name
+      FROM (SELECT p.payout_id, d.first_name, d.last_name, CASE WHEN p.amount_minor > 0 THEN ${companyPaidSql(sql.ref("p.payout_id"))} END AS fleet_id
+              FROM payouts p JOIN drivers d ON d.driver_id = p.driver_id WHERE p.payout_id = ANY(${payoutIds}::text[])) c
+      LEFT JOIN fleets f ON f.fleet_id = c.fleet_id`.execute(ex);
+  return new Map(rows.map((r) => [r.payout_id, r.fleet_id !== null ? { kind: "company", fleetId: r.fleet_id, name: r.company ?? "" } : { kind: "driver", name: [r.first_name, r.last_name].filter(Boolean).join(" ") }]));
+}
 
 export async function isCompanyPayout(ex: Executor, payoutId: string): Promise<boolean> {
   return (await sql<{ company: boolean }>`SELECT ${companyPayoutSql(sql`${payoutId}`)} AS company`.execute(ex)).rows[0]!.company;

@@ -21,7 +21,7 @@ import { cardJobPaysPayout, payoutDayInZone } from "../config/bankDetailsMode.js
 import { isBankApproved, isBankStopped } from "../drivers/bankApproved.js";
 import { payeeBanks } from "../drivers/bankReview.js";
 import { runningBankHold } from "../payments/bankChange.js";
-import { COMPANY_STOP_REASON, companyOfPayout, insideCompany, isCompanyMember, leftStaysOf, payeeOfPayoutSql, refuseCompanyPayout, splitCompanyOf } from "../payments/companyStop.js";
+import { COMPANY_STOP_REASON, companyOfPayout, insideCompany, isCompanyMember, leftStaysOf, payeeOfPayoutSql, payeesOf, refuseCompanyPayout, splitCompanyOf } from "../payments/companyStop.js";
 
 /**
  * Payouts (contract v0.9.0 §16, contract.json#payouts, fixtures/payouts.json; owner decisions of 2026-10-27).
@@ -290,11 +290,14 @@ export async function payoutViews(ex: Executor, rows: readonly PayoutRow[], view
   const details = await payoutDetails(ex, rows, viewer, (id) => summaries.get(id)?.moveraGets);
   // v0.18.332 (driverBankDetails.review.adminViews): the bank of the one each payout pays, one read for the page.
   const banks = viewer === "admin" ? await payeeBanks(ex, rows.map((r) => r.payout_id)) : undefined;
+  // v0.18.332 (driverBankDetails.review.waitingPayouts): the driver reads whose money a week that waits is.
+  const payees = viewer === "driver" ? await payeesOf(ex, rows.filter((r) => r.status !== "paid").map((r) => r.payout_id)) : undefined;
   const due = new Map<string, string | null>();
   for (const row of rows) due.set(row.payout_id, dueLocal !== null && row.status !== "paid" && (await dayShown(row.zone_id)) ? dueLocal : null);
   return rows.map((row) => {
     const bankReview = banks?.get(row.payout_id);
-    return { ...payoutView(row, viewer, summaries.get(row.payout_id), frozenPartsOf(row) ?? live.get(row.payout_id), details.get(row.payout_id), due.get(row.payout_id)), ...(bankReview ? { bankReview } : {}) };
+    const payee = payees?.get(row.payout_id);
+    return { ...payoutView(row, viewer, summaries.get(row.payout_id), frozenPartsOf(row) ?? live.get(row.payout_id), details.get(row.payout_id), due.get(row.payout_id)), ...(bankReview ? { bankReview } : {}), ...(payee ? { payee } : {}) };
   });
 }
 

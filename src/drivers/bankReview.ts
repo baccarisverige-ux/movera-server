@@ -125,7 +125,7 @@ type BankRow = AdminBankReview & { driver_id: string; first_name: string; last_n
 
 /**
  * GET /admin/bank-reviews (BankReviewPage): every driver who is paid himself, in the admin's zones: a company's owner, or one
- * outside every company with a typed bank or a payout above 0 that waits. The longest waiting first, then by id.
+ * outside every company with a typed bank, a statement sent or a payout above 0 that waits. The longest waiting first, then by id.
  */
 export async function listBankReviews(ex: Executor, zones: string[] | null, input: { filter: BankFilter; cursor?: string; limit: number }) {
   const after = input.cursor === undefined ? null : readListCursor(input.cursor);
@@ -134,7 +134,7 @@ export async function listBankReviews(ex: Executor, zones: string[] | null, inpu
       FROM drivers d CROSS JOIN LATERAL ${bankFactsSql(sql.ref("d.driver_id"))} f
      WHERE d.erased_at IS NULL AND NOT ${companyMemberSql(sql.ref("d.driver_id"))}
        AND (${zones === null}::boolean OR d.zone_ids && ${zones ?? []}::text[])
-       AND (EXISTS (SELECT 1 FROM fleets o WHERE o.owner_driver_id = d.driver_id) OR f.state <> 'none'
+       AND (EXISTS (SELECT 1 FROM fleets o WHERE o.owner_driver_id = d.driver_id) OR f.state <> 'none' OR f.statement <> 'none'
             OR EXISTS (SELECT 1 FROM payouts p WHERE p.driver_id = d.driver_id AND p.status IN ('pending', 'pending_approval') AND p.amount_minor > 0))`;
   // Those who do not wait come after all who do; "z" is after every time.
   const key = sql<string>`coalesce(to_char(b.waiting_since AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'), 'z')`;

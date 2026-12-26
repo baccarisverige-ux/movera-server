@@ -13,7 +13,7 @@ import { parseBody } from "../http/validate.js";
 import { startTypedBankHold, runningBankHold } from "../payments/bankChange.js";
 import { alertOnce } from "../payments/cardEvents.js";
 import { CASH_ONLY_COUNTRIES } from "../payments/cardZone.js";
-import { isCompanyMember } from "../payments/companyStop.js";
+import { companyMemberSql, companyPaidSql, isCompanyMember } from "../payments/companyStop.js";
 import { bankKeys, bankStorageUnavailable, currentBank, openBank, restateBank, storeBank, type BankClear, type BankSecret } from "./bankDetailsStore.js";
 import { sameHolder } from "./bankHolderName.js";
 import { ibanAccount, swedishAccount } from "./bankNumbers.js";
@@ -50,7 +50,7 @@ export async function driverBankDetails(ex: Executor, driverId: string, now: Dat
 
 /**
  * review.waitingPayouts: the finished weeks GET /driver/payouts lists as pending, one sum per currency, a week below 0 less
- * what was paid on it since; never below 0. The running week is in no payout yet, so it is not in it.
+ * what was paid on it since; never below 0. Outside a company only the driver's own weeks. The running week is in no payout yet, so it is not in it.
  */
 async function waitingPayouts(ex: Executor, driverId: string) {
   const driver = await ex.selectFrom("drivers").select("country").where("driver_id", "=", driverId).executeTakeFirst();
@@ -60,6 +60,8 @@ async function waitingPayouts(ex: Executor, driverId: string) {
     .select(["p.currency", sql<string>`sum(p.amount_minor + CASE WHEN p.amount_minor < 0 THEN ${PAID_AFTER_PAYOUT} ELSE 0 END)`.as("sum")])
     .where("p.driver_id", "=", driverId)
     .where("p.status", "in", ["pending", "pending_approval"])
+    // Outside a company (left one, or their own): not the weeks a company is paid. One below 0 stays the driver's own debt.
+    .where(sql<boolean>`(p.amount_minor <= 0 OR ${companyMemberSql(sql`${driverId}`)} OR ${companyPaidSql(sql.ref("p.payout_id"))} IS NULL)`)
     .groupBy("p.currency")
     .orderBy("p.currency")
     .execute();
