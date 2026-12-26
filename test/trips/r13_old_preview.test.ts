@@ -11,6 +11,7 @@ import { TimerWorker } from "../../src/jobs/timers.js";
 import { EstimateRouter } from "../../src/maps/routing.js";
 import { rideHandlers } from "../../src/trips/ride.js";
 import { previewPriceKey } from "../../src/trips/ride/finish.js";
+import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { call, NORRMALM, signIn, SODERMALM } from "../support/world.js";
 
@@ -177,6 +178,51 @@ describe("R13: every change of the ride after the preview voids it", () => {
     expect(done.statusCode, done.body).toBe(200);
     // The price shown on the fresh sheet is the price the ride ends at.
     expect(done.json().fare.amountMinor).toBe(fresh.total.amountMinor);
+  });
+
+  it.each([
+    ["more", 0, 300],
+    ["less", 300, 0],
+  ])("the paid waiting changed by an admin to %s after the preview: 409 price_changed with a fresh preview at the new price", async (_how, before, after) => {
+    const admin = await adminSession(app, database.db, "super", { now: clock.now });
+    const trip = await accepted();
+    let v = await onBoard(trip);
+    const waiting = async (waitingSeconds: number) => {
+      const res = await call(app, "POST", `/admin/trips/${trip.tripId}/adjust`, admin.headers, { expectedVersion: v, waitingSeconds, reason: "The clock was wrong" });
+      expect(res.statusCode, res.body).toBe(200);
+      v = res.json().version;
+      return res.json().fare.amountMinor as number;
+    };
+    const shown = await waiting(before);
+    await moveTo(SODERMALM, 60);
+    const old = (await call(app, "GET", `/driver/trips/${trip.tripId}/complete-preview`, driverA.headers)).json();
+    expect(old.total.amountMinor).toBe(shown);
+    const fare = await waiting(after);
+    expect(Math.sign(fare - shown)).toBe(Math.sign(after - before));
+    const refused = await step(trip.tripId, "complete", v, { previewId: old.previewId, cashCollected: old.cashDue });
+    expect([refused.statusCode, refused.json().reason], refused.body).toEqual([409, "price_changed"]);
+    const fresh = refused.json().preview;
+    expect([fresh.total.amountMinor, fresh.cashDue.amountMinor]).toEqual([fare, fare]);
+    const done = await step(trip.tripId, "complete", v, { previewId: fresh.previewId, cashCollected: fresh.cashDue });
+    expect(done.statusCode, done.body).toBe(200);
+    expect(done.json().fare.amountMinor).toBe(fare);
+  });
+
+  it("the clock of a stop that runs on after the preview changes nothing: complete ends at the frozen preview price", async () => {
+    const trip = await accepted(NORRMALM, SODERMALM, [BROMMA]);
+    const v = await onBoard(trip);
+    await moveTo(BROMMA, 300);
+    const at = await call(app, "POST", `/driver/trips/${trip.tripId}/stops/0/arrive`, driverA.headers, { expectedVersion: (await view(trip.tripId, driverA.headers)).version });
+    expect(at.statusCode, at.body).toBe(200);
+    expect(at.json().version).toBeGreaterThanOrEqual(v);
+    await moveTo(BROMMA, 300);
+    const preview = (await call(app, "GET", `/driver/trips/${trip.tripId}/complete-preview`, driverA.headers)).json();
+    await moveTo(BROMMA, 100);
+    const later = (await call(app, "GET", `/trips/${trip.tripId}`, driverA.headers)).json();
+    const done = await step(trip.tripId, "complete", later.version, { previewId: preview.previewId, cashCollected: preview.cashDue });
+    expect(done.statusCode, done.body).toBe(200);
+    expect(done.json().fare.amountMinor).toBe(preview.total.amountMinor);
+    expect(preview.fareLines.map((l: { code: string }) => l.code)).toContain("stop_waiting");
   });
 
   it("no change after the preview: complete ends at the frozen preview price, as before", async () => {
