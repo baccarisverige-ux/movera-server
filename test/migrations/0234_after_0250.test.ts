@@ -10,7 +10,7 @@ import { freshDatabase, type TestDatabase } from "../support/db.js";
  * nothing else of before; a driver's place that is there stays as it is: not wide, with no heard time and no good place.
  */
 const LATE = "0234_driver_location_heard.sql";
-const COLUMNS = ["good_accuracy", "good_at", "heard_at", "no_width", "wide"];
+const COLUMNS = ["good_accuracy", "good_at", "heard_at", "heard_lat", "heard_lng", "heard_measured_at", "heard_zone_id", "no_width", "wide"];
 let database: TestDatabase;
 let before: string;
 
@@ -55,10 +55,14 @@ describe("0234 on a database already at 0250", () => {
       { column_name: "good_accuracy", data_type: "double precision", is_nullable: "YES", column_default: null },
       { column_name: "good_at", data_type: "timestamp with time zone", is_nullable: "YES", column_default: null },
       { column_name: "heard_at", data_type: "timestamp with time zone", is_nullable: "YES", column_default: null },
+      { column_name: "heard_lat", data_type: "double precision", is_nullable: "YES", column_default: null },
+      { column_name: "heard_lng", data_type: "double precision", is_nullable: "YES", column_default: null },
+      { column_name: "heard_measured_at", data_type: "timestamp with time zone", is_nullable: "YES", column_default: null },
+      { column_name: "heard_zone_id", data_type: "text", is_nullable: "YES", column_default: null },
       { column_name: "no_width", data_type: "boolean", is_nullable: "YES", column_default: null },
       { column_name: "wide", data_type: "boolean", is_nullable: "NO", column_default: "false" },
     ]);
-    expect(await row()).toEqual({ ...old, heard_at: null, wide: false, good_at: null, good_accuracy: null });
+    expect(await row()).toEqual({ ...old, heard_at: null, wide: false, good_at: null, good_accuracy: null, heard_lat: null, heard_lng: null, heard_measured_at: null, heard_zone_id: null });
     expect(await point()).toEqual({ ...oldPoint, no_width: null });
 
     expect(await migrate(database.pool)).toEqual([]);

@@ -22,7 +22,7 @@ import { addMoneyReachKm, dispatchKm, type DispatchDoc } from "../dispatch/engin
 import { addBonus, bonusFor, scopeCovers, sideOfKind, type BonusScope } from "../dispatch/bonusScope.js";
 import { freeCandidatesDetailed, refreshOpenOffers, sendAdminOffers, stopSearch, offerView } from "../dispatch/runtime.js";
 import { STALE_AFTER_SECONDS } from "../drivers/service.js";
-import { positionCounts } from "../drivers/fixAge.js";
+import { offerCounts, offerPlace, positionCounts } from "../drivers/fixAge.js";
 
 import { ApiError, badRequest } from "../http/errors.js";
 import { newId } from "../ids.js";
@@ -790,12 +790,14 @@ export async function nearbyDrivers(ex: Executor, trip: TripRow, input: { scope:
   // in the trip's zone or within the radius (nearArea.ts). The filter below stays and decides, so the lists are the same.
   const near = await driversNear(ex, input.scope === "zone" ? { zoneId: trip.zone_id } : { box: boxAround(trip.pickup as Place, radiusKm) }, now);
   if (near === null) return { items: [], scope: input.scope, ...(input.scope === "radius" ? { radiusKm } : {}) };
+  // Owner 26 Dec (answers.md:15, :17): the place an offer is made from: the good one when it counts, else the newest rough one.
+  const from = offerPlace(now);
   const rows = await near
-    .select(["drivers.driver_id", "drivers.first_name", "drivers.online_status", "drivers.category_ids", "driver_locations.lat", "driver_locations.lng", "driver_locations.accuracy", "driver_locations.good_accuracy", "driver_locations.heading", "driver_locations.speed_mps", "driver_locations.moving", "driver_locations.measured_at", "driver_locations.zone_id"])
+    .select(["drivers.driver_id", "drivers.first_name", "drivers.online_status", "drivers.category_ids", from.lat.as("lat"), from.lng.as("lng"), "driver_locations.accuracy", "driver_locations.good_accuracy", sql<boolean>`${positionCounts(now)}`.as("good_counts"), "driver_locations.heading", "driver_locations.speed_mps", "driver_locations.moving", from.measuredAt.as("measured_at"), from.zoneId.as("zone_id")])
     .where("drivers.account_status", "=", "active")
     .where("drivers.online_status", "in", ["online", "on_trip"])
     .where("driver_locations.received_at", ">", new Date(now.getTime() - STALE_AFTER_SECONDS * 1000))
-    .where(positionCounts(now))
+    .where(offerCounts(now))
     .execute();
   const open = await ex.selectFrom("offers").select(["driver_id", "offer_id"]).where("trip_id", "=", trip.trip_id).where("status", "=", "open").execute();
   const items = rows
@@ -808,8 +810,8 @@ export async function nearbyDrivers(ex: Executor, trip: TripRow, input: { scope:
       firstName: d.first_name,
       onlineStatus: d.online_status,
       moving: d.moving,
-      // LOC-5 (Fable A3): the shown place is the last good one, so the width is that place's own.
-      location: { lat: d.lat, lng: d.lng, accuracy: d.good_accuracy ?? d.accuracy, ...(d.heading !== null ? { heading: d.heading } : {}), ...(d.speed_mps !== null ? { speedMps: d.speed_mps } : {}), moving: d.moving, measuredAt: d.measured_at.toISOString() },
+      // LOC-5 (Fable A3): the shown place is the last good one, so the width is that place's own; a rough place shows its own width.
+      location: { lat: d.lat, lng: d.lng, accuracy: d.good_counts ? d.good_accuracy ?? d.accuracy : d.accuracy, ...(d.heading !== null ? { heading: d.heading } : {}), ...(d.speed_mps !== null ? { speedMps: d.speed_mps } : {}), moving: d.moving, measuredAt: d.measured_at.toISOString() },
       distanceMeters: Math.round(km * 1000),
       pickupEtaSeconds: Math.max(60, Math.round((km / 24) * 3600)),
       ...(d.zone_id ? { zoneId: d.zone_id } : {}),

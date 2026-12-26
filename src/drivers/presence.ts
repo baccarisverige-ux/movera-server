@@ -271,7 +271,7 @@ export async function areaView(ex: Executor, driver: { driver_id: string; zone_i
 /**
  * Decision 2 / G3-R5: a position measured and received within freshSeconds. LOC-5: a wide position just heard counts too
  * (the row's place columns then keep an older good place, migration 0234), by its heard time, else the received time: he
- * may go online under a roof, and gets no offer until a good place comes (fixAge.ts positionCounts).
+ * may go online under a roof; offers then come from his newest rough place (owner 26 Dec; fixAge.ts offerPlace).
  */
 export async function hasFreshPosition(ex: Executor, driverId: string, now: Date): Promise<boolean> {
   const since = new Date(now.getTime() - DRIVER_HOME.locationRequired.freshSeconds * 1000);

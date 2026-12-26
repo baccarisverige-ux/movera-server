@@ -9,7 +9,7 @@ import type { Executor, Trx } from "../../db/db.js";
 import type { TripRow } from "../../db/tripLog.js";
 import { liveDocument } from "../../config/service.js";
 import { STALE_AFTER_SECONDS } from "../../drivers/service.js";
-import { isOldPosition, positionCounts } from "../../drivers/fixAge.js";
+import { isOldPosition, offerCounts, offerPlace } from "../../drivers/fixAge.js";
 
 import { zoneChecker } from "../../drivers/presence.js";
 import { dispatchKm, type Candidate, type DispatchDoc } from "../engine.js";
@@ -157,11 +157,14 @@ export async function poolRows(trx: Trx, trip: TripRow, doc: DispatchDoc | null,
   const zones = [trip.zone_id, ...neighbourZones];
   const inZones = sql<boolean>`drivers.zone_ids && ${sql.val(zones)}::text[]`;
   const onTrip = onTripOpen(trip, doc, now);
+  // Owner 26 Dec (answers.md:15, :17): the offer's distance and pickup pay come from the good place when it counts, else from
+  // the newest rough place (drivers/fixAge.ts offerPlace); a driver with only rough places keeps getting offers.
+  const from = offerPlace(now);
   const read = (statuses: Array<"online" | "on_trip">) => trx
     .selectFrom("drivers")
     .innerJoin("driver_locations", "driver_locations.driver_id", "drivers.driver_id")
     .leftJoin("vehicles", "vehicles.vehicle_id", "drivers.vehicle_id")
-    .select(["drivers.driver_id", "drivers.online_status", "drivers.category_ids", "drivers.zone_ids", "drivers.rating_sum", "drivers.rating_count", "drivers.last_free_at", "drivers.driving_since", "driver_locations.lat", "driver_locations.lng", "driver_locations.measured_at", "driver_locations.moving", "vehicles.category_ids as vehicle_category_ids", "vehicles.status as vehicle_status", "drivers.country", "drivers.account_type", "drivers.vehicle_id"])
+    .select(["drivers.driver_id", "drivers.online_status", "drivers.category_ids", "drivers.zone_ids", "drivers.rating_sum", "drivers.rating_count", "drivers.last_free_at", "drivers.driving_since", from.lat.as("lat"), from.lng.as("lng"), from.measuredAt.as("measured_at"), "driver_locations.moving", "vehicles.category_ids as vehicle_category_ids", "vehicles.status as vehicle_status", "drivers.country", "drivers.account_type", "drivers.vehicle_id"])
     .where("drivers.account_status", "=", "active")
     // Next trips (an offer to a driver who still has a rider) are a later round (owner decision 10): only free
     // (online) drivers get live offers. v0.18.33 (owner Q7): a booked ride within bookedNext.withinMin also reads the
@@ -173,7 +176,7 @@ export async function poolRows(trx: Trx, trip: TripRow, doc: DispatchDoc | null,
     .where(sql<boolean>`NOT (drivers.online_status = 'on_trip' AND drivers.next_trips_off)`)
     .where(inZones)
     .where("driver_locations.received_at", ">", new Date(now.getTime() - STALE_AFTER_SECONDS * 1000))
-    .where(positionCounts(now));
+    .where(offerCounts(now));
   let rows: Awaited<ReturnType<ReturnType<typeof read>["execute"]>>;
   if (options.reachKm !== undefined && Number.isFinite(options.reachKm)) {
     // dispatchKm = straight line × roadFactor (≥ 1), so a box of reachKm straight-line km holds every point in reach.
@@ -183,8 +186,8 @@ export async function poolRows(trx: Trx, trip: TripRow, doc: DispatchDoc | null,
     // S01 A1: two reads, so a live ride no longer reads every driver of the zone. Free drivers: km is from their
     // position, so they are boxed on it (the drivers_online partial index serves this read).
     const free = await read(["online"])
-      .where("driver_locations.lat", ">=", box.latMin).where("driver_locations.lat", "<=", box.latMax)
-      .where("driver_locations.lng", ">=", box.lngMin).where("driver_locations.lng", "<=", box.lngMax)
+      .where(from.lat, ">=", box.latMin).where(from.lat, "<=", box.latMax)
+      .where(from.lng, ">=", box.lngMin).where(from.lng, "<=", box.lngMax)
       .execute();
     // Drivers on a trip: km is from the drop-off of their one current trip (onTripReach), so they are boxed on that
     // drop-off — the same trips onTripReach reads. A driver with no such trip in the box is never kept there anyway

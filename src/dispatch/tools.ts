@@ -8,7 +8,7 @@ import { CONFIG_CHANNEL } from "../config/service.js";
 import { contract } from "../contract/contract.js";
 import { schemaProblem } from "../contract/schemas.js";
 import { STALE_AFTER_SECONDS } from "../drivers/service.js";
-import { positionCounts } from "../drivers/fixAge.js";
+import { offerCounts, offerPlace } from "../drivers/fixAge.js";
 
 import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { newId } from "../ids.js";
@@ -195,12 +195,14 @@ export async function freeDriversFor(ex: Executor, trip: Pick<TripRow, "trip_id"
   const polygon = opts.polygon;
   const near = polygon !== undefined ? await driversNear(ex, { box: boundsOf(polygon) }, opts.now, (p) => inPolygon(p.lat, p.lng, polygon)) : undefined;
   if (near === null) return [];
+  // Owner 26 Dec (answers.md:15, :17): offers are made from the good place when it counts, else from the newest rough one.
+  const from = offerPlace(opts.now);
   let q = (near ?? ex.selectFrom("drivers").innerJoin("driver_locations", "driver_locations.driver_id", "drivers.driver_id"))
-    .select(["drivers.driver_id", "driver_locations.lat", "driver_locations.lng"])
+    .select(["drivers.driver_id", from.lat.as("lat"), from.lng.as("lng")])
     .where("drivers.account_status", "=", "active")
     .where("drivers.online_status", "=", "online")
     .where("driver_locations.received_at", ">", new Date(opts.now.getTime() - STALE_AFTER_SECONDS * 1000))
-    .where(positionCounts(opts.now))
+    .where(offerCounts(opts.now))
     .where(sql<boolean>`${trip.category_id} = ANY(drivers.category_ids)`)
     // v0.18.26 (owner "Yes, respect it"): not a driver who switched this category off.
     .where(sql<boolean>`NOT EXISTS (SELECT 1 FROM driver_phone_data p WHERE p.driver_id = drivers.driver_id AND ${trip.category_id} = ANY(p.categories_off))`)
@@ -331,12 +333,13 @@ export async function radarZoneFree(ex: Executor, who: Principal, radarZoneId: s
   const polygon = zone.polygon as Polygon;
   const near = await driversNear(ex, { box: boundsOf(polygon) }, now, (p) => inPolygon(p.lat, p.lng, polygon));
   if (near === null) return { radarZoneId, free: 0, at: now.toISOString() };
+  const from = offerPlace(now);
   let q = near
-    .select(["driver_locations.lat", "driver_locations.lng"])
+    .select([from.lat.as("lat"), from.lng.as("lng")])
     .where("drivers.account_status", "=", "active")
     .where("drivers.online_status", "=", "online")
     .where("driver_locations.received_at", ">", new Date(now.getTime() - STALE_AFTER_SECONDS * 1000))
-    .where(positionCounts(now))
+    .where(offerCounts(now))
     .where((eb) => eb.not(eb.exists(eb.selectFrom("trips").select("trips.trip_id").whereRef("trips.driver_id", "=", "drivers.driver_id").where("trips.status", "in", [...DRIVER_ASSIGNED]).where(NOT_HELD))));
   if (categoryId !== undefined) q = q.where(sql<boolean>`${categoryId} = ANY(drivers.category_ids)`);
   const free = (await q.execute()).filter((r) => inPolygon(r.lat, r.lng, zone.polygon as Polygon)).length;

@@ -98,6 +98,11 @@ export interface DriverLocationsTable {
   good_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** LOC-5: the last good place's own width (accuracy is the newest heard one's). */
   good_accuracy: ColumnType<number | null, number | null | undefined, number | null>;
+  /** Owner 26 Dec (migration 0234): the newest position heard, wide or not: its place, its measured time (the phone's date) and its zone. Read only to make offers (fixAge.ts offerPlace). */
+  heard_lat: ColumnType<number | null, number | null | undefined, number | null>;
+  heard_lng: ColumnType<number | null, number | null | undefined, number | null>;
+  heard_measured_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  heard_zone_id: ColumnType<string | null, string | null | undefined, string | null>;
   /** v0.18.220: when that push was sent (before received_at = an earlier silence). */
   silent_push_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
