@@ -8,7 +8,7 @@ import { audit } from "../admin/audit.js";
 import { zonesOf } from "../admin/lists.js";
 import { narrowToZones, parseQuery, ZoneFilterQuery } from "../admin/zoneFilter.js";
 import { creditPairs } from "./creditPairs.js";
-import { checkCountry, checkIncomeQuery, checkTripLines, CSV_COLUMNS, csvLines, incomeAllPages, incomePage, ownPayee, type IncomeDetail, type IncomeScope } from "./driverIncome.js";
+import { checkCountry, checkIncomeQuery, checkTripLines, CSV_COLUMNS, csvLines, incomeAllPages, incomePage, ownScope, type IncomeDetail, type IncomeScope } from "./driverIncome.js";
 
 /**
  * v0.18.153 P29 (contract.json#driverIncomeYear, DAC7): GET /admin/finance/driver-income (+ .csv) for the accountant and
@@ -81,12 +81,12 @@ export async function financeRoutes(app: FastifyInstance, deps: FinanceDeps): Pr
   app.get(`${API_PREFIX}/driver/income-statement`, async (request) => {
     const who = await authenticate(request, guard, ["driver"]);
     const query = parseQuery(DriverQuery, request.query);
-    const own = await ownPayee(deps.db, who.subjectId);
     const { year, month } = checkIncomeQuery({ year: query.year, month: query.month, detail: query.detail, payeeId: undefined }, now());
-    const scope: IncomeScope = { year, month, detail: query.detail, zones: null, payeeId: own.payeeId, ...(own.driverId ? { driverId: own.driverId } : {}) };
+    const scope: IncomeScope = { year, month, detail: query.detail, zones: null, own: await ownScope(deps.db, who.subjectId) };
     await checkTripLines(deps.db, scope);
-    // One payee, one row per currency (a handful at most).
-    const page = await incomePage(deps.db, scope, { limit: 10 });
-    return { year, detail: scope.detail, ...(month ? { month } : {}), items: page.items };
+    // One row per payee he had in the year and currency (a handful); the answer has no cursor, so every page is sent.
+    const items: Record<string, unknown>[] = [];
+    for await (const rows of incomeAllPages(deps.db, scope)) items.push(...rows);
+    return { year, detail: scope.detail, ...(month ? { month } : {}), items };
   });
 }
