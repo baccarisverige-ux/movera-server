@@ -1,11 +1,11 @@
-# Movera API v0.18.329 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.336 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.329
+  version: 0.18.336
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.329 in this folder; this file must agree with them.
+    v0.18.336 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.329
+  version: 0.18.336
   source: contract.json
 paths:
   /auth/otp/request:
@@ -12533,15 +12533,21 @@ paths:
         preview field. v0.18.99 (BQ-M25b; M25 supervisor F1/F2, Rules audits/impact/m25-card-cash-supervisor.md; Rule 21:
         the wording before is kept as *Before0_18_99): on a trip not paid in the car cashCollected is not compared: 0 (its
         cashDue) or an older app''s total − wallet part is taken, never 409 price_changed, and the trip books 0 cash; more
-        than total − wallet part stays 400 cash_above_fare. The app sends POST /trips/{tripId}/complete { expectedVersion,
-        previewId, cashCollected = the cashDue it showed } on a cash trip. On 409 price_changed it shows the sheet again with
-        error.preview (never resends the old amount). After completing the app shows the fare of the returned TripProjection.
-        An older server without the preview (404) leaves the app on the old flow (complete without cashCollected). v0.18.99:
-        On a trip whose paymentMethod is not cash (card, apple_pay, wallet): CompletePreview.cashDue = 0, TripFinish.cashToCollect
-        = 0 (driver, rider and admin views; complete, the rider''s end_early, the driver''s end with the rider on board) and
-        TripProjection.cashToCollect = 0 (where it is sent), in the trip''s currency. On a cash trip they are unchanged: fare
-        − walletApplied (cashDue: total − the wallet part; finish.cashToCollect: fare − walletApplied). Offer.cashToCollect
-        already said 0 for any other payment method (priceDisplay.offer.cashToCollect).'
+        than total − wallet part stays 400 cash_above_fare. v0.18.330 (R13; Rule 21: the wording before is kept as frozenBefore0_18_330):
+        a preview frozen before a later change of the ride (its route or stops, category, payment method, booked fare, surge,
+        extras or quote; an admin''s change of the driver''s pay, of the charged waiting or of the driver''s bonus; or any
+        other change that prices the ride again), sent as previewId, is not used any more, on every ride, also one not paid
+        in the car: 409 conflict, reason price_changed, with a fresh preview in the error''s preview field, and the trip is
+        not completed. Without such a change everything above stays: the ride''s running timers and the driver''s position
+        do not count, a preview stays the price while only they move; and a complete without previewId is unchanged. The app
+        sends POST /trips/{tripId}/complete { expectedVersion, previewId, cashCollected = the cashDue it showed } on a cash
+        trip. On 409 price_changed it shows the sheet again with error.preview (never resends the old amount). After completing
+        the app shows the fare of the returned TripProjection. An older server without the preview (404) leaves the app on
+        the old flow (complete without cashCollected). v0.18.99: On a trip whose paymentMethod is not cash (card, apple_pay,
+        wallet): CompletePreview.cashDue = 0, TripFinish.cashToCollect = 0 (driver, rider and admin views; complete, the rider''s
+        end_early, the driver''s end with the rider on board) and TripProjection.cashToCollect = 0 (where it is sent), in
+        the trip''s currency. On a cash trip they are unchanged: fare − walletApplied (cashDue: total − the wallet part; finish.cashToCollect:
+        fare − walletApplied). Offer.cashToCollect already said 0 for any other payment method (priceDisplay.offer.cashToCollect).'
       tags:
       - Driver · Trip
       x-actor:
@@ -16144,13 +16150,16 @@ paths:
         0 (fareLines []). takeBackDriverShare false (default): the driver keeps his share (earnings unchanged, Movera pays
         it: commission = − share); true: an earnings adjustment of − share in the trip currency, earnings 0. A fee carried
         by a ride going on now → 409 conflict (reason fee_on_running_trip), as for a waive. The reversed no-show no longer
-        counts in the rider''s no-show count. Again on a reversed trip: 200 with the trip as it is, nothing changes, no second
-        audit row (the first reason stays). v0.18.226 (contract.json#adminApproval.partB): POST /admin/trips/{tripId}/reverse-no-show
-        (money.reverse_no_show): the no-show fee given back (owed or paid), whether or not the driver''s share is taken back;
-        zone = the trip''s zone. Held (202) only for a panel that sends approvalAware: true in the body of these routes and
-        the three refund routes; an older panel is told to reload: over the maximum without it = 409 conflict reason admin_update_required,
-        nothing filed or moved; within the maximum everything runs as before. (The flag is retired later, when the admin panel''s
-        contract-version header exists; nothing to do now.)'
+        counts in the rider''s no-show count. v0.18.331 (Rule 21: the wording before is kept as effectBefore0_18_331): driverShareTakenBack
+        is true only when money was really taken back from the driver: the share he was paid for this no-show. It is false
+        when he was paid nothing for it, also with takeBackDriverShare true; then there is no earnings adjustment. Again on
+        a reversed trip: 200 with the trip as it is, nothing changes, no second audit row (the first reason stays). v0.18.226
+        (contract.json#adminApproval.partB): POST /admin/trips/{tripId}/reverse-no-show (money.reverse_no_show): the no-show
+        fee given back (owed or paid), whether or not the driver''s share is taken back; zone = the trip''s zone. Held (202)
+        only for a panel that sends approvalAware: true in the body of these routes and the three refund routes; an older
+        panel is told to reload: over the maximum without it = 409 conflict reason admin_update_required, nothing filed or
+        moved; within the maximum everything runs as before. (The flag is retired later, when the admin panel''s contract-version
+        header exists; nothing to do now.)'
       tags:
       - Admin · Trips
       x-actor:
@@ -34305,7 +34314,9 @@ components:
             []). takeBackDriverShare false (default): the driver keeps his share (earnings unchanged, Movera pays it: commission
             = − share); true: an earnings adjustment of − share in the trip currency, earnings 0. A fee carried by a ride
             going on now → 409 conflict (reason fee_on_running_trip), as for a waive. The reversed no-show no longer counts
-            in the rider''s no-show count.'
+            in the rider''s no-show count. v0.18.331 (Rule 21: the wording before is kept as effectBefore0_18_331): driverShareTakenBack
+            is true only when money was really taken back from the driver: the share he was paid for this no-show. It is false
+            when he was paid nothing for it, also with takeBackDriverShare true; then there is no earnings adjustment.'
           required:
           - at
           - by
@@ -46651,10 +46662,17 @@ components:
               Rules audits/impact/m25-card-cash-supervisor.md; Rule 21: the wording before is kept as *Before0_18_99): on
               a trip not paid in the car cashCollected is not compared: 0 (its cashDue) or an older app''s total − wallet
               part is taken, never 409 price_changed, and the trip books 0 cash; more than total − wallet part stays 400 cash_above_fare.
-              previewId missing, unknown or expired: complete prices the trip as now. If the app sent previewId with cashCollected
-              and that no longer equals the cash part of the new price: 409 conflict, reason price_changed, with a fresh preview
-              (error.preview); the trip is not completed and the driver is never trapped by a 400. Without previewId (older
-              apps) cashCollected keeps its old rule (at most the fare less the wallet, else 400 cash_above_fare).'
+              v0.18.330 (R13; Rule 21: the wording before is kept as frozenBefore0_18_330): a preview frozen before a later
+              change of the ride (its route or stops, category, payment method, booked fare, surge, extras or quote; an admin''s
+              change of the driver''s pay, of the charged waiting or of the driver''s bonus; or any other change that prices
+              the ride again), sent as previewId, is not used any more, on every ride, also one not paid in the car: 409 conflict,
+              reason price_changed, with a fresh preview in the error''s preview field, and the trip is not completed. Without
+              such a change everything above stays: the ride''s running timers and the driver''s position do not count, a
+              preview stays the price while only they move; and a complete without previewId is unchanged. previewId missing,
+              unknown or expired: complete prices the trip as now. If the app sent previewId with cashCollected and that no
+              longer equals the cash part of the new price: 409 conflict, reason price_changed, with a fresh preview (error.preview);
+              the trip is not completed and the driver is never trapped by a 400. Without previewId (older apps) cashCollected
+              keeps its old rule (at most the fare less the wallet, else 400 cash_above_fare).'
           cashCollected:
             allOf:
             - $ref: '#/components/schemas/Money'
