@@ -33312,7 +33312,8 @@ components:
             When the phone gives a position with no width, the app sends it with accuracy 0 (it never makes a width up). The
             server counts accuracy 0 as unknown, which is wide: never as a precise fix, so it passes no limit that asks for
             a small width (for example accuracy ≤ 50 m for the driven path and the long stop, or the arrive and auto-arrive
-            limits).'
+            limits). This holds for a position that carries ageAtSendMs. A position without it (a driver app from before the
+            age at sending) with accuracy 0 counts as it did before this rule: not wide.'
         heading:
           type: number
           minimum: 0
