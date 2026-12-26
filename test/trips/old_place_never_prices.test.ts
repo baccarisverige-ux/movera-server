@@ -257,3 +257,68 @@ describe("(e) an old place from a phone whose clock is ahead", () => {
     expect(Number((await stored()).lng)).toBe(eastOf(10).lng);
   });
 });
+
+/** A place just measured by the app of today: no age at sending (contract.json#sendAge.oldApps). */
+const today = (at: { lat: number; lng: number }, more: object = {}) => ({ ...at, measuredAt: ago(), ...more });
+
+describe("(f) the app of today, no known width (accuracy 0) and no ageAtSendMs: judged as before", () => {
+  it("only such places: the driver gets offers, from his newest place", async () => {
+    await sim.db.deleteFrom("driver_locations").execute();
+    pass(20);
+    await send(today(PLACES.nearSergels, { accuracy: 0 }));
+    const { tripId } = await rider.book();
+    await sim.tick();
+    expect(await driver.offerFor(tripId)).toBeDefined();
+  });
+
+  it("on a trip: the car event goes out and the trip shows the place", async () => {
+    const { tripId } = await onBoard();
+    pass(60);
+    await send(today(eastOf(20), { accuracy: 0 }));
+    await sim.tick();
+    const events = (await sim.db.selectFrom("trip_events").select("location").where("trip_id", "=", tripId).where("kind", "=", "location").execute()).map((e) => JSON.stringify(e));
+    expect(events.filter((e) => e.includes(String(eastOf(20).lng)))).not.toEqual([]);
+    expect((await rider.trip(tripId))["driverLocation"]).toMatchObject({ lng: eastOf(20).lng, accuracy: 0 });
+  });
+
+  it("the driven distance is measured from them", async () => {
+    const { tripId } = await onBoard();
+    await sim.db.deleteFrom("trip_locations").where("trip_id", "=", tripId).execute();
+    for (let i = 0; i < 6; i++) {
+      pass(60);
+      await send(today({ lat: PLACES.sergels.lat + i * 0.01, lng: PLACES.sergels.lng }, { accuracy: 0 }));
+    }
+    expect((await driven(sim.db, await row(tripId), sim.clock.now)).km).toBeGreaterThan(5);
+  });
+
+  it("the road is asked for a gap between two of them", async () => {
+    const { tripId } = await onBoard();
+    await sim.db.deleteFrom("trip_locations").where("trip_id", "=", tripId).execute();
+    await sim.db.deleteFrom("trip_gap_roads").where("trip_id", "=", tripId).execute();
+    for (const lat of [59.34, 59.36]) {
+      pass(60);
+      await send(today({ lat, lng: 18.06 }, { accuracy: 0 }));
+    }
+    const router = { route: async () => ({ source: "osrm", distanceMeters: 3000 }) } as unknown as Parameters<typeof snapTripGaps>[1];
+    await snapTripGaps(sim.db, router, tripId, (await row(tripId)).boarded_at!);
+    expect(await sim.db.selectFrom("trip_gap_roads").select("trip_id").where("trip_id", "=", tripId).execute()).toHaveLength(1);
+  });
+
+  it("ended 5 km before the drop-off: ended early, as with a good place", async () => {
+    const { tripId } = await onBoard();
+    pass(1200);
+    await send(today(eastOf(5), { accuracy: 0 }));
+    expect((await complete(tripId)).info).toMatchObject({ endedEarly: true });
+  });
+});
+
+describe("(f) the app of today, a place over 100 m wide after one with no known width: new, as after every good place", () => {
+  it("the one before stays the car's place", async () => {
+    await sim.db.deleteFrom("driver_locations").execute();
+    pass(20);
+    await send(today(PLACES.nearSergels, { accuracy: 0 }));
+    pass(20);
+    await send(today(FAR, { accuracy: 3000 }));
+    expect(Number((await stored()).lng)).toBe(PLACES.nearSergels.lng);
+  });
+});

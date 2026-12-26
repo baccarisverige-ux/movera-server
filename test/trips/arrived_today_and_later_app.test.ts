@@ -150,11 +150,41 @@ describe("what is new", () => {
     expect(await step(far, "arrive")).toBe("409 not_at_pickup");
   });
 
-  it.each(["today", "later"] as const)("the app of %s: places with no known width (accuracy 0) make no automatic arrival; the driver's own tap is taken", async (app) => {
+  it("the later app: places with no known width (accuracy 0) make no automatic arrival; the driver's own tap is taken", async () => {
     const tripId = await onTheWay();
-    for (let i = 0; i < 4; i++) { pass(6); await send(place(app, PICKUP, 0)); }
+    for (let i = 0; i < 4; i++) { pass(6); await send(place("later", PICKUP, 0)); }
     expect((await row(tripId)).status).toBe("driver_to_pickup");
     pass(5);
-    expect(await step(tripId, "arrive", place(app, PICKUP, 8))).toBe("200");
+    expect(await step(tripId, "arrive", place("later", PICKUP, 8))).toBe("200");
+  });
+});
+
+describe("the app of today with no known width (accuracy 0), as before", () => {
+  it("four such places at the pickup: the automatic arrival", async () => {
+    const tripId = await onTheWay();
+    for (let i = 0; i < 4; i++) { pass(6); await send(place("today", PICKUP, 0)); }
+    expect((await row(tripId)).status).toBe("arrived");
+  });
+
+  it("Arrived without a place: the stored one counts", async () => {
+    const tripId = await onTheWay();
+    await send(place("today", PICKUP, 0));
+    pass(5);
+    expect(await step(tripId, "arrive")).toBe("200");
+  });
+
+  it("the waiting clock stands still after such places 2 km away", async () => {
+    const tripId = await onTheWay();
+    expect(await step(tripId, "arrive", place("today", PICKUP, 8))).toBe("200");
+    await drivesAwayFor60s(tripId, "today", 0);
+    expect((await waitingOf(tripId)).away).toBeDefined();
+  });
+
+  it("such a place at the drop-off: 'almost there'", async () => {
+    const tripId = await onTheWay();
+    await drive(driver, tripId, "in_trip");
+    pass(600);
+    await send(place("today", PLACES.medborgar, 0));
+    expect((await row(tripId)).status).toBe("approaching_dropoff");
   });
 });
