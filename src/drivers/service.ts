@@ -935,7 +935,7 @@ export async function liveDrivers(ex: Executor, zoneId: string | undefined, zone
     .leftJoin("vehicles", "vehicles.vehicle_id", "drivers.vehicle_id")
     .select([
       "drivers.driver_id", "drivers.first_name", "drivers.online_status", "drivers.vehicle_id", "drivers.zone_ids", "drivers.offline_after_trip", "drivers.next_trips_off",
-      "driver_locations.lat", "driver_locations.lng", "driver_locations.accuracy", "driver_locations.heading", "driver_locations.speed_mps", "driver_locations.moving", "driver_locations.measured_at", "driver_locations.received_at", "driver_locations.zone_id", "driver_locations.resent_at", "driver_locations.silent_after",
+      "driver_locations.lat", "driver_locations.lng", "driver_locations.accuracy", "driver_locations.good_accuracy", "driver_locations.heading", "driver_locations.speed_mps", "driver_locations.moving", "driver_locations.measured_at", "driver_locations.received_at", "driver_locations.zone_id", "driver_locations.resent_at", "driver_locations.silent_after",
       "vehicles.plate",
     ])
     .orderBy("drivers.driver_id");
@@ -958,7 +958,7 @@ export async function liveDrivers(ex: Executor, zoneId: string | undefined, zone
       ...(r.offline_after_trip ? { offlineAfterTrip: true } : {}),
       ...(r.next_trips_off ? { nextTripsOff: true } : {}),
       ...(r.moving !== null ? { moving: r.moving } : {}),
-      ...(hasFix ? { location: { ...fixView({ lat: r.lat!, lng: r.lng!, accuracy: r.accuracy!, heading: r.heading, speed_mps: r.speed_mps, moving: r.moving ?? false, measured_at: r.measured_at! }), ...(r.resent_at ? { resentAt: r.resent_at.toISOString() } : {}) }, lastFixAt: r.received_at!.toISOString() } : {}),
+      ...(hasFix ? { location: { ...fixView({ lat: r.lat!, lng: r.lng!, accuracy: r.good_accuracy ?? r.accuracy!, heading: r.heading, speed_mps: r.speed_mps, moving: r.moving ?? false, measured_at: r.measured_at! }), ...(r.resent_at ? { resentAt: r.resent_at.toISOString() } : {}) }, lastFixAt: r.received_at!.toISOString() } : {}),
       // v0.18.218 (contract.json#staleFix.admin): how old the shown point is; over 300 s the map says "Old position · measured X min ago".
       ...(hasFix ? { positionAgeSeconds: Math.max(0, Math.floor((now.getTime() - r.measured_at!.getTime()) / 1000)), oldPosition: now.getTime() - r.measured_at!.getTime() > POSITION_FRESH_SECONDS * 1000 } : {}),
       // v0.18.220 (contract.json#silentWhileOnline.liveMap): stale = silent, by the zone's silentExcludeSeconds (default 35), so the
