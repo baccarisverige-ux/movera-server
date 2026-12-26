@@ -81,6 +81,17 @@ describe("the SOS SMS says how old a last known place is", () => {
     expect(await press({ position: own })).toBe(today("Position: https://maps.google.com/?q=59.333100,18.065100"));
   });
 
+  /** Before0_18_NEXT (contract sosPlaceTime): the press's own place is a place with a time like any other. */
+  it.each([
+    [600, `Last known position (10 min ago): ${LINK}`],
+    [121, `Last known position (2 min ago): ${LINK}`],
+    [120, `Position: ${LINK}`],
+  ])("the press's own place measured %i s before the press says its age only when old", async (seconds, place) => {
+    await lastPlace(0);
+    const own = { lat: 59.33, lng: 18.06, accuracyM: 8, at: new Date(sim.clock.now.getTime() - seconds * 1000).toISOString() };
+    expect(await press({ position: own })).toBe(today(place));
+  });
+
   it("no place at all: the text of before", async () => {
     const kept = await sim.db.selectFrom("driver_locations").selectAll().where("driver_id", "=", a.id).executeTakeFirstOrThrow();
     await sim.db.deleteFrom("driver_locations").where("driver_id", "=", a.id).execute();
