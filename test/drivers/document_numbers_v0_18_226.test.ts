@@ -8,7 +8,7 @@ import { DEFAULT_TEST_ACCOUNTS, seedTestAccounts, type TestAccounts } from "../.
 import { newId } from "../../src/ids.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
-import { call, signIn, testWorld } from "../support/world.js";
+import { call, openPaper, signIn, testWorld, WORLD_JWT_SECRET } from "../support/world.js";
 
 /**
  * v0.18.226 (contract.json#documentNumbers, P1d, owner 2026-12-16): the admin types the licence number when he approves
@@ -49,7 +49,10 @@ async function inReview(ownerKind: "driver" | "vehicle", ownerId: string, type: 
 
 /** v0.18.226 versionGate: an admin panel of this version declares it; the fields are required only then. */
 const NEW_PANEL = { "x-contract-version": "0.18.226" };
-const review = (id: string, body: unknown, headers: Record<string, string> = { ...sup, ...NEW_PANEL }) => call(app, "POST", `/admin/documents/${id}/review`, headers, body);
+const review = async (id: string, body: unknown, headers: Record<string, string> = { ...sup, ...NEW_PANEL }) => {
+  if ((body as { decision?: string }).decision === "approved") await openPaper(app, headers, id);
+  return call(app, "POST", `/admin/documents/${id}/review`, headers, body);
+};
 /** The other typed fields of a company_registration (P1d-2): the address in SE; the address and the VAT answer in FR. */
 const SE_KBIS = { address: "Testgatan 1, 151 72 Södertälje" };
 const FR_KBIS = { address: "1 rue de Paris, 75001 Paris", vat: { registered: false } };
@@ -65,7 +68,7 @@ beforeAll(async () => {
   sup = (await adminSession(app, database.db, "super", { now: clock.now })).headers;
   other = (await adminSession(app, database.db, "compliance", { zoneIds: ["Z002"], now: clock.now })).headers;
   viewer = (await adminSession(app, database.db, "viewer", { now: clock.now })).headers;
-  const key = documentKeyFrom({ MOVERA_ENV: "development" }, "seed-test-secret".padEnd(48, "s"));
+  const key = documentKeyFrom({ MOVERA_ENV: "development" }, WORLD_JWT_SECRET);
   await database.db.transaction().execute((trx) => seedTestAccounts(trx, DEFAULT_TEST_ACCOUNTS, clock.now, key));
   await database.db.transaction().execute((trx) => seedTestAccounts(trx, FR, clock.now, key));
   await ids(DEFAULT_TEST_ACCOUNTS.fleet.orgNumber, se);
@@ -464,7 +467,7 @@ describe("P1d-2: VAT and address typed beside the document (stored only through 
     const member = (await database.db.selectFrom("drivers").select("driver_id").where("phone", "=", DEFAULT_TEST_ACCOUNTS.drivers[1]!.phone).executeTakeFirstOrThrow()).driver_id;
     const ownerDoc = await database.db.selectFrom("documents").innerJoin("document_files", "document_files.document_id", "documents.document_id").selectAll("document_files").where("documents.owner_id", "=", se.ownerId).where("documents.type", "=", "tax_settings").executeTakeFirstOrThrow();
     const id = newId("doc", clock.now.getTime());
-    await database.db.insertInto("documents").values({ document_id: id, driver_id: member, owner_kind: "driver", owner_id: member, type: "tax_settings", status: "in_review", file_name: "f.png", created_at: clock.now, updated_at: clock.now } as never).execute();
+    await database.db.insertInto("documents").values({ document_id: id, driver_id: member, owner_kind: "driver", owner_id: member, type: "tax_settings", status: "in_review", file_name: "f.png", media_type: "image/png", file_size: 10, uploaded_at: clock.now, created_at: clock.now, updated_at: clock.now } as never).execute();
     await database.db.insertInto("document_files").values({ ...ownerDoc, document_id: id } as never).execute();
     const res = await review(id, { decision: "approved", vat: { registered: false } });
     expect(res.statusCode, res.body).toBe(409);

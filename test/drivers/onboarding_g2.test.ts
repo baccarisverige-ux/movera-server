@@ -7,7 +7,7 @@ import type { OnboardingSettings } from "../../src/drivers/onboardingSettings.js
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { approveDriverDocuments, approveFleetDocuments, approveVehicleDocuments, recordVatAnswer, signup } from "../support/seed.js";
-import { call, signIn, testWorld } from "../support/world.js";
+import { call, openPaper, signIn, testWorld } from "../support/world.js";
 
 /**
  * Contract v0.18.0 §27, owner decisions of 2026-10-29 (driver group 2 "Onboarding", items 1-11 and the note check),
@@ -50,7 +50,10 @@ async function upload(who: Who, fields: Record<string, string>): Promise<string>
   expect(res.statusCode).toBe(201);
   return res.json().documentId;
 }
-const review = (documentId: string, body: Record<string, unknown>) => call(app, "POST", `/admin/documents/${documentId}/review`, sup.headers, body);
+const review = async (documentId: string, body: Record<string, unknown>) => {
+  if (body["decision"] === "approved") await openPaper(app, sup.headers, documentId);
+  return call(app, "POST", `/admin/documents/${documentId}/review`, sup.headers, body);
+};
 const inDays = (days: number) => new Date(clock.now.getTime() + days * DAY).toISOString();
 const settingsOf = async (country: string) => (await call(app, "GET", `/admin/config/onboarding?country=${country}`, sup.headers)).json();
 async function publishSettings(country: string, change: (doc: OnboardingSettings) => void) {

@@ -64,3 +64,8 @@ export function call(app: FastifyInstance, method: "GET" | "POST" | "PATCH" | "P
     ...(payload === undefined ? (method === "GET" ? {} : { payload: {} }) : { payload: payload as object }),
   });
 }
+
+/** The admin opens the paper's file, as the admin page does before Approve (A 2, v0.18.297: reason not_opened otherwise). */
+export async function openPaper(app: FastifyInstance, headers: Record<string, string>, documentId: string): Promise<void> {
+  await app.inject({ method: "GET", url: `/api/v1/admin/documents/${documentId}/file`, headers });
+}

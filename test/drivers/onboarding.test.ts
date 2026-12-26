@@ -4,7 +4,7 @@ import { TEST_PHONES } from "../../src/auth/testPhones.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { approveDriverDocuments, approveVehicleDocuments, recordVatAnswer, signup } from "../support/seed.js";
-import { call, signIn, testWorld } from "../support/world.js";
+import { call, openPaper, signIn, testWorld } from "../support/world.js";
 
 /** contract v0.5.3 §14: the details screen, fleets with a join code (an invitation the owner accepts), fleet cars, documents, the admin side. */
 
@@ -361,6 +361,7 @@ describe("documents", () => {
 
   it("the admin approves or rejects with a note; the driver sees the status", async () => {
     const sup = await adminSession(app, database.db, "super", { now: clock.now });
+    await openPaper(app, sup.headers, licenceId);
     const approved = await call(app, "POST", `/admin/documents/${licenceId}/review`, sup.headers, { decision: "approved", expiresAt: "2030-01-01T00:00:00Z" });
     expect(approved.json()).toMatchObject({ status: "approved", expiresAt: "2030-01-01T00:00:00.000Z", version: 3 });
     expect(approved.json().fileUrl).toBe(`/api/v1/admin/documents/${licenceId}/file`);
