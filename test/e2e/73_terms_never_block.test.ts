@@ -7,7 +7,7 @@ import { signup } from "../support/seed.js";
 import { PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "./harness.js";
 
 /**
- * The owner's order of 26 Dec 2026: "Remove this block anywhere. Don't block fucking anything." New, changed or old terms
+ * The owner's order of 26 Dec 2026: new, changed or old terms
  * never stop a rider from booking (now or later) or a driver from going online, in no zone and no country, and the apps
  * are not told to ask again. What was published and accepted stays stored; the tick at sign-up, the card consent and the
  * wallet agreement are other rules and stay as they are.

@@ -93,7 +93,7 @@ describe("app reads", () => {
 });
 
 describe("legal re-accept", () => {
-  // Turned round on the owner's order of 26 Dec 2026 ("Remove this block anywhere. Don't block fucking anything."): the
+  // Turned round on the owner's order of 26 Dec 2026: the
   // same steps, but booking and going online are no longer refused; accepting is still stored.
   it("never blocks booking or going online; accepting is still stored", async () => {
     const legal = await publish(owner, "legal", { title: "Terms", reaccept: true });

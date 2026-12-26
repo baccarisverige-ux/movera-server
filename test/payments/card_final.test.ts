@@ -236,7 +236,7 @@ describe("Fable re-review 1 MUST: a booking sent again after it failed post-hold
     expect(yes.status, JSON.stringify(yes.body)).toBe(201);
     expect(await heldAtStripe(yes.body["tripId"] as string)()).toBe("requires_capture");
   });
-  // Turned round on the owner's order of 26 Dec 2026 ("Remove this block anywhere. Don't block fucking anything."): the
+  // Turned round on the owner's order of 26 Dec 2026: the
   // booking is no longer refused for terms, so the first one succeeds, with its hold really held.
   it("terms not accepted: the ride is booked and its hold is really held at Stripe", async () => {
     await onAll();

@@ -1,5 +1,5 @@
 /**
- * The owner's order of 26 Dec 2026: "Remove this block anywhere. Don't block fucking anything." New, changed or old terms
+ * The owner's order of 26 Dec 2026: new, changed or old terms
  * never stop a rider from booking or a driver from going online, in no zone and no country (contract.json#legal.block).
  *
  * This is the ONE switch of that rule. Off: termsAccepted (content/routes.ts) never refuses, and the apps' answers
