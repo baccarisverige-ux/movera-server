@@ -16,6 +16,7 @@ import { commissionOf } from "../../src/rules/commission.js";
 import { moneyShown } from "../../src/rules/money.js";
 import { adminMethodsOf, paymentOptionsOf, tipRulesOf } from "../../src/trips/finish.js";
 import { earlyEndSettingsOf, rideHandlers } from "../../src/trips/ride.js";
+import { notificationView } from "../../src/notifications/service.js";
 import { creditWallet } from "../../src/riders/wallet.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
@@ -872,20 +873,20 @@ describe("deep fix 2026-11-02: dispatch checks the driver's papers and his car's
   });
 });
 
-describe("deep fix 2026-11-02: notices in the reader's current language; rider trip moments in the list; refund notice", () => {
-  it("the rider's 'driver found' is in his list and follows his language when he switches (fail-before: push only, fixed text)", async () => {
-    const lang = async (language: string) => {
-      const me = (await call(app, "GET", "/rider/profile", rider)).json();
-      expect((await call(app, "PATCH", "/rider/profile", rider, { expectedVersion: me.version, language })).statusCode).toBe(200);
-    };
-    await lang("sv");
+describe("deep fix 2026-11-02: notices in the reader's current language; rider trip moments; refund notice", () => {
+  // Owner 2026-12-25: ride moments are no longer in the rider's list (notifications/groups.ts RIDER_HIDDEN_KINDS); the row
+  // is still written with every language.
+  it("the rider's 'driver found' is written with every language and is not in his list", async () => {
+    const me = (await call(app, "GET", "/rider/profile", rider)).json();
+    expect((await call(app, "PATCH", "/rider/profile", rider, { expectedVersion: me.version, language: "sv" })).statusCode).toBe(200);
     const trip = await accepted();
-    const sv = (await call(app, "GET", "/notifications?limit=50", rider)).json().items.find((n: { kind: string; tripId?: string }) => n.tripId === trip.tripId);
-    expect(sv).toBeDefined();
-    expect(sv.data?.texts).toBeUndefined();
-    await lang("fr");
-    const fr = (await call(app, "GET", "/notifications?limit=50", rider)).json().items.find((n: { notificationId: string }) => n.notificationId === sv.notificationId);
-    expect(fr.title).not.toBe(sv.title);
+    const row = await database.db.selectFrom("notifications").selectAll().where("trip_id", "=", trip.tripId).where("audience", "=", "rider").where("kind", "=", "trip_update").executeTakeFirstOrThrow();
+    const sv = notificationView(row as unknown as Parameters<typeof notificationView>[0], "sv");
+    expect((sv.data as Doc | undefined)?.["texts"]).toBeUndefined();
+    expect(sv.title).toBe(row.title);
+    expect(notificationView(row as unknown as Parameters<typeof notificationView>[0], "fr").title).not.toBe(sv.title);
+    const items = (await call(app, "GET", "/notifications?limit=50", rider)).json().items as Array<{ notificationId: string; tripId?: string }>;
+    expect(items.filter((n) => n.tripId === trip.tripId)).toEqual([]);
   });
 });
 
