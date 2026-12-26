@@ -6,10 +6,12 @@ usage: places.py <routes.json> <dir with the area files> <answers.json> <out.jso
 import json
 import re
 import sys
+from collections import Counter
 
 import osmium
 
 from check import AREAS, Check
+from look import circle, of_step
 from roads import Roads
 
 REACH = 300  # metres of map kept around a place
@@ -41,6 +43,25 @@ def main():
             rid, said, a, b, p, why, lat, lon = re.match(
                 r"(\S+): said (\d+), on the map (\d+) \(without service roads (\d+), with private ones (\d+)\): ([^,]+), ([\d.]+),([\d.]+)", row).groups()
             found.append({"area": area, "title": "exit: " + why, "route": rid, "said": int(said), "counts": [int(a), int(b), int(p)], "at": [float(lon), float(lat)], "row": row})
+        known = {(f["route"], tuple(f["at"])) for f in found}
+        tally = Counter()
+        for r in data["routes"]:  # every circle once more, counted as a driver passes the ways out
+            if r["area"] != area:
+                continue
+            for s in (s for leg in answers[r["id"]]["routes"][0]["legs"] for s in leg["steps"]):
+                m = s["maneuver"]
+                if m["type"] not in ("roundabout", "rotary", "roundabout turn") or m.get("exit") is None:
+                    continue
+                at = tuple(m["location"])
+                for line, nodes, start, end in of_step(c, answers[r["id"]], at)[:1]:
+                    ways = [w for _, _, w, kind, _ in circle(roads, line, nodes, start, end) if kind == "out"]
+                    bare = sum(roads.tags(w).get("highway") != "service" for w in ways[:-1]) + 1
+                    verdict = "as a driver counts" if m["exit"] == len(ways) else "as a driver counts without service roads" if m["exit"] == bare else "ANOTHER NUMBER"
+                    seen = any(k[0] == r["id"] and abs(k[1][0] - at[0]) < 2e-6 and abs(k[1][1] - at[1]) < 2e-6 for k in known)
+                    tally[verdict + (", in the list" if seen else ", NOT in the list")] += 1
+                    if not seen and verdict != "as a driver counts":
+                        found.append({"area": area, "title": "exit: new, " + verdict, "route": r["id"], "said": m["exit"], "counts": [len(ways), bare, 0], "at": list(at), "row": ""})
+        print(f"{area} CIRCLES AS A DRIVER PASSES THEM: " + ", ".join(f"{k} {v}" for k, v in sorted(tally.items())))
         for (title, *_), (rid, spot) in sorted(c.cases.items()):
             if title in TITLES:
                 rows = [x for x in c.lists[title] if f"{spot[1]:.6f},{spot[0]:.6f}" in x]
