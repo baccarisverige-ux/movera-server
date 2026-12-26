@@ -41,7 +41,7 @@ const STYLE =
   ".sheet{position:relative;z-index:3;margin-top:-26px;padding:9px 20px calc(20px + env(safe-area-inset-bottom));border-radius:26px 26px 0 0;background:linear-gradient(#EFF6FF,#fff 140px);box-shadow:0 -2px 10px #1b1c2014}" +
   ".sheet:before{content:'';display:block;width:36px;height:4px;margin:0 auto 17px;border-radius:2px;background:#D3D6DE}" +
   "h1{margin:0;font-size:22px;line-height:27px;font-weight:700;letter-spacing:-.6px;overflow-wrap:anywhere}.sub{margin:3px 0 0;min-height:19px;font-size:15px;line-height:19px;color:#5D626C;overflow-wrap:anywhere}.sub b{font-weight:500;color:#1B1C20}" +
-  ".steps{display:flex;gap:4px;margin:13px 0 0;padding:0;list-style:none}.steps li{flex:1 1 0;min-width:0;font-size:12px;line-height:15px;text-align:center;color:#98A1AE;overflow-wrap:break-word}" +
+  ".steps{display:flex;gap:4px;margin:13px 0 0;padding:0;list-style:none}.steps li{flex:1 1 0;min-width:0;font-size:12px;line-height:15px;text-align:center;color:#98A1AE;-webkit-hyphens:auto;hyphens:auto;overflow-wrap:break-word}.steps span{display:block;margin:0 -5px}" +
   ".steps i{display:block;height:4px;margin-bottom:6px;border-radius:2px;background:#E3E5EA;overflow:hidden}.steps i:before{content:'';display:block;height:4px;width:var(--w);border-radius:2px;background:#55ABFF}" +
   ".steps .done{color:#161A22}.steps .now{color:#1668D6;font-weight:700}.steps .off{color:#C2410C;font-weight:700}.steps .off i:before{background:#F0883E}" +
   ".card{margin-top:18px;border-radius:20px;background:#fff;box-shadow:0 0 0 1px #F0F1F4,0 4px 12px #1b1c2014;overflow:hidden}" +
@@ -85,7 +85,7 @@ export function renderSharePage(lang: Lang, page: SharePage, o: { nonce: string 
     const at = STEPS.findIndex(([step]) => step === now);
     return `<ol class="steps" data-part="steps">${STEPS.map(([, key], i) => {
       const width = i < at ? 100 : i === at ? Math.round(Math.max(0.08, share) * 100) : 0;
-      return `<li class="${i < at ? "done" : i > at ? "" : off ? "off" : "now"}"${i === at ? ' aria-current="step"' : ""}><i style="--w:${width}%"></i>${say(i === at && off ? "stepStopped" : key)}</li>`;
+      return `<li class="${i < at ? "done" : i > at ? "" : off ? "off" : "now"}"${i === at ? ' aria-current="step"' : ""}><i style="--w:${width}%"></i><span>${say(i === at && off ? "stepStopped" : key)}</span></li>`;
     }).join("")}</ol>`;
   };
   const card = (car: PublicShare["car"], moves: boolean) => {
