@@ -39,12 +39,26 @@ jobs:
           sudo apt-get update -q; sudo apt-get install -y -q osmium-tool python3-shapely
           python3 -m venv "$WORK/py"; "$WORK/py/bin/pip" install -q osmium==4.4.0
           osmium --version | head -n 1; nproc; free -m; df -h "$WORK" /
+      - name: The cut maps of an earlier run, so that the map site is not asked every time
+        id: maps
+        uses: actions/cache/restore@v4
+        with:
+          path: /mnt/osrm/cut
+          key: osrm-cut-${{ hashFiles('osrm/fetch.sh', 'osrm/cut.sh', 'osrm/borders.py') }}
       - name: Download the extracts (Geofabrik, HTTPS)
+        if: steps.maps.outputs.cache-hit != 'true'
         run: osrm/fetch.sh "$WORK/osm" 2>&1 | tee "$WORK/fetch.log"
       - name: Cut the areas and merge them
+        if: steps.maps.outputs.cache-hit != 'true'
         run: |
           osrm/cut.sh "$WORK/osm" "$WORK/cut" 2>&1 | grep --line-buffered -v '%' | tee "$WORK/cut.log"
           rm -r "$WORK/osm"
+      - name: Keep the cut maps
+        if: steps.maps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /mnt/osrm/cut
+          key: ${{ steps.maps.outputs.cache-primary-key }}
       - name: Prepare and measure, OSRM v5.25.0
         run: |
           {
