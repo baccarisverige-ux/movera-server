@@ -1,6 +1,5 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { LatLng } from "../../src/maps/routing.js";
 
 /**
  * A pretend route server on this machine for the driver's turns (contract.json#ownTurns). It answers in the shape of
