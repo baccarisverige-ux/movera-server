@@ -309,8 +309,11 @@ export async function nextDailyTries(ex: Executor, debts: readonly NextTryDebt[]
   return next;
 }
 
-/** One daily try of one debt: resume a try already in the outbox, else check the rules and try. True when recorded. */
-export async function dailyTry(db: Db, card: StripeCardApi, debt: DebtRow, now: Date): Promise<boolean> {
+/**
+ * One daily try of one debt: resume a try already in the outbox, else check the rules and try. True when recorded.
+ * `onTry` is called right before the charge: the debt was really tried, whatever the answer.
+ */
+export async function dailyTry(db: Db, card: StripeCardApi, debt: DebtRow, now: Date, onTry?: () => void): Promise<boolean> {
   const k = await triesBefore(db, debt);
   const inFlight = await plannedOp(db, keyOf(debt.debt_id, k));
   if (inFlight && (inFlight.payload as { kind?: string } | null)?.kind && (inFlight.payload as { kind?: string }).kind !== "daily") return false; // finished by the unrecorded pass with its own kind
@@ -323,6 +326,7 @@ export async function dailyTry(db: Db, card: StripeCardApi, debt: DebtRow, now: 
   }
   const key = keyOf(debt.debt_id, k);
   if (!(await claimDebt(db, debt.debt_id, "daily", key, DEBT_LEASE_MS, now))) return false;
+  onTry?.();
   const { op } = await chargeDebtTry(db, card, debt, now, { kind: "daily", key });
   return (await recordDebtTry(db, debt.debt_id, key, op, now)) !== "skipped";
 }
@@ -359,23 +363,48 @@ export async function claimDebt(db: Executor, debtId: string, kind: TryKind, key
   return Number(res.numUpdatedRows) === 1;
 }
 
+const DAILY_PAGE = 200;
+/** One page of the daily job's list after `after`, the oldest try first. `failed` = an earlier run failed on it. */
+async function dailyPage(db: Db, now: Date, after: { at: Date; id: string } | null) {
+  // In whole milliseconds, as JavaScript reads it back: else rows of the same millisecond would be read again and again.
+  const lastTry = sql<Date>`date_trunc('milliseconds', coalesce(d.last_try_at, d.created_at))`;
+  let q = db
+    .selectFrom("rider_card_debts as d")
+    .leftJoin("trips as t", "t.trip_id", "d.trip_id")
+    .select(["d.debt_id", "d.rider_id", "d.trip_id", "d.currency", "d.amount_minor", "d.payment_method_id", "d.retries", "d.status", "d.created_at", "d.last_try_at", "d.paid_by", "t.zone_id", sql<boolean>`EXISTS (SELECT 1 FROM card_job_failures f WHERE f.ref_id = d.debt_id)`.as("failed")])
+    .where("d.status", "=", "open")
+    .where("d.payment_method_id", "is not", null)
+    .where(sql<boolean>`${lastTry} <= ${new Date(now.getTime() - 8 * HOUR_MS)}`)
+    .where(notBackedOff(sql<string>`d.debt_id`, now));
+  if (after) q = q.where(sql<boolean>`(${lastTry}, d.debt_id) > (${after.at}, ${after.id})`);
+  return q.orderBy(lastTry).orderBy("d.debt_id").limit(DAILY_PAGE).execute();
+}
+
 /**
  * The daily job's list (cardSweep): open debts with a card, not disputed, not held by a live next-ride claim, oldest try
  * first; each item checks its own rules (zone switch, due time, tries, stops, guard) and an op already in the outbox is
  * always finished.
  */
 export async function dailyCardDebtTries(db: Db, card: StripeCardApi, now: Date, limit: number, each: <T>(db: Db, now: Date, items: readonly T[], id: (item: T) => string, work: (item: T) => Promise<boolean>) => Promise<number>): Promise<number> {
-  const due = await db
-    .selectFrom("rider_card_debts")
-    .select(["debt_id", "rider_id", "trip_id", "currency", "amount_minor", "payment_method_id", "retries", "status", "created_at", "last_try_at", "paid_by"])
-    .where("status", "=", "open")
-    .where("payment_method_id", "is not", null)
-    .where(sql<boolean>`coalesce(last_try_at, created_at) <= ${new Date(now.getTime() - 8 * HOUR_MS)}`)
-    .where(notBackedOff(sql<string>`rider_card_debts.debt_id`, now))
-    .orderBy(sql`coalesce(last_try_at, created_at)`)
-    .limit(limit)
-    .execute();
-  const tried = await each(db, now, due, (d) => d.debt_id, (d) => dailyTry(db, card, d as DebtRow, now));
+  // M23: read on, a page at a time, until `limit` debts were really tried or the list ends, so debts that may not be tried
+  // (zone switched off, no tries left, card stopped, not due) never keep the others out. last_try_at is never written to
+  // move a debt in the list: it decides when the next try is due. A debt tried in this run is not read again (keyset).
+  let tried = 0;
+  let left = limit;
+  let after: { at: Date; id: string } | null = null;
+  while (left > 0) {
+    const page = await dailyPage(db, now, after);
+    const last = page[page.length - 1];
+    if (!last) break;
+    after = { at: last.last_try_at ?? last.created_at, id: last.debt_id };
+    const next = await nextDailyTries(db, page, now);
+    // Looked at one by one: due by the daily rule, or something to clear up (a claim left behind, an earlier failure).
+    const ready = page.filter((d) => (next.get(d.debt_id)?.getTime() ?? Infinity) <= now.getTime() || d.paid_by !== null || d.failed);
+    while (left > 0 && ready.length > 0) {
+      tried += await each(db, now, ready.splice(0, left), (d) => d.debt_id, (d) => dailyTry(db, card, d as DebtRow, now, () => { left--; }));
+    }
+    if (page.length < DAILY_PAGE) break;
+  }
   // A try already in the outbox but not recorded, whatever the debt's status now (Movera credit, a refund or an admin
   // paid / waived / disputed it meanwhile): it is finished and recorded, so a charge Stripe made is never lost and what
   // it took above the debt goes back to the card. Keys below the old retries count were recorded by the old model.
