@@ -156,6 +156,8 @@ describe("(d) a wide place is heard, but it is not the car's place", () => {
     expect(Number((await stored()).lng)).toBe(eastOf(18).lng);
   });
 
+  const SOUTH_1KM = { lat: PLACES.sergels.lat - 0.009, lng: PLACES.sergels.lng };
+  const pickupMeters = async (offer: Json) => Number((await sim.db.selectFrom("offers").select("pickup_meters").where("offer_id", "=", String(offer["offerId"])).executeTakeFirstOrThrow()).pickup_meters);
   async function offered(): Promise<Json | undefined> {
     const { tripId } = await rider.book();
     await sim.tick();
@@ -179,16 +181,36 @@ describe("(d) a wide place is heard, but it is not the car's place", () => {
     expect(await offered()).toBeUndefined();
   });
 
-  it("only wide places for longer than the fresh time (300 s, the setting of before): no offer until a good one comes", async () => {
+  // Owner 26 Dec ~21:11 and ~21:25 UTC (decisions/session-2026-12-26-account2-answers.md:15, :17): a driver with only rough
+  // places keeps getting offers; the offer's distance and pickup pay come from the newest rough place, as before row 10.
+  it("only wide places for longer than the fresh time (300 s): he still gets offers, from his newest rough place", async () => {
     for (let s = 0; s <= POSITION_FRESH_SECONDS; s += 20) {
       pass(20);
-      await send(now(PLACES.nearSergels, { accuracy: 150 }));
+      await send(now(SOUTH_1KM, { accuracy: 150 }));
+    }
+    const offer = await offered();
+    expect(offer).toBeDefined();
+    expect(await pickupMeters(offer!)).toBeGreaterThan(900);
+  });
+
+  it("the app of today (no ageAtSendMs), only places 150 m wide for longer than 300 s: he still gets offers, from the newest one", async () => {
+    for (let s = 0; s <= POSITION_FRESH_SECONDS; s += 20) {
+      pass(20);
+      await send({ ...SOUTH_1KM, measuredAt: ago(), accuracy: 150 });
+    }
+    const offer = await offered();
+    expect(offer).toBeDefined();
+    expect(await pickupMeters(offer!)).toBeGreaterThan(900);
+  });
+
+  it("the app of today sends the same wide place again for longer than 300 s (measured once): no offer from it, as before", async () => {
+    pass(20);
+    const same = { ...SOUTH_1KM, measuredAt: ago(), accuracy: 150 };
+    for (let s = 0; s <= POSITION_FRESH_SECONDS; s += 20) {
+      pass(20);
+      await send(same);
     }
     expect(await offered()).toBeUndefined();
-    await endRides();
-    pass(20);
-    await send(now(PLACES.nearSergels));
-    expect(await offered()).toBeDefined();
   });
 
   it("Arrived without a place: only a wide one stored is refused as too old; a fresh good one before it counts", async () => {
@@ -209,7 +231,7 @@ describe("(d) a wide place is heard, but it is not the car's place", () => {
 });
 
 describe("(d) going online with a wide place", () => {
-  it("is allowed; no offer until a good place comes", async () => {
+  it("is allowed; he gets offers from the wide place (owner 26 Dec, answers.md:15, :17)", async () => {
     await sim.db.updateTable("drivers").set({ online_status: "offline" }).execute();
     await sim.db.deleteFrom("driver_locations").execute();
     pass(60);
@@ -218,16 +240,10 @@ describe("(d) going online with a wide place", () => {
     expect([res.status, res.body["onlineStatus"]]).toEqual([200, "online"]);
     const { tripId } = await rider.book();
     await sim.tick();
-    expect(await driver.offerFor(tripId)).toBeUndefined();
-    await endRides();
-    pass(20);
-    await send(now(PLACES.nearSergels));
-    const again = await rider.book();
-    await sim.tick();
-    expect(await driver.offerFor(again.tripId)).toBeDefined();
+    expect(await driver.offerFor(tripId)).toBeDefined();
   });
 
-  it("is also allowed when the last good place is 30 min old (he comes back in a garage); that old place gives no offer", async () => {
+  it("is also allowed when the last good place is 30 min old (he comes back in a garage); offers come from the wide place, not the old one", async () => {
     await sim.db.updateTable("drivers").set({ online_status: "offline" }).execute();
     pass(1800);
     const profile = (await driver.get("/driver/profile")).body;
@@ -235,7 +251,10 @@ describe("(d) going online with a wide place", () => {
     expect([res.status, res.body["reason"]]).toEqual([200, undefined]);
     const { tripId } = await rider.book();
     await sim.tick();
-    expect(await driver.offerFor(tripId)).toBeUndefined();
+    const offer = await driver.offerFor(tripId);
+    expect(offer).toBeDefined();
+    const kept = await sim.db.selectFrom("offers").select("pickup_meters").where("offer_id", "=", String(offer!["offerId"])).executeTakeFirstOrThrow();
+    expect(Number(kept.pickup_meters)).toBeLessThan(400);
   });
 });
 
