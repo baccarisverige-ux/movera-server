@@ -100,8 +100,9 @@ describe("buildWorkerConfig", () => {
     for (const kind of Object.keys(handlers)) expect(lanes.some((lane) => takes(lane, kind))).toBe(true);
     const wide = buildWorkerConfig(new EstimateRouter(), { timerLanes: 4, dispatchLanes: 1, housekeepingLanes: 3 }).lanes;
     expect(wide.filter((lane) => lane.name === "housekeeping")).toHaveLength(3);
-    // Today's other lanes are unchanged: 1 dispatch + 1 trip + 2 general.
-    expect(lanes).toHaveLength(5);
+    // Today's other lanes are unchanged: 1 dispatch + 1 trip + 2 general. 0.18.323: 2 more, only for the support AI.
+    expect(lanes).toHaveLength(7);
+    expect(lanes.filter((lane) => takes(lane, "support_ai")).map((lane) => lane.name)).toEqual(["support_ai", "support_ai"]);
     expect(lanes.filter((lane) => lane.exclude !== undefined)).toHaveLength(2);
   });
   it("G34 S3 (v0.18.83 fastDispatch.lateAlarm): TRIP_LANES defaults to 2 (load test S4d/S4e 2026-11-21) and sets the per-trip lane count; no other lane takes those kinds", () => {
@@ -109,7 +110,7 @@ describe("buildWorkerConfig", () => {
     for (const kind of TRIP_LANE_KINDS) expect(lanes.filter((lane) => takes(lane, kind))).toHaveLength(1);
     const three = buildWorkerConfig(new EstimateRouter(), { timerLanes: 4, dispatchLanes: 1, tripLanes: 3 }).lanes;
     for (const kind of TRIP_LANE_KINDS) expect(three.filter((lane) => takes(lane, kind))).toHaveLength(3);
-    // The other lanes are unchanged: 1 dispatch + 3 trip + 2 general + 1 housekeeping.
-    expect(three).toHaveLength(7);
+    // The other lanes are unchanged: 1 dispatch + 3 trip + 2 general + 1 housekeeping + 2 support AI.
+    expect(three).toHaveLength(9);
   });
 });
