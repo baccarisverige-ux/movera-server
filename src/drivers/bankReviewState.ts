@@ -30,7 +30,7 @@ declare module "../db/schema.js" {
 
 /**
  * SQL: one row for the driver `driverId` (a column reference): state, statement, last4 and waiting_since. A statement row
- * without a file, or one that expired, is not sent. An approved document is a CLEAR statement; only a decision that still
+ * without a file is not sent. An approved document is a CLEAR statement, one stored as expired too (asRead); only a decision that still
  * counts, on this bank and this file, makes the bank approved or refused.
  */
 export const bankFactsSql = (driverId: RawBuilder<unknown>) => sql`(
@@ -45,10 +45,10 @@ export const bankFactsSql = (driverId: RawBuilder<unknown>) => sql`(
                     FROM (SELECT ${driverId} AS id) w
                     LEFT JOIN driver_bank_details b ON b.driver_id = w.id
                     LEFT JOIN LATERAL (
-                      SELECT s.document_id, coalesce(rn.uploaded_at, s.uploaded_at) AS file_at, coalesce(rn.status, s.status) AS file
+                      SELECT s.document_id, coalesce(rn.uploaded_at, s.uploaded_at) AS file_at, coalesce(rn.status, CASE WHEN s.status = 'expired' THEN 'approved' ELSE s.status END) AS file
                         FROM documents s LEFT JOIN document_renewals rn ON rn.document_id = s.document_id
                        WHERE s.owner_kind = 'driver' AND s.owner_id = w.id AND s.type = ${sql.lit(BANK_STATEMENT)}
-                         AND (rn.renewal_id IS NOT NULL OR (s.file_name IS NOT NULL AND s.uploaded_at IS NOT NULL AND s.status IN ('in_review', 'approved', 'rejected')))
+                         AND (rn.renewal_id IS NOT NULL OR (s.file_name IS NOT NULL AND s.uploaded_at IS NOT NULL AND s.status IN ('in_review', 'approved', 'rejected', 'expired')))
                     ) n ON true) f) g)`;
 
 /** SQL: the whole bank of the driver `driverId` (a column reference, may be null) is approved. */
@@ -73,6 +73,18 @@ export async function lockBankOf(trx: Trx, driverId: string): Promise<void> {
 /** The decision no longer counts (another bank, another file, the statement rejected), in the change's own transaction. */
 export async function endBankReview(trx: Trx, driverId: string, now: Date): Promise<void> {
   await trx.updateTable("driver_bank_reviews").set({ ended_at: now }).where("driver_id", "=", driverId).where("ended_at", "is", null).execute();
+}
+
+/* ---- the statement has no end date */
+
+/**
+ * The owner, 29 October 2026 (review.statementFile): the bank statement does not expire. An end date stored on it is read
+ * nowhere, and one stored as expired is the clear (approved) statement it was; what is stored stays. Every reader of a
+ * document's status or end date goes through here. Any other document: as stored.
+ */
+export function asRead<T extends { type: string; status: string; expires_at: Date | null }>(row: T): T {
+  if (row.type !== BANK_STATEMENT) return row;
+  return { ...row, status: row.status === "expired" ? "approved" : row.status, expires_at: null };
 }
 
 /* ---- what the driver may see of the statement */

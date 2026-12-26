@@ -9,7 +9,7 @@ import { openFile, sealFile, type DocumentKey } from "./files.js";
 import { applyDocumentNumbers, NUMBERS_SINCE, OLDER_PANEL, type NumbersBody } from "./documentNumbers.js";
 import { contractAtLeast } from "../drivers/reminders.js";
 import type { Principal } from "../auth/guard.js";
-import { BANK_STATEMENT, bankReviewOf, bankReviewsOf, endBankReview, lockBankOf, shownStatus, type AdminBankReview } from "../drivers/bankReviewState.js";
+import { asRead, BANK_STATEMENT, bankReviewOf, bankReviewsOf, endBankReview, lockBankOf, shownStatus, type AdminBankReview } from "../drivers/bankReviewState.js";
 
 /**
  * Driver and car documents (contract v0.5.3 §14). One row per owner and type; a new upload replaces it (back
@@ -81,7 +81,7 @@ function renewalView(r: RenewalRow, main: { owner_id: string; type: string }, vi
     ownerId: main.owner_id,
     type: main.type,
     status: r.status,
-    ...(r.expires_at ? { expiresAt: r.expires_at.toISOString() } : {}),
+    ...(r.expires_at && main.type !== BANK_STATEMENT ? { expiresAt: r.expires_at.toISOString() } : {}),
     fileUrl: viewer === "admin" ? `/api/v1/admin/documents/${r.renewal_id}/file` : `/api/v1/driver/documents/${r.renewal_id}/file`,
     fileName: r.file_name,
     mediaType: r.media_type,
@@ -142,7 +142,7 @@ export async function documentSummaries(ex: Executor, ownerKind: "driver" | "veh
 export async function documentSummariesOf(ex: Executor, ownerKind: "driver" | "vehicle", ownerIds: string[], viewer: "driver" | "admin" = "admin") {
   const out = new Map<string, Array<ReturnType<typeof documentSummary> | { documentId: string; type: string; status: string; expiresAt?: string; renewalOf: string; hasFile: boolean }>>();
   if (ownerIds.length === 0) return out;
-  const rows = await ex.selectFrom("documents").selectAll().where("owner_kind", "=", ownerKind).where("owner_id", "in", ownerIds).orderBy("created_at").orderBy("document_id").execute();
+  const rows = (await ex.selectFrom("documents").selectAll().where("owner_kind", "=", ownerKind).where("owner_id", "in", ownerIds).orderBy("created_at").orderBy("document_id").execute()).map(asRead);
   const renewals = await renewalsOf(ex, rows.map((r) => r.document_id));
   // v0.18.332: for the driver the bank statement is approved only with the whole bank.
   const reviews = viewer === "driver" ? await bankReviewsOf(ex, rows.filter((r) => r.type === BANK_STATEMENT).map((r) => r.owner_id)) : undefined;
@@ -152,7 +152,7 @@ export async function documentSummariesOf(ex: Executor, ownerKind: "driver" | "v
     const own = { ...documentSummary(r as DocumentRow), ...(reviews ? { status: shownStatus(r, renewal?.status, reviews.get(r.owner_id)) } : {}) };
     const list = out.get(r.owner_id) ?? [];
     list.push(own);
-    if (renewal) list.push({ documentId: renewal.renewal_id, type: r.type, status: renewal.status, ...(renewal.expires_at ? { expiresAt: renewal.expires_at.toISOString() } : {}), renewalOf: r.document_id, hasFile: true });
+    if (renewal) list.push({ documentId: renewal.renewal_id, type: r.type, status: renewal.status, ...(renewal.expires_at && r.type !== BANK_STATEMENT ? { expiresAt: renewal.expires_at.toISOString() } : {}), renewalOf: r.document_id, hasFile: true });
     out.set(r.owner_id, list);
   }
   return out;
@@ -173,7 +173,7 @@ export async function listDocuments(ex: Executor, driverId: string, statuses?: s
   // v0.18.0 (owner decision 19): a member sees only his own documents, never a car's.
   const me = await ex.selectFrom("drivers").select(["account_type", "fleet_id"]).where("driver_id", "=", driverId).executeTakeFirst();
   if (me?.account_type === "driver") q = q.where("owner_kind", "=", "driver");
-  const rows = await q.orderBy("created_at").execute();
+  const rows = (await q.orderBy("created_at").execute()).map(asRead);
   const renewals = await renewalsOf(ex, rows.map((r) => r.document_id));
   // v0.18.332 (driverBankDetails.review.driverView): the bank statement is approved only with the whole bank.
   const review = rows.some((r) => r.type === BANK_STATEMENT) ? await bankReviewOf(ex, driverId) : undefined;
@@ -350,7 +350,7 @@ async function statementStep(trx: Trx, documentId: string, body: { decision: "ap
   }
   await lockBankOf(trx, doc.driver_id);
   const before = await trx.selectFrom("documents").select("status").where("document_id", "=", documentId).executeTakeFirst();
-  if (body.decision === "rejected" || before?.status !== "approved") await endBankReview(trx, doc.driver_id, now);
+  if (body.decision === "rejected" || (before?.status !== "approved" && before?.status !== "expired")) await endBankReview(trx, doc.driver_id, now);
   return { ...body, decision: body.decision === "rejected" ? "rejected" : "approved" };
 }
 /** The answer to staff: the statement also says how far the whole bank is. */
@@ -453,7 +453,7 @@ async function reviewRenewal(trx: Trx, who: Principal, renewal: RenewalRow & { k
 }
 /** A document as staff see it; the bank statement with bankReview. */
 export async function documentForAdmin(trx: Trx, documentId: string) {
-  const fresh = (await trx.selectFrom("documents").selectAll().where("document_id", "=", documentId).executeTakeFirstOrThrow()) as DocumentRow;
+  const fresh = asRead((await trx.selectFrom("documents").selectAll().where("document_id", "=", documentId).executeTakeFirstOrThrow()) as DocumentRow);
   return withBankReview(trx, fresh.driver_id, documentView(fresh, "admin"));
 }
 

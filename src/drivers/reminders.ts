@@ -9,7 +9,7 @@ import { PHOTO_TYPES, daysLeft, largestWarnDays, onboardingSettings, publishedOn
 import { expiredBlockers, isTestDriver, pickableCars, vehicleDocumentBlockers } from "./readiness.js";
 import { markSetOffline } from "./offlineReason.js";
 import { scheduleTimer } from "../jobs/timers.js";
-import { BANK_STATEMENT, bankReviewOf, shownStatus } from "./bankReviewState.js";
+import { asRead, BANK_STATEMENT, bankReviewOf, shownStatus } from "./bankReviewState.js";
 import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
 
 /**
@@ -116,13 +116,13 @@ async function ownDocs(ex: Executor, driverId: string): Promise<DocRow[]> {
 
 async function docsOf(ex: Executor, ownerKind: "driver" | "vehicle", ownerIds: string[]): Promise<DocRow[]> {
   if (ownerIds.length === 0) return [];
-  return (await ex
+  return ((await ex
     .selectFrom("documents")
     .leftJoin("document_renewals", "document_renewals.document_id", "documents.document_id")
     .select(["documents.document_id", "documents.type", "documents.status", "documents.expires_at", "documents.review_note", "documents.owner_id", "document_renewals.status as renewal_status", "document_renewals.review_note as renewal_note"])
     .where("documents.owner_kind", "=", ownerKind)
     .where("documents.owner_id", "in", ownerIds)
-    .execute()) as DocRow[];
+    .execute()) as DocRow[]).map(asRead);
 }
 
 /** GET /driver/reminders (contract.json#driverOnboarding.reminders). */
@@ -225,7 +225,7 @@ export async function sweepDocumentExpiry(ex: Executor, now: Date): Promise<void
   // S05 A4: only documents a warning (or the expiry) can reach now, and the lookups each in one query, not ~4 per document.
   const published = await publishedOnboarding(ex);
   const horizon = new Date(now.getTime() + largestWarnDays(published.values()) * 86_400_000);
-  const due = await ex.selectFrom("documents").select(["document_id", "driver_id", "owner_kind", "owner_id", "type", "status", "expires_at"]).where("status", "=", "approved").where("expires_at", "is not", null).where("expires_at", "<=", horizon).execute();
+  const due = await ex.selectFrom("documents").select(["document_id", "driver_id", "owner_kind", "owner_id", "type", "status", "expires_at"]).where("status", "=", "approved").where("type", "<>", BANK_STATEMENT).where("expires_at", "is not", null).where("expires_at", "<=", horizon).execute();
   const driverIds = [...new Set(due.map((d) => d.driver_id))];
   const carIds = [...new Set(due.filter((d) => d.owner_kind === "vehicle").map((d) => d.owner_id))];
   const drivers = new Map(driverIds.length ? (await ex.selectFrom("drivers").select(["driver_id", "country", "language"]).where("driver_id", "in", driverIds).execute()).map((d) => [d.driver_id, d]) : []);
