@@ -722,15 +722,16 @@ export async function payoutSentNotice(trx: Trx, row: { payout_id: string; drive
 }
 
 /**
- * Fable security H1: the payout's Connect transfer was refused by Stripe (op pending, refusals > 0, nothing sent): with
+ * Fable security H1: the payout's Connect transfer was refused by Stripe (op pending, refusals > 0) and Stripe,
+ * asked at this click, has none (askBeforePaidByHand: the claim's result): with
  * a reason it is closed (status declined, who and why kept) and its key returned; without one, 400 reason_required. Not
- * refused (or being sent right now): null, and the usual paid_by_card_transfer rule applies.
+ * refused, no answer, or being sent right now: null, and the usual paid_by_card_transfer rule applies.
  * `outside` (the company was paid): also a claim that only waits, which Stripe was asked about and does not have.
  */
 async function closeRefusedTransfer(trx: Trx, who: Principal, payoutId: string, reason: string | undefined, now: Date, outside = false): Promise<string | null> {
   const key = `card_payout:${payoutId}`;
   const op = await trx.selectFrom("card_ops").select(["status", "refusals", "lease_until", "result"]).where("op_key", "=", key).forUpdate().executeTakeFirst();
-  if (!op || op.status !== "pending" || !(op.refusals || (outside && op.result !== null)) || (op.lease_until && op.lease_until > now)) return null;
+  if (!op || op.status !== "pending" || op.result === null || !(op.refusals || outside) || (op.lease_until && op.lease_until > now)) return null;
   if (await trx.selectFrom("card_transfers").select("payout_id").where("payout_id", "=", payoutId).executeTakeFirst()) return null;
   if (!reason) throw badRequest("Stripe refused this payout's transfer: give the reason you mark it paid (how it was paid).", "reason_required");
   // Fable re-check: never beside a card job run (it may be sending this transfer's next try): the card job's own lock,
