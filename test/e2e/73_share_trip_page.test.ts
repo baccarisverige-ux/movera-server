@@ -379,8 +379,11 @@ describe("shared trip page: the street address of the stop, behind its own setti
     const html = (await page(token)).body;
     expect(html).toContain("Götgatan &lt;1&gt;, Stockholm");
     expect(html).not.toContain("Trip ended early");
+    // The street is the real one, so this one view does not say that the place is not exact; every other view does.
+    for (const lang of ["en", "sv", "fr"] as const) expect((await page(token, lang)).body.replaceAll("&#39;", "'"), lang).not.toContain(SHARE.texts[lang]["notExact"]);
     await settings({ lastViewMinutes: 60 });
     expect((await json(token)).body["address"]).toBeNull();
+    expect((await page(token)).body).toContain("This is not the exact location");
     const kept = () => sim.db.selectFrom("trip_shares").select("stop_address").where("trip_id", "=", tripId).executeTakeFirstOrThrow();
     const stoppedAt = sim.clock.now.getTime();
     const run = async (hours: number) => {
@@ -424,6 +427,11 @@ describe("shared trip page: the two settings", () => {
 describe("shared trip page: the page itself", () => {
   it("is complete without script, in three languages, and no script or outside address is in it but its own", async () => {
     const { tripId, token } = await sharedTrip();
+    await drive(a, tripId, "arrived");
+    // The step is short; the line under the title keeps its own words.
+    const waiting = (await page(token, "sv")).body;
+    expect(waiting).toContain("<span>Vid upphämtning</span>");
+    expect(waiting).toContain('<p class="sub">Vid upphämtningen</p>');
     await midway(tripId);
     for (const lang of ["en", "sv", "fr"] as const) {
       const t = SHARE.texts[lang];
