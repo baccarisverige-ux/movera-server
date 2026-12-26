@@ -206,7 +206,8 @@ describe("payouts: the numbers asked are the numbers approved", () => {
     const from = new Date(sim.clock.now.getTime() - 3600_000).toISOString();
     const asked = await owner.post("/admin/payouts", { driverId: driver.id, from, to: sim.clock.now.toISOString(), approvalAware: true });
     expect(asked.status, JSON.stringify(asked.body)).toBe(202);
-    const entry = await db().selectFrom("earnings_entries").select("entry_id").where("driver_id", "=", driver.id).where("payout_id", "is", null).orderBy("at", "desc").executeTakeFirstOrThrow();
+    // An entry inside the asked period (its end is not part of it).
+    const entry = await db().selectFrom("earnings_entries").select("entry_id").where("driver_id", "=", driver.id).where("payout_id", "is", null).where("at", ">=", new Date(from)).where("at", "<", sim.clock.now).orderBy("at", "desc").executeTakeFirstOrThrow();
     await db().updateTable("earnings_entries").set({ amount_minor: 1 }).where("entry_id", "=", entry.entry_id).execute();
     const payoutsBefore = (await db().selectFrom("payouts").select("payout_id").where("driver_id", "=", driver.id).execute()).length;
     const decided = await finance.post(`/admin/approvals/${String(asked.body["approvalId"])}/approve`, {});

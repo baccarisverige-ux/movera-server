@@ -8,6 +8,7 @@ import type { Executor, Trx } from "../db/db.js";
 import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { audit } from "./audit.js";
+import { refuseOutsideZone } from "./moneyZone.js";
 import { cursorOf, readCursor, zonesOf } from "./lists.js";
 import { firstPageTotal, totalAfterPage, withTotal } from "./listTotal.js";
 import { standardKey } from "../config/service.js";
@@ -562,7 +563,7 @@ async function payoutForAdmin(ex: Executor, who: Principal, payoutId: string, lo
   if (lock) q = q.forUpdate("payouts");
   const row = await q.executeTakeFirst();
   if (row === undefined) throw notFound("No such payout.", "payout_not_found");
-  if (row.zone_id && !adminCoversZone(who, row.zone_id)) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
+  refuseOutsideZone(who, row.zone_id);
   return row as PayoutRow;
 }
 
@@ -575,7 +576,7 @@ export async function createPayout(trx: Trx, who: Principal, body: { driverId: s
   const driver = await trx.selectFrom("drivers").select(["driver_id", "zone_ids"]).where("driver_id", "=", body.driverId).forUpdate().executeTakeFirst();
   if (driver === undefined) throw notFound("No such driver.", "driver_not_found");
   const zone = driver.zone_ids[0];
-  if (zone && !adminCoversZone(who, zone)) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
+  refuseOutsideZone(who, zone);
   // A driver paused because they left a company: the payout covers only the time in it (companyStop.ts).
   const { from, to } = await insideCompany(trx, body.driverId, typedFrom, typedTo);
   // v0.18.13 (audit M1): one payout per currency; the answer is the first, every one is in the audit.
@@ -643,7 +644,7 @@ export async function holdDriverPayouts(trx: Trx, who: Principal, driverId: stri
   const driver = await trx.selectFrom("drivers").select(["driver_id", "zone_ids", "payout_hold_at"]).where("driver_id", "=", driverId).forUpdate().executeTakeFirst();
   if (driver === undefined) throw notFound("No such driver.", "driver_not_found");
   const zone = driver.zone_ids[0];
-  if (zone && !adminCoversZone(who, zone)) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
+  refuseOutsideZone(who, zone);
   if (body.held === (driver.payout_hold_at !== null)) throw new ApiError("invalid_transition", body.held ? "This driver's payouts are already paused." : "This driver's payouts are not paused.", { reason: body.held ? "payout_already_held" : "payout_not_held" });
   await trx.updateTable("drivers").set(body.held ? { payout_hold_at: now, payout_hold_reason: body.reason, payout_hold_by: who.subjectId } : { payout_hold_at: null, payout_hold_reason: null, payout_hold_by: null }).where("driver_id", "=", driverId).execute();
   await audit(trx, { adminId: who.subjectId, action: body.held ? "payout.hold" : "payout.release", targetType: "driver", targetId: driverId, zoneId: zone ?? null, detail: { reason: body.reason }, at: now });

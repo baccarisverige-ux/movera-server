@@ -2,7 +2,6 @@ import { countryHome } from "../drivers/payRequest.js";
 import { sql, type ColumnType } from "kysely";
 import "../payments/cardSchema.js";
 import type { Principal } from "../auth/guard.js";
-import { adminCoversZone } from "../auth/guard.js";
 import { contract } from "../contract/contract.js";
 import type { Executor, Trx } from "../db/db.js";
 import { PAID_AFTER_PAYOUT } from "../drivers/owes.js";
@@ -10,6 +9,7 @@ import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { pickNoticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
 import { newId } from "../ids.js";
 import { audit } from "./audit.js";
+import { refuseOutsideZone } from "./moneyZone.js";
 
 /**
  * DRIVER-WALLET-PAYOUT-DETAILS (owner 2026-12-14; contract v0.18.225, contract.json#driverPayoutDetails): what each
@@ -275,7 +275,7 @@ export async function createPayoutAdjustment(trx: Trx, who: Principal, driverId:
   const driver = await trx.selectFrom("drivers").select(["driver_id", "zone_ids", "country"]).where("driver_id", "=", driverId).forUpdate().executeTakeFirst();
   if (!driver) throw notFound("No such driver.", "driver_not_found");
   const zone = driver.zone_ids[0] ?? null;
-  if (zone && !adminCoversZone(who, zone)) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
+  refuseOutsideZone(who, zone);
   // Fable final review (SHOULD): the money is in the driver's own currency (his country's), never another one, which
   // would sit in a payout of a currency he is never paid in.
   // Fable re-review: a driver with no country yet takes his zone's country.
@@ -320,7 +320,7 @@ export async function pendingPayoutAdjustments(ex: Executor, who: Principal, dri
   const driver = await ex.selectFrom("drivers").select(["zone_ids"]).where("driver_id", "=", driverId).executeTakeFirst();
   if (!driver) throw notFound("No such driver.", "driver_not_found");
   const zone = driver.zone_ids[0] ?? null;
-  if (zone && !adminCoversZone(who, zone)) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
+  refuseOutsideZone(who, zone);
   const rows = await ex
     .selectFrom("payout_adjustments as a")
     .innerJoin("earnings_entries as e", "e.entry_id", "a.entry_id")

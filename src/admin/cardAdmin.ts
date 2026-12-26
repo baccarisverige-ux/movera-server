@@ -3,7 +3,7 @@ import { cardNeverPaid, noHoldFrom, paidEnd } from "../payments/cardPays.js";
 import { isCardMethod } from "../payments/cardZone.js";
 import { sql } from "kysely";
 import { z } from "zod";
-import { authenticateAdmin, adminCoversZone, type Principal } from "../auth/guard.js";
+import { authenticateAdmin, type Principal } from "../auth/guard.js";
 import type { Db, Executor } from "../db/db.js";
 import { ApiError } from "../http/errors.js";
 import { API_PREFIX } from "../http/prefix.js";
@@ -12,6 +12,7 @@ import { nextDailyTries } from "../payments/cardDebtRetry.js";
 import { cardRefundState } from "../payments/cardRefund.js";
 import { holdSumOf } from "../payments/holdSum.js";
 import { audit } from "./audit.js";
+import { refuseOutsideZone } from "./moneyZone.js";
 import { cardDebtAdminRoutes, withCardDebtAdmin } from "./cardDebtAdmin.js";
 import "../payments/cardSchema.js";
 
@@ -76,7 +77,7 @@ export async function cardMoneyOverview(ex: Executor, who: Principal, now: Date)
     .selectFrom("card_alerts")
     .select(["alert_key", "zone_id", "trip_id", "driver_id", "title", "detail", "created_at"])
     .where("solved_at", "is", null)
-    .where(who.zones.includes("*") ? sql<boolean>`true` : sql<boolean>`(zone_id is null or zone_id = any(${who.zones}))`)
+    .where(inZones(who, "zone_id"))
     .orderBy("created_at", "desc")
     .limit(LIMIT)
     .execute();
@@ -111,7 +112,7 @@ export async function closeCardAlert(db: Db, who: Principal, alertKey: string, n
   return db.transaction().execute(async (trx) => {
     const row = await trx.selectFrom("card_alerts").selectAll().where("alert_key", "=", alertKey).forUpdate().executeTakeFirst();
     if (!row) throw new ApiError("not_found", "No such alert.", { reason: "alert_not_found" });
-    if (row.zone_id && !adminCoversZone(who, row.zone_id)) throw new ApiError("forbidden", "This alert is outside your zones.", { reason: "zone_out_of_scope" });
+    refuseOutsideZone(who, row.zone_id, "This alert is outside your zones.");
     if (!row.solved_at) {
       await trx.updateTable("card_alerts").set({ solved_at: now, solved_by: who.subjectId }).where("alert_key", "=", alertKey).execute();
       await audit(trx, { adminId: who.subjectId, action: "card_alert.close", targetType: "card_alert", targetId: alertKey, zoneId: row.zone_id, detail: { note }, at: now });
