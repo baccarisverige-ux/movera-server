@@ -23,7 +23,7 @@ import { adminGetSettings, adminPutSettings, SUPPORT_COUNTRIES, topicsFor } from
 import { kpis } from "./kpis.js";
 import { cursorOf, readCursor, zonesOf } from "./lists.js";
 import { firstPageTotal, TotalQuery, totalAfterPage, withTotal } from "./listTotal.js";
-import { driverPayouts, driverPayoutWeek, holdDriverPayouts, listPayouts, markPayoutPaid } from "./payouts.js";
+import { driverPayouts, driverPayoutWeek, holdDriverPayouts, listPayouts, onePayout, markPayoutPaid } from "./payouts.js";
 import { ADJUSTMENT_TYPES, pendingPayoutAdjustments, type AdjustmentType } from "./payoutDetails.js";
 import { payoutAdjustmentGated, payoutCreateGated, payoutRunGated } from "./moneyApprovals.js";
 import { SecondFactorBody } from "./secondApproval.js";
@@ -187,6 +187,10 @@ export async function realDataRoutes(app: FastifyInstance, deps: RealDataDeps): 
     const who = await authenticateAdmin(request, guard, "finance.read");
     const query = parseQuery(PayoutsQuery, request.query);
     return listPayouts(deps.db, await narrowToZones(deps.db, who, query), clean(withoutZoneFilter(query)));
+  });
+  app.get(`${API_PREFIX}/admin/payouts/:payoutId`, async (request) => {
+    const who = await authenticateAdmin(request, guard, "finance.read");
+    return onePayout(deps.db, who, param(request, "payoutId"));
   });
   app.post(`${API_PREFIX}/admin/payouts`, async (request, reply) => {
     const who = await authenticateAdmin(request, guard, "finance.edit");
