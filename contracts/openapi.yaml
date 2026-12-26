@@ -1,11 +1,11 @@
-# Movera API v0.18.326 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.328 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.326
+  version: 0.18.328
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.326 in this folder; this file must agree with them.
+    v0.18.328 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.326
+  version: 0.18.328
   source: contract.json
 paths:
   /auth/otp/request:
@@ -34556,23 +34556,31 @@ components:
             Sent only in the rider''s own trip reads, GET /trips/{tripId} (rider caller; also its deprecated alias GET /rides/{rideId})
             and GET /rider/trips/active, while the trip has not ended; never in command answers; absent once the trip is in
             a terminal status (completed carries no line), when the trip has no stored Google route (estimate, a route change
-            cleared it), to the driver and admin, in realtime events (they stay small; the app keeps the line it read) and
-            from an older server. No extra Google call: it is the polyline the quote''s one call stored. POST /routes is unchanged.
-            Finding driver draws TripProjection.routePolyline first, then the Quote.routePolyline it kept from booking, then
-            the road-route request (POST /routes); the line is kept with the saved ride so a reopen draws it at once, and
-            is forgotten at sign-out with the quote lines. Movera colours only (#12201C, #2FBF5B). The rider''s Finding driver
-            screen leaves on any status past searching, completed included (offered is still searching and stays on Finding,
-            contract.json#bookedRideSeen.searchSeen): every tripStatus.driverAssigned status (accepted, driver_to_pickup,
-            arrived, rider_onboard, in_trip, approaching_dropoff) opens Waiting for driver, which then moves a rider_onboard,
-            in_trip or approaching_dropoff trip on to its restored on-trip view; a completed status (completed, payment processing
-            or settled, rating pending) opens Ride completed, the same screen a cold restore shows (never treated as the rider''s
-            cancel, never kept in History as cancelled); any other terminal status shows its end sheet. A cancel the server
-            refuses (409 invalid_transition) on a tripStatus.driverAssigned or completed trip moves the rider on the same
-            way and never starts the search again. v0.18.194 (contract.json#routeEtaEverywhere): GET /admin/trips/{tripId}
-            (the admin trip read only; never the list, events or command answers) carries TripProjection.routePolyline (the
-            booked Google route) and TripProjection.legRoute (the current leg''s stored Google route, re-routes included)
+            after boarding or one priced by an estimate emptied it, contract.json#offerRouteLine.afterChange), to the driver
+            and admin, in realtime events (they stay small; the app keeps the line it read) and from an older server. No extra
+            Google call: it is the polyline the quote''s one call stored. POST /routes is unchanged. Finding driver draws
+            TripProjection.routePolyline first, then the Quote.routePolyline it kept from booking, then the road-route request
+            (POST /routes); the line is kept with the saved ride so a reopen draws it at once, and is forgotten at sign-out
+            with the quote lines. Movera colours only (#12201C, #2FBF5B). The rider''s Finding driver screen leaves on any
+            status past searching, completed included (offered is still searching and stays on Finding, contract.json#bookedRideSeen.searchSeen):
+            every tripStatus.driverAssigned status (accepted, driver_to_pickup, arrived, rider_onboard, in_trip, approaching_dropoff)
+            opens Waiting for driver, which then moves a rider_onboard, in_trip or approaching_dropoff trip on to its restored
+            on-trip view; a completed status (completed, payment processing or settled, rating pending) opens Ride completed,
+            the same screen a cold restore shows (never treated as the rider''s cancel, never kept in History as cancelled);
+            any other terminal status shows its end sheet. A cancel the server refuses (409 invalid_transition) on a tripStatus.driverAssigned
+            or completed trip moves the rider on the same way and never starts the search again. v0.18.194 (contract.json#routeEtaEverywhere):
+            GET /admin/trips/{tripId} (the admin trip read only; never the list, events or command answers) carries TripProjection.routePolyline
+            (the booked Google route) and TripProjection.legRoute (the current leg''s stored Google route, re-routes included)
             when the trip has them; the admin trip map draws them (planned line and driver-to-pickup line) and never a straight
-            join. 0 Google calls.'
+            join. 0 Google calls. v0.18.307 (contract.json#offerRouteLine.afterChange): When the rider changes the route,
+            the Google line the new price was worked out on is stored with that price (route_quotes.route_polyline, server
+            migration 0245) and becomes the trip''s line (trips.route_polyline) when the change is made: while searching,
+            and on an accepted ride until the rider is on board. So the new offers, the rider''s own trip and a booked ride
+            draw the new road, also when the driver gives the ride back. No extra Google call: it is the line of the price''s
+            own call. After boarding the line is empty as before (the new road starts where the car was, not at the pickup),
+            and also when the new price was an estimate without a Google line. Known limit: a pickup moved between the price
+            and the yes: the stored line starts at the pickup of the price, so its first metres can be off until the next
+            route is stored; the price is not affected. An app without a line draws a straight line, as before.'
         legRoute:
           type: object
           description: 'v0.18.170 (contract.json#riderLegRouteLine): TripProjection.legRoute {target, polyline}: the stored
@@ -34995,12 +35003,21 @@ components:
             5) of the trip, pickup through every stop to the drop-off, as stored from its quote (trips.route_polyline). Sent
             only on an open offer (offer_created / offer_updated and GET reads of an open offer); absent on a closed offer
             (withdrawn, expired, declined, accepted, claimed elsewhere), when the trip has no stored Google route (estimate,
-            a route change cleared it) and from an older server. Not in the offer push (the push carries ids only). No extra
-            Google call: it is the polyline the quote''s one call stored. GET /routes/driving is unchanged. The Home offer
-            preview (Exclusive, Radar and reservation offers) draws the decoded Offer.routePolyline as the trip line, with
-            no route request; without it the app asks GET /routes/driving per leg as before (the straight line when the server
-            has no stored route). After accept the trip map keeps GET /routes/driving (the stored Google route of the active
-            trip, contract.json#liveTraffic.navigation).'
+            a route change after boarding or one priced by an estimate emptied it, contract.json#offerRouteLine.afterChange)
+            and from an older server. Not in the offer push (the push carries ids only). No extra Google call: it is the polyline
+            the quote''s one call stored. GET /routes/driving is unchanged. The Home offer preview (Exclusive, Radar and reservation
+            offers) draws the decoded Offer.routePolyline as the trip line, with no route request; without it the app asks
+            GET /routes/driving per leg as before (the straight line when the server has no stored route). After accept the
+            trip map keeps GET /routes/driving (the stored Google route of the active trip, contract.json#liveTraffic.navigation).
+            v0.18.307 (contract.json#offerRouteLine.afterChange): When the rider changes the route, the Google line the new
+            price was worked out on is stored with that price (route_quotes.route_polyline, server migration 0245) and becomes
+            the trip''s line (trips.route_polyline) when the change is made: while searching, and on an accepted ride until
+            the rider is on board. So the new offers, the rider''s own trip and a booked ride draw the new road, also when
+            the driver gives the ride back. No extra Google call: it is the line of the price''s own call. After boarding
+            the line is empty as before (the new road starts where the car was, not at the pickup), and also when the new
+            price was an estimate without a Google line. Known limit: a pickup moved between the price and the yes: the stored
+            line starts at the pickup of the price, so its first metres can be off until the next route is stored; the price
+            is not affected. An app without a line draws a straight line, as before.'
         appPaymentMethod:
           type: string
           enum:
@@ -38259,6 +38276,15 @@ components:
             the earlier of `at` and the received time) of the SOS that opened the case, on a live or an ended trip; Incident.openedAt
             is when the server received it. A later SOS that joins the case leaves pressedAt unchanged. Cases opened before
             v0.18.148 and other kinds have no pressedAt.'
+        driver:
+          allOf:
+          - $ref: '#/components/schemas/IncidentDriver'
+          description: 'v0.18.295 (contract.json#caseDriver): v0.18.295 (additive, optional): Incident.driver { name, car?,
+            plate? } on GET /admin/incidents, GET /admin/incidents/{incidentId} and the answers of the case commands (take,
+            resolve, dismiss, level), for every admin who may read the case: a safety admin needs no drivers.read. Only when
+            the case has a ride (tripId) with a driver (driverId). Not on the events of GET /admin/incidents/stream: they
+            are stored and, after escalation, go to every signed-in admin. The panel keeps the driver it has, or reads the
+            case.'
     RideCheckTrigger:
       type: string
       enum:
@@ -53805,14 +53831,23 @@ components:
           description: 'v0.18.179 (contract.json#reservationRouteLine): DriverReservation.routePolyline: the Google encoded
             polyline (precision 5) of the booked trip, pickup through every stop to the drop-off, as stored from its booking
             quote (trips.route_polyline). Sent on every item of GET /driver/reservations (scope open and scope accepted);
-            absent when the trip has no stored Google route (estimate quote, a route change cleared it) and from an older
-            server. Not in realtime events. No extra Google call: it is the polyline the booking quote''s one call stored.
-            GET /routes/driving is unchanged. The Bokade resor list card draws the decoded DriverReservation.routePolyline
-            as a static preview (DriverRouteStyle.paintOn) and Bokningsdetaljer draws it on the map (DriverRouteStyle.polylines),
-            the same colour as the app''s other route lines; the app never asks GET /routes/driving for a booked ride. Without
-            the field: the pickup and drop-off pins only, never a line (no straight line, no drawn curve). Pickup and drop-off
-            marks are black and white, the same on the map and beside the addresses (pickup: white disc, ink ring, ink dot;
-            drop-off: ink rounded square, white inner square).'
+            absent when the trip has no stored Google route (estimate quote, a route change after boarding or one priced by
+            an estimate emptied it, contract.json#offerRouteLine.afterChange) and from an older server. Not in realtime events.
+            No extra Google call: it is the polyline the booking quote''s one call stored. GET /routes/driving is unchanged.
+            The Bokade resor list card draws the decoded DriverReservation.routePolyline as a static preview (DriverRouteStyle.paintOn)
+            and Bokningsdetaljer draws it on the map (DriverRouteStyle.polylines), the same colour as the app''s other route
+            lines; the app never asks GET /routes/driving for a booked ride. Without the field: the pickup and drop-off pins
+            only, never a line (no straight line, no drawn curve). Pickup and drop-off marks are black and white, the same
+            on the map and beside the addresses (pickup: white disc, ink ring, ink dot; drop-off: ink rounded square, white
+            inner square). v0.18.307 (contract.json#offerRouteLine.afterChange): When the rider changes the route, the Google
+            line the new price was worked out on is stored with that price (route_quotes.route_polyline, server migration
+            0245) and becomes the trip''s line (trips.route_polyline) when the change is made: while searching, and on an
+            accepted ride until the rider is on board. So the new offers, the rider''s own trip and a booked ride draw the
+            new road, also when the driver gives the ride back. No extra Google call: it is the line of the price''s own call.
+            After boarding the line is empty as before (the new road starts where the car was, not at the pickup), and also
+            when the new price was an estimate without a Google line. Known limit: a pickup moved between the price and the
+            yes: the stored line starts at the pickup of the price, so its first metres can be off until the next route is
+            stored; the price is not affected. An app without a line draws a straight line, as before.'
         guestName:
           type: string
           minLength: 2
@@ -68096,3 +68131,25 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ZoneNameEntry'
+    IncidentDriver:
+      type: object
+      required:
+      - name
+      description: 'v0.18.295 (contract.json#caseDriver): No driver when the case has no ride or no driver, when his account
+        is erased, or when he has no name. No car and no plate when the ride no longer holds this driver''s car (for example
+        the ride went to another driver): never another car''s. Never the phone, the e-mail or any other field: the numbers
+        stay behind POST /admin/incidents/{incidentId}/reveal-contacts, logged (owner Q41).'
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: The driver's first and last name.
+        car:
+          type: string
+          minLength: 1
+          description: The make, model and colour of the ride's car, as one text, e.g. 'Volvo V60, Black'; the car kept on
+            the ride when the driver took it, not a car he chose later.
+        plate:
+          type: string
+          minLength: 1
+          description: The plate of that same car.
