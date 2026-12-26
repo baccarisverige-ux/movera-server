@@ -9,6 +9,7 @@ import { stripeSignatureHeader } from "../../src/payments/stripe.js";
 import { PLACES, Sim, type Admin, type Driver } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
 import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
+import { enrolForCodes } from "./superCode.js";
 
 /**
  * Fable fix plan step 12, owner Q4 2026-12-16 (contract.json#payoutHold.bankChange, v0.18.226): a real change of the
@@ -23,6 +24,8 @@ let sim: Sim;
 let driver: Driver;
 let other: Driver;
 let owner: Admin;
+/** v0.18.301: shorter, off and Release early need the Super admin's fresh code. */
+let ownerCode: () => string;
 const db = () => sim.database.db;
 const HOUR = 3_600_000;
 const later = (ms: number) => new Date(sim.clock.now.getTime() + ms);
@@ -65,6 +68,7 @@ beforeAll(async () => {
   driver = await sim.driver(0, PLACES.nearSergels);
   other = await sim.driver(1, PLACES.nearSergels);
   owner = await sim.owner();
+  ownerCode = await enrolForCodes(sim, owner);
 });
 afterAll(async () => {
   setCardStripe(null);
@@ -140,8 +144,7 @@ describe("bank change: what is a change", () => {
 
   it("setting 0 = off: a change makes no pause and no notice", async () => {
     await onboarded();
-    const admin = await sim.admin("super");
-    const put = await admin.put("/admin/payments/bank-change-hold", { hours: 0, reason: "test off" });
+    const put = await owner.put("/admin/payments/bank-change-hold", { hours: 0, reason: "test off", recoveryCode: ownerCode() });
     expect(put.status, JSON.stringify(put.body)).toBe(200);
     await changeBank();
     expect(await holds()).toEqual([]);
@@ -238,14 +241,14 @@ describe("bank change: admin and driver views, release early, mark paid by hand"
     const payoutId = await pendingPayout(2000);
     await changeBank();
     expect((await owner.post(`/admin/drivers/${driver.id}/bank-hold/release`, {})).status).toBe(400);
-    const ok = await owner.post(`/admin/drivers/${driver.id}/bank-hold/release`, { reason: "driver called, own bank" });
+    const ok = await owner.post(`/admin/drivers/${driver.id}/bank-hold/release`, { reason: "driver called, own bank", recoveryCode: ownerCode() });
     expect(ok.status, JSON.stringify(ok.body)).toBe(204);
     const audit = await db().selectFrom("admin_audit").select(["action", "detail"]).where("action", "=", "payout.bank_hold_release").where("target_id", "=", driver.id).execute();
     expect(audit).toHaveLength(1);
     expect(audit[0]!.detail).toMatchObject({ reason: "driver called, own bank" });
     await transferRun(db(), sim.clock.now);
     expect(transfersOf(payoutId)).toHaveLength(1);
-    const again = await owner.post(`/admin/drivers/${driver.id}/bank-hold/release`, { reason: "again please" });
+    const again = await owner.post(`/admin/drivers/${driver.id}/bank-hold/release`, { reason: "again please", recoveryCode: ownerCode() });
     expect([again.status, again.body["reason"]]).toEqual([409, "bank_hold_not_found"]);
   });
 
@@ -273,11 +276,10 @@ describe("bank change: admin and driver views, release early, mark paid by hand"
     await onboarded();
     await changeBank();
     const until = (await holds())[0]!.until.getTime();
-    const admin = await sim.admin("super");
-    expect((await admin.get("/admin/payments/bank-change-hold")).body).toMatchObject({ hours: 72 });
-    expect((await admin.put("/admin/payments/bank-change-hold", { hours: 169, reason: "too long" })).status).toBe(400);
-    expect((await admin.put("/admin/payments/bank-change-hold", { hours: 24 })).status).toBe(400);
-    expect((await admin.put("/admin/payments/bank-change-hold", { hours: 24, reason: "shorter" })).status).toBe(200);
+    expect((await owner.get("/admin/payments/bank-change-hold")).body).toMatchObject({ hours: 72 });
+    expect((await owner.put("/admin/payments/bank-change-hold", { hours: 169, reason: "too long" })).status).toBe(400);
+    expect((await owner.put("/admin/payments/bank-change-hold", { hours: 24 })).status).toBe(400);
+    expect((await owner.put("/admin/payments/bank-change-hold", { hours: 24, reason: "shorter", recoveryCode: ownerCode() })).status).toBe(200);
     expect((await holds())[0]!.until.getTime()).toBe(until);
     expect((await db().selectFrom("admin_audit").select("detail").where("action", "=", "payout.bank_hold_setting").orderBy("audit_id", "desc").executeTakeFirstOrThrow()).detail).toMatchObject({ before: { hours: 72 }, after: { hours: 24 } });
   });

@@ -6,6 +6,7 @@ import { parsePayoutSchedule, stripeSignatureHeader } from "../../src/payments/s
 import { PLACES, Sim, type Admin, type Driver } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
 import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
+import { enrolForCodes } from "./superCode.js";
 
 /**
  * Fable step 2b (contract.json#payoutHold.bankChange.stripePayouts, v0.18.226): our pause stops Movera's transfers, but
@@ -20,6 +21,7 @@ const CONNECT = "whsec_connect_sched_p1";
 let sim: Sim;
 let driver: Driver;
 let owner: Admin;
+let ownerCode: () => string;
 const db = () => sim.database.db;
 const HOUR = 3_600_000;
 const later = (ms: number) => new Date(sim.clock.now.getTime() + ms);
@@ -45,6 +47,7 @@ beforeAll(async () => {
   await bankPayoutsOnEverywhere(sim.database.db);
   driver = await sim.driver(0, PLACES.nearSergels);
   owner = await sim.owner();
+  ownerCode = await enrolForCodes(sim, owner);
 });
 afterAll(async () => {
   setCardStripe(null);
@@ -103,7 +106,7 @@ describe("2b: Stripe's own payouts are held during a bank change pause", () => {
   it("Release early restores at once (and the card job does not restore twice)", async () => {
     await onboarded();
     await changeBank();
-    const res = await owner.post(`/admin/drivers/${driver.id}/bank-hold/release`, { reason: "driver called, own bank" });
+    const res = await owner.post(`/admin/drivers/${driver.id}/bank-hold/release`, { reason: "driver called, own bank", recoveryCode: ownerCode() });
     expect(res.status, JSON.stringify(res.body)).toBe(204);
     expect(scheduleCalls()).toEqual(["manual", "daily"]);
     expect(fake.schedules.get(acct())).toEqual({ interval: "daily", delayDays: 2 });
@@ -166,7 +169,7 @@ describe("2b: Stripe's own payouts are held during a bank change pause", () => {
   it("setting 0 and the admin's manual hold never touch Stripe's schedule", async () => {
     await onboarded();
     const admin = await sim.admin("super");
-    expect((await admin.put("/admin/payments/bank-change-hold", { hours: 0, reason: "feature off" })).status).toBe(200);
+    expect((await admin.put("/admin/payments/bank-change-hold", { hours: 0, reason: "feature off", recoveryCode: (await enrolForCodes(sim, admin))() })).status).toBe(200);
     await changeBank();
     expect((await admin.post(`/admin/drivers/${driver.id}/payout-hold`, { held: true, reason: "check documents" })).status).toBe(200);
     await cardJobRun(db(), later(1000));
