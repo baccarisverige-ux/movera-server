@@ -7,7 +7,7 @@ import type { Executor, Trx } from "../db/db.js";
 import { assertReason, documentForAdmin } from "../documents/service.js";
 import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { parseBody } from "../http/validate.js";
-import { noticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
+import { noticeLanguage, TEXT_LANGUAGE, type Lang } from "../notifications/noticeLanguage.js";
 import { noticeTexts } from "../notifications/noticeTexts.js";
 import { notify } from "../notifications/service.js";
 import { companyMemberSql, payeeOfPayoutSql } from "../payments/companyStop.js";
@@ -91,7 +91,7 @@ const STATE_WORD: Record<"bank_approved" | "bank_refused", Record<Lang, string>>
   bank_refused: { sv: "Avslaget", fr: "Refusé", en: "Rejected" },
 };
 async function noticeBankDecision(trx: Trx, driverId: string, decision: "approved" | "rejected", now: Date): Promise<void> {
-  const driver = await trx.selectFrom("drivers").select("language").where("driver_id", "=", driverId).executeTakeFirstOrThrow();
+  const driver = await trx.selectFrom("drivers").select(TEXT_LANGUAGE).where("driver_id", "=", driverId).executeTakeFirstOrThrow();
   const kind = decision === "approved" ? "bank_approved" : "bank_refused";
   const { texts, ...text } = noticeTexts(await noticeLanguage(trx, { actor: "driver", id: driverId, language: driver.language }), (l) => ({ title: MY_BANK[l], body: STATE_WORD[kind][l] }));
   await notify(trx, { audience: "driver", subjectId: driverId, kind, ...text, deepLink: "movera-driver://bank", data: { state: decision === "approved" ? "approved" : "refused", texts } }, now);

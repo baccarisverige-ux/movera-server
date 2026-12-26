@@ -11,6 +11,7 @@ const OWN_RULE: Record<string, string> = {
   "areas/routes.ts": "area names on the driver's screen",
   "auth/accountChange.ts": "the message to the old number or e-mail",
   "dispatch/tools.ts": "events on the driver's screen",
+  "drivers/bankDetails.ts": "the message to the old number or e-mail when a bank save is refused (the owner's open question on old contacts)",
   "drivers/presence.ts": "zone names on the driver's screen",
   "drivers/service.ts": "zone and area names on the driver's screen",
   "finance/invoiceRoutes.ts": "the invoice: the language asked for",
