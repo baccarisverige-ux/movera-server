@@ -48,7 +48,7 @@ jobs:
           {
             osrm/prepare.sh osrm/osrm-backend:v5.25.0 "$WORK/cut/region.osm.pbf" "$WORK/old/data"
             docker build -q --build-arg OSRM_IMAGE=osrm/osrm-backend:v5.25.0 --build-context "data=$WORK/old/data" -t proof-old osrm
-            echo "image: $(( $(docker image inspect -f '{{.Size}}' proof-old) / 1048576 )) MB"
+            osrm/test/image.sh proof-old "$WORK/old/data"
             SHOW=1 osrm/test/run.sh proof-old "$WORK" "v5.25.0, no limit"
             osrm/test/run.sh proof-old "$WORK" "v5.25.0, in 2 GB without swap" --memory 2g --memory-swap 2g
           } 2>&1 | tee "$WORK/old.log"
@@ -62,7 +62,7 @@ jobs:
             docker pull -q "$NEWER"
             osrm/prepare.sh "$NEWER" "$WORK/cut/region.osm.pbf" "$WORK/new/data"
             docker build -q --build-arg "OSRM_IMAGE=$NEWER" --build-context "data=$WORK/new/data" -t proof-new osrm
-            echo "image: $(( $(docker image inspect -f '{{.Size}}' proof-new) / 1048576 )) MB"
+            osrm/test/image.sh proof-new "$WORK/new/data"
             SHOW=1 osrm/test/run.sh proof-new "$WORK" "newer image, no limit"
             osrm/test/run.sh proof-new "$WORK" "newer image, in 2 GB without swap" --memory 2g --memory-swap 2g
           } 2>&1 | tee "$WORK/new.log"

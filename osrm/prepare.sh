@@ -24,4 +24,6 @@ step osrm-extract -p "$PROFILE" /data/region.osm.pbf
 step osrm-partition /data/region.osrm
 step osrm-customize /data/region.osrm
 sudo rm -f "$OUT/region.osm.pbf"
+# OSRM writes one file (fileIndex) that only its owner may read: a docker build by another user would copy it EMPTY.
+sudo chmod -R a+rX "$OUT"
 echo "prepared data: $(du -sm "$OUT" | cut -f1) MB in $(ls "$OUT" | wc -l) files"
