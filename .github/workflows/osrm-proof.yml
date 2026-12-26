@@ -1,7 +1,8 @@
 name: Route server proof (memory)
 
 # Builds one OSRM map package (Ile-de-France, Stockholm county, Tunis + Ariana + Ben Arous) and measures its memory.
-# Only on this one branch, or by hand. It changes nothing: no commit, no deploy, no secret, no file kept.
+# Only on this one branch, or by hand. It changes nothing: no commit, no deploy, no secret.
+# Then it asks the fixed test routes and checks every turn against the map. The lists and pictures are kept as a download for 14 days.
 
 on:
   workflow_dispatch:
@@ -36,6 +37,7 @@ jobs:
         run: |
           sudo mkdir -p "$WORK"; sudo chown "$USER" "$WORK"
           sudo apt-get update -q; sudo apt-get install -y -q osmium-tool python3-shapely
+          python3 -m venv "$WORK/py"; "$WORK/py/bin/pip" install -q osmium==4.4.0
           osmium --version | head -n 1; nproc; free -m; df -h "$WORK" /
       - name: Download the extracts (Geofabrik, HTTPS)
         run: osrm/fetch.sh "$WORK/osm" 2>&1 | tee "$WORK/fetch.log"
@@ -55,7 +57,6 @@ jobs:
       - name: Choose the fixed test routes (only while the list is not in the branch)
         if: hashFiles('osrm/test/routes.json') == ''
         run: |
-          python3 -m venv "$WORK/py"; "$WORK/py/bin/pip" install -q osmium==4.4.0
           ID="$(docker run -d -p 127.0.0.1:5055:5000 proof-old)"; trap 'docker rm -f "$ID" > /dev/null' EXIT; sleep 10
           "$WORK/py/bin/python" osrm/test/choose.py http://127.0.0.1:5055 "$WORK/cut" "$WORK/routes.json"
           echo "LIST BEGINS"; cat "$WORK/routes.json"; echo "LIST ENDS"
@@ -73,6 +74,34 @@ jobs:
             SHOW=1 osrm/test/run.sh proof-new "$WORK" "newer image, no limit"
             osrm/test/run.sh proof-new "$WORK" "newer image, in 2 GB without swap" --memory 2g --memory-swap 2g
           } 2>&1 | tee "$WORK/new.log"
+      - name: The checker sees wrong turns (its own test)
+        run: PYTHONDONTWRITEBYTECODE=1 "$WORK/py/bin/python" osrm/test/check_test.py
+      - name: Ask the fixed routes, both versions
+        if: hashFiles('osrm/test/routes.json') != ''
+        run: |
+          mkdir -p "$WORK/turns"; ID=
+          osmium tags-filter --overwrite -o "$WORK/places.osm.pbf" "$WORK/cut/region.osm.pbf" nw/railway=station nw/aeroway=aerodrome,terminal nw/amenity=hospital,townhall nw/place=square 2>&1 | grep -v '%' || true
+          trap '[ -z "$ID" ] || docker rm -f "$ID" > /dev/null' EXIT
+          for v in old new; do
+            docker image inspect "proof-$v" > /dev/null 2>&1 || { echo "no image proof-$v"; continue; }
+            ID="$(docker run -d -p 127.0.0.1:5055:5000 "proof-$v")"; sleep 10
+            echo "$v:"; "$WORK/py/bin/python" osrm/test/ask.py http://127.0.0.1:5055 osrm/test/routes.json "$WORK/$v.json"
+            "$WORK/py/bin/python" osrm/test/known.py "$WORK/places.osm.pbf" http://127.0.0.1:5055
+            docker rm -f "$ID" > /dev/null; ID=
+          done
+      - name: Check every turn against the map
+        if: hashFiles('osrm/test/routes.json') != ''
+        run: |
+          both=("v5.25.0=$WORK/old.json"); [ ! -f "$WORK/new.json" ] || both+=("v26.11.0=$WORK/new.json")
+          PYTHONDONTWRITEBYTECODE=1 "$WORK/py/bin/python" osrm/test/check.py osrm/test/routes.json "$WORK/cut" "$WORK/turns" "${both[@]}" | tee "$WORK/turns/counts.txt"
+          echo "LISTS BEGIN"; cat "$WORK/turns/lists.txt"; echo "LISTS END"
+          echo "HARD BEGIN"; cat "$WORK/turns/hard-places.md"; echo "HARD END"
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('osrm/test/routes.json') != ''
+        with:
+          name: turns
+          path: /mnt/osrm/turns
+          retention-days: 14
       - name: Did the newer image work?
         if: always()
         run: echo "newer image step - ${{ steps.newer.outcome }}"
