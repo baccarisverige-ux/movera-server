@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { Writable } from "node:stream";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eraseAccount, scheduleForErase } from "./erase.js";
 import { base32Decode, totpCode, totpStep } from "../../src/admin/totp.js";
 import { buildApp } from "../../src/app.js";
@@ -13,6 +13,9 @@ import { newId } from "../../src/ids.js";
 import { setCardStripe } from "../../src/payments/rideCard.js";
 import { Sim, type Admin, type Driver, type Json } from "../e2e/harness.js";
 import { cardFake } from "../payments/cardFake.js";
+
+// Set-up: the bank of every driver here is approved.
+vi.mock("../../src/drivers/bankApproved.js", () => import("../support/bankApproved.js"));
 
 /**
  * contract.json#driverBankDetails (0.18.281): the driver types his bank in the app, only in a zone whose

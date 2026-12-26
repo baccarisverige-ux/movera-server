@@ -18,6 +18,7 @@ import { ownLanguage, personCountry, pickNoticeLanguage } from "../notifications
 import { moneyShown } from "../rules/money.js";
 import { payoutDetails, type PayoutDetails } from "./payoutDetails.js";
 import { cardJobPays, cardJobPaysPayout } from "../config/bankDetailsMode.js";
+import { isBankStopped } from "../drivers/bankApproved.js";
 import { runningBankHold } from "../payments/bankChange.js";
 import { COMPANY_STOP_REASON, companyOfPayout, insideCompany, isCompanyMember, leftStaysOf, refuseCompanyPayout, splitCompanyOf } from "../payments/companyStop.js";
 
@@ -630,6 +631,9 @@ export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string,
     if (splitCompany === null) await refuseCompanyPayout(trx, payoutId, stopMessage);
     else if (await isCompanyMember(trx, row.driver_id)) throw new ApiError("conflict", stopMessage, { reason: COMPANY_STOP_REASON });
   }
+  // Only while his bank is approved (drivers/bankApproved.ts). Money paid to a company outside does not go to the driver.
+  const outside = Number(row.amount_minor) > 0 ? (splitCompany !== null ? await splitCompanyOf(trx, splitCompany) : await companyOfPayout(trx, row)) : null;
+  if (Number(row.amount_minor) > 0 && !outside && (await isBankStopped(trx, payoutId))) throw new ApiError("conflict", "This driver's bank is not approved, so the payout waits.", { reason: "bank_not_approved" });
   // v0.18.223 (Fable 2026-12-14, 3): a payout Stripe Connect pays (a transfer made, or the driver's account active) is
   // never marked paid by hand too.
   // Fable security H1 (contract.json#cardPayments.transferRefused): a transfer Stripe refused may be closed by the
@@ -642,7 +646,6 @@ export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string,
   // Company stop (Fable 1): their payouts are paused because they left a company with money there. An admin who paid the
   // company outside closes the payout by hand, with a reason, also when the driver's Stripe account is active.
   // details ["company"]: the admin page asks how the company was paid, not about a transfer Stripe refused.
-  const outside = Number(row.amount_minor) > 0 ? (splitCompany !== null ? await splitCompanyOf(trx, splitCompany) : await companyOfPayout(trx, row)) : null;
   if (outside && !body.reason) throw new ApiError("invalid_request", "This driver left a company with money earned there: write how the company was paid.", { reason: "reason_required", details: ["company"] });
   // v0.18.300 (contract.json#bankPayouts.byHand; the owner: "manual or automatic"): while the switch is off for this payout
   // the card job sends nothing for it, so an active account does not refuse the payment by hand; and a transfer that was

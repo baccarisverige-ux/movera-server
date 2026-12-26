@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eraseDueAccounts } from "../../src/accounts/deletion.js";
 import { lockPayoutDriver } from "../../src/admin/payouts.js";
 import { newId } from "../../src/ids.js";
@@ -10,6 +10,9 @@ import { PLACES, Sim, type Admin, type Driver } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
 import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 import { enrolForCodes } from "./superCode.js";
+
+// Set-up: the bank of every driver here is approved.
+vi.mock("../../src/drivers/bankApproved.js", () => import("../support/bankApproved.js"));
 
 /**
  * Fable fix plan step 12, owner Q4 2026-12-16 (contract.json#payoutHold.bankChange, v0.18.226): a real change of the

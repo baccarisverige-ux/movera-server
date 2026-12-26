@@ -14,6 +14,7 @@ import type { StripeCardApi } from "./stripe.js";
 import "./cardSchema.js";
 import { baselineFromAccount, driverBankHoldView, driverPayable, noBankHoldSql, runningBankHold } from "./bankChange.js";
 import { cardJobPays, cardJobPaysPayoutSql } from "../config/bankDetailsMode.js";
+import { bankStopSql } from "../drivers/bankApproved.js";
 import { companySendStopSql, companyStopAlerts, forgetNotSent, isCompanyMember, maybeSentSql, payoutPauseView, refuseCompanyMember, sentBefore } from "./companyStop.js";
 
 /**
@@ -29,13 +30,14 @@ import { companySendStopSql, companyStopAlerts, forgetNotSent, isCompanyMember, 
  */
 
 /**
- * SQL: nothing NEW of the payout `payoutId` may be sent: the money is a company's (companyStop.ts), or the bank payouts
+ * SQL: nothing NEW of the payout `payoutId` may be sent: the money is a company's (companyStop.ts), the driver's bank is not
+ * approved (drivers/bankApproved.ts), or the bank payouts
  * switch of the payout's zone is off (contract.json#bankPayouts.off; without a zone: the first zone of its driver now). It
  * waits as it is, also in a zone whose drivers type their bank (contract.json#driverBankDetails.beforeTyped.oneWayOnly: paid
  * by hand); a transfer that may already be at Stripe is still looked up and recorded (bankPayouts.inFlight).
  */
 const sendStopSql = (payoutId: RawBuilder<unknown>) =>
-  sql<boolean>`(${companySendStopSql(payoutId)} OR NOT ${cardJobPaysPayoutSql(payoutId)})`;
+  sql<boolean>`(${companySendStopSql(payoutId)} OR ${bankStopSql(payoutId)} OR NOT ${cardJobPaysPayoutSql(payoutId)})`;
 async function isSendStopped(ex: Executor, payoutId: string): Promise<boolean> {
   return (await sql<{ stop: boolean }>`SELECT ${sendStopSql(sql`${payoutId}`)} AS stop`.execute(ex)).rows[0]!.stop;
 }

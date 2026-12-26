@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { newId } from "../../src/ids.js";
 import { cardJobRun } from "../../src/jobs/cardSweep.js";
 import { CARD_JOB_LOCK, withRunLock } from "../../src/payments/cardOps.js";
@@ -7,6 +7,9 @@ import { setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Admin, type Driver } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
 import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
+
+// Set-up: the bank of every driver here is approved.
+vi.mock("../../src/drivers/bankApproved.js", () => import("../support/bankApproved.js"));
 
 /**
  * Fable security H1 (2026-12-15): a driver transfer Stripe refused once (HTTP 400) was recorded as final: the payout

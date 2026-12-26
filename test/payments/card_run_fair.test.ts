@@ -1,5 +1,5 @@
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { newId } from "../../src/ids.js";
 import { transferRun } from "../../src/payments/connect.js";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
@@ -7,6 +7,9 @@ import { PLACES, Sim, type Admin, type Driver, type Rider } from "../e2e/harness
 import { insertTrip } from "../support/seed.js";
 import { cardFake } from "./cardFake.js";
 import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
+
+// Set-up: the bank of every driver here is approved.
+vi.mock("../../src/drivers/bankApproved.js", () => import("../support/bankApproved.js"));
 
 /**
  * M22: the balance check before a transfer run compares Stripe's balance with what the run would really send (the plans

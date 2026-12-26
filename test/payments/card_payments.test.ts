@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cardHoldAtBooking, cardSweep, DEBT_RETRY_HOURS, HOLD_LIFETIME_MS, setCardStripe } from "../../src/payments/rideCard.js";
 import { cardPublishProblem, cardSettingsOf, holdAmountOf } from "../../src/payments/cardZone.js";
 import { transferRun } from "../../src/payments/connect.js";
@@ -11,6 +11,9 @@ import { readFileSync } from "node:fs";
 import { CONTRACTS_DIR } from "../../src/contract/contract.js";
 import { drive, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
+
+// Set-up: the bank of every driver here is approved.
+vi.mock("../../src/drivers/bankApproved.js", () => import("../support/bankApproved.js"));
 
 /**
  * v0.18.223 (contract.json#cardPayments; CARD-APPLEPAY, owner 2026-12-14; Stripe TEST fake). Fails on the base branch

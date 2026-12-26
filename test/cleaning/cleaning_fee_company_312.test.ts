@@ -1,5 +1,5 @@
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { closePeriods } from "../../src/admin/payouts.js";
 import { forgetLiveDocuments } from "../../src/config/service.js";
 import { cardJobRun } from "../../src/jobs/cardSweep.js";
@@ -9,6 +9,9 @@ import { bookAndAccept, drive, newKey, PLACES, Sim, type Admin, type Driver, typ
 import { cardFake } from "../payments/cardFake.js";
 import { insertTrip } from "../support/seed.js";
 import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
+
+// Set-up: the bank of every driver here is approved.
+vi.mock("../../src/drivers/bankApproved.js", () => import("../support/bankApproved.js"));
 
 /**
  * Owner decision 312 (2026-12-23): a company member's PAID cleaning fee goes to the COMPANY, the way all his money goes;
