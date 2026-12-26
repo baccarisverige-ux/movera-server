@@ -3,7 +3,7 @@ import type { ColumnType } from "kysely";
 import { contract } from "../contract/contract.js";
 import type { Executor, Trx } from "../db/db.js";
 import { ApiError, badRequest } from "../http/errors.js";
-import { noticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
+import { isLang, noticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { authenticate } from "../auth/guard.js";
@@ -63,6 +63,12 @@ export function walletAgreementText(lang: Lang, wallet: WalletType): string {
 export const walletTextHash = (lang: Lang, wallet: WalletType): string => createHash("sha256").update(walletAgreementText(lang, wallet)).digest("hex");
 
 
+/** The language the rider last read the agreement in; never read: the language of now. */
+export async function walletAgreementLanguage(ex: Executor, riderId: string, zoneId: string): Promise<Lang> {
+  const row = await ex.selectFrom("riders").select("wallet_agreement_shown").where("rider_id", "=", riderId).executeTakeFirst();
+  return isLang(row?.wallet_agreement_shown) ? row.wallet_agreement_shown : noticeLanguage(ex, { actor: "rider", id: riderId }, zoneId);
+}
+
 export type WalletAgreementInput = { version?: unknown; accepted?: unknown } | undefined;
 
 /** A wallet hold from the app: refused (nothing held) without the current agreement. Card and cash: no rule. */
@@ -118,6 +124,8 @@ export async function walletAgreementRoutes(app: FastifyInstance, deps: { db: Db
     const q = parseBody(z.object({ method: z.enum(WALLET_TYPES), zoneId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) }), request.query);
     await checkPaymentMethod(deps.db, q.zoneId, q.method, deps.paymentMethods);
     const lang = await noticeLanguage(deps.db, { actor: "rider", id: who.subjectId }, q.zoneId);
+    // contract.json#cardPayments.walletAgreement.storedLanguage: the booking stores the language the text was read in.
+    await deps.db.updateTable("riders").set({ wallet_agreement_shown: lang }).where("rider_id", "=", who.subjectId).where("wallet_agreement_shown", "is distinct from", lang).execute();
     // Owner 2026-12-17: the app shows the sheet only when accepted is false (first wallet ride, or a new version); the
     // server remembers it per rider + wallet type + CURRENT version, so a new phone does not ask again.
     const row = await deps.db.selectFrom("wallet_agreements").select("rider_id").where("rider_id", "=", who.subjectId).where("wallet_type", "=", q.method).where("text_version", "=", WALLET_AGREEMENT.version).executeTakeFirst();

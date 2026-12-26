@@ -2,7 +2,7 @@ import { sql } from "kysely";
 import type { Executor } from "../db/db.js";
 import { badRequest, notFound } from "../http/errors.js";
 import { newId } from "../ids.js";
-import { ownLanguage } from "./noticeLanguage.js";
+import { ownLanguage, TEXT_LANGUAGE } from "./noticeLanguage.js";
 import { DRIVER_HIDDEN_KINDS, noticeGroupOf, NOTICE_GROUPS, type NoticeGroup } from "./groups.js";
 
 /**
@@ -132,8 +132,8 @@ function bellRows(ex: Executor, who: { audience: Audience; subjectId: string }) 
  */
 async function readerLanguage(ex: Executor, who: { audience: Audience; subjectId: string }) {
   const person = who.audience === "rider"
-    ? await ex.selectFrom("riders").select("language").where("rider_id", "=", who.subjectId).executeTakeFirst()
-    : await ex.selectFrom("drivers").select("language").where("driver_id", "=", who.subjectId).executeTakeFirst();
+    ? await ex.selectFrom("riders").select(TEXT_LANGUAGE).where("rider_id", "=", who.subjectId).executeTakeFirst()
+    : await ex.selectFrom("drivers").select(TEXT_LANGUAGE).where("driver_id", "=", who.subjectId).executeTakeFirst();
   return ownLanguage(person?.language);
 }
 

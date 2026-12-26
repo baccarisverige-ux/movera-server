@@ -49,7 +49,7 @@ const NO_DRIVER = new Set(["requested", "searching", "offered"]);
 const ASSIGNED = ["accepted", "driver_to_pickup", "arrived", "rider_onboard", "in_trip", "approaching_dropoff"] as const;
 
 import { TIMER, RESERVATION_TIMER_KINDS } from "./timerKinds.js";
-import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
+import { pickNoticeLanguage, TEXT_LANGUAGE } from "../notifications/noticeLanguage.js";
 import { checkPriceChange } from "../quotes/priceChangeAsk.js";
 import { heardAgainAt, outageGraceMinutes } from "../drivers/presence.js";
 import { preferredMatcher } from "../areas/service.js";
@@ -202,8 +202,8 @@ export const clock = (at: Date, timeZone: string) => new Intl.DateTimeFormat("en
 async function push(ex: Executor, trip: TripRow, to: { audience: "rider" | "driver"; id: string }, kind: PushKind, now: Date, extra: Record<string, string> = {}): Promise<void> {
   const facts = await zoneFacts(ex, trip.zone_id);
   const person = to.audience === "rider"
-    ? await ex.selectFrom("riders").select("language").where("rider_id", "=", to.id).executeTakeFirst()
-    : await ex.selectFrom("drivers").select("language").where("driver_id", "=", to.id).executeTakeFirst();
+    ? await ex.selectFrom("riders").select(TEXT_LANGUAGE).where("rider_id", "=", to.id).executeTakeFirst()
+    : await ex.selectFrom("drivers").select(TEXT_LANGUAGE).where("driver_id", "=", to.id).executeTakeFirst();
   if (!person) return;
   // v0.18.66 §87: the one notice-language rule (the person's language, else the trip country's, TN fr, else en).
   const lang: Lang = pickNoticeLanguage(person.language, facts.country);

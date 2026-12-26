@@ -35411,6 +35411,18 @@ components:
             a payment (StripeFeePayment.publishableKey).'
         safety:
           $ref: '#/components/schemas/RiderSafety'
+        appLanguage:
+          type:
+          - string
+          - 'null'
+          enum:
+          - sv
+          - fr
+          - en
+          - null
+          description: 'contract.json#noticeLanguage.appLanguage: the language the person''s app shows, as it last reported
+            it. Rider.appLanguage and Driver.appLanguage are always in the answer, null while no app has reported one. Key
+            absent = a server from before this: the app sends no report (that server refuses a body without expectedVersion).'
     DocumentStatus:
       type: string
       enum:
@@ -35812,6 +35824,18 @@ components:
           - $ref: '#/components/schemas/AdminStripePayouts'
           description: 'v0.18.226 (contract.json#payoutHold.bankChange): admin view only; absent = Stripe pays out on the
             account''s usual schedule.'
+        appLanguage:
+          type:
+          - string
+          - 'null'
+          enum:
+          - sv
+          - fr
+          - en
+          - null
+          description: 'contract.json#noticeLanguage.appLanguage: the language the person''s app shows, as it last reported
+            it. Rider.appLanguage and Driver.appLanguage are always in the answer, null while no app has reported one. Key
+            absent = a server from before this: the app sends no report (that server refuses a body without expectedVersion).'
     DriverScheduledRides:
       type: object
       description: 'Owner decision 2 (v0.4.2): an admin''s reservations on/off for this one driver (CONTRACT.md §6.1). Missing
@@ -46902,8 +46926,6 @@ components:
           $ref: '#/components/schemas/Id'
     RiderProfileUpdate:
       type: object
-      required:
-      - expectedVersion
       properties:
         expectedVersion:
           type: integer
@@ -46926,12 +46948,24 @@ components:
               type: boolean
         safety:
           $ref: '#/components/schemas/RiderSafetyUpdate'
+        appLanguage:
+          type: string
+          description: 'contract.json#noticeLanguage.appLanguage: the language the app shows, sv, fr or en. Another text is
+            ignored: 200, the stored value stays. Never a refusal, so a new app language never breaks a save. A value that
+            is not text: 400 invalid_request, reason invalid_body. PATCH /rider/profile and PATCH /driver/profile with the
+            body { appLanguage } alone: no expectedVersion is needed, Rider.version / Driver.version is not raised, the answer
+            is the Rider / Driver. Together with any other field it is a usual profile save: expectedVersion is needed, checked,
+            and the version is raised.'
       description: 'v0.18.76 (G30): no email here. PATCH /rider/profile no longer takes email: a body with email → 400 invalid_request,
         reason email_needs_code; nothing saved, version unchanged. Change it with POST /account/email/change + verify.'
+      anyOf:
+      - required:
+        - expectedVersion
+      - required:
+        - appLanguage
+        maxProperties: 1
     DriverProfileUpdate:
       type: object
-      required:
-      - expectedVersion
       properties:
         expectedVersion:
           type: integer
@@ -46954,6 +46988,20 @@ components:
           - en
           description: 'v0.18.12: the driver app''s language, saved to the account when the driver picks one (server notices
             follow it).'
+        appLanguage:
+          type: string
+          description: 'contract.json#noticeLanguage.appLanguage: the language the app shows, sv, fr or en. Another text is
+            ignored: 200, the stored value stays. Never a refusal, so a new app language never breaks a save. A value that
+            is not text: 400 invalid_request, reason invalid_body. PATCH /rider/profile and PATCH /driver/profile with the
+            body { appLanguage } alone: no expectedVersion is needed, Rider.version / Driver.version is not raised, the answer
+            is the Rider / Driver. Together with any other field it is a usual profile save: expectedVersion is needed, checked,
+            and the version is raised.'
+      anyOf:
+      - required:
+        - expectedVersion
+      - required:
+        - appLanguage
+        maxProperties: 1
     SavedPlaceRequest:
       type: object
       description: 'v0.18.26: kind home and kind work: one each; saving a new home (or work) replaces the old one and keeps
@@ -63324,6 +63372,15 @@ components:
           enum:
           - true
           description: 'Must be true: the rider accepted consentText.'
+        setupIntentId:
+          type: string
+          maxLength: 200
+          description: 'Optional (contract.json#cardPayments.consentStored): the setup this card was added with. The consent
+            text stored with a card is the one the rider was shown, also when the language changed in between. The server
+            keeps the consentText of the rider''s last 5 setups. POST /rider/cards takes an optional setupIntentId, the one
+            POST /rider/cards/setup-intent answered: that setup''s text is stored. Without it, or with one that is not among
+            those 5, the text of the newest setup. Nothing kept (shown before the server kept it): the text in the language
+            of now. The id never makes a save fail.'
       additionalProperties: false
     CardPaymentIntentSecret:
       type: object

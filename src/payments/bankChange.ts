@@ -11,7 +11,7 @@ import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { runIdempotent } from "../http/idempotency.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
-import { noticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
+import { type Lang, noticeLanguage, TEXT_LANGUAGE } from "../notifications/noticeLanguage.js";
 import { noticeTexts } from "../notifications/noticeTexts.js";
 import { notify } from "../notifications/service.js";
 import type { SmsProvider } from "../sms/sms.js";
@@ -193,7 +193,7 @@ export function setBankNoticeSenders(next: { sms?: SmsProvider | undefined; emai
 }
 
 async function queueBankNotices(trx: Trx, driverId: string, holdId: string, last4: string, until: Date, now: Date): Promise<void> {
-  const driver = await trx.selectFrom("drivers").select(["phone", "email", "email_verified_at", "language"]).where("driver_id", "=", driverId).executeTakeFirstOrThrow();
+  const driver = await trx.selectFrom("drivers").select(["phone", "email", "email_verified_at", TEXT_LANGUAGE]).where("driver_id", "=", driverId).executeTakeFirstOrThrow();
   const lang = await noticeLanguage(trx, { actor: "driver", id: driverId, language: driver.language });
   const at = await localUntil(trx, driverId, until);
   const body = (l: Lang) => BC.noticeTexts.body[l].replace("{last4}", last4).replace("{until}", at[l]);

@@ -9,7 +9,7 @@ import { PHOTO_TYPES, daysLeft, largestWarnDays, onboardingSettings, publishedOn
 import { expiredBlockers, isTestDriver, pickableCars, vehicleDocumentBlockers } from "./readiness.js";
 import { markSetOffline } from "./offlineReason.js";
 import { scheduleTimer } from "../jobs/timers.js";
-import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
+import { pickNoticeLanguage, TEXT_LANGUAGE } from "../notifications/noticeLanguage.js";
 
 /**
  * Contract v0.18.0 §27 (owner decisions of 2026-10-29, driver group 2, items 1, 2, 3, 8, 9 and the note check):
@@ -217,7 +217,7 @@ export async function sweepDocumentExpiry(ex: Executor, now: Date): Promise<void
   const due = await ex.selectFrom("documents").select(["document_id", "driver_id", "owner_kind", "owner_id", "type", "status", "expires_at"]).where("status", "=", "approved").where("expires_at", "is not", null).where("expires_at", "<=", horizon).execute();
   const driverIds = [...new Set(due.map((d) => d.driver_id))];
   const carIds = [...new Set(due.filter((d) => d.owner_kind === "vehicle").map((d) => d.owner_id))];
-  const drivers = new Map(driverIds.length ? (await ex.selectFrom("drivers").select(["driver_id", "country", "language"]).where("driver_id", "in", driverIds).execute()).map((d) => [d.driver_id, d]) : []);
+  const drivers = new Map(driverIds.length ? (await ex.selectFrom("drivers").select(["driver_id", "country", TEXT_LANGUAGE]).where("driver_id", "in", driverIds).execute()).map((d) => [d.driver_id, d]) : []);
   const cars = new Map(carIds.length ? (await ex.selectFrom("vehicles").select(["vehicle_id", "fleet_id"]).where("vehicle_id", "in", carIds).execute()).map((c) => [c.vehicle_id, c]) : []);
   const fleetIds = [...new Set([...cars.values()].flatMap((c) => (c.fleet_id ? [c.fleet_id] : [])))];
   const fleets = new Map(fleetIds.length ? (await ex.selectFrom("fleets").select(["fleet_id", "country"]).where("fleet_id", "in", fleetIds).execute()).map((f) => [f.fleet_id, f.country]) : []);
@@ -283,7 +283,7 @@ async function waitsOnItself(ex: Executor, d: DriverLike, settings: OnboardingSe
 
 /** 'Finish your sign-up' every everyDays days from sign-up, then from the last one (note check). */
 export async function sweepSignUpReminders(ex: Executor, now: Date): Promise<void> {
-  const rows = await ex.selectFrom("drivers").select(["driver_id", "country", "account_type", "account_status", "fleet_id", "vehicle_id", "language", "created_at"]).where("account_status", "in", ["pending", "on_hold"]).where("account_type", "is not", null).execute();
+  const rows = await ex.selectFrom("drivers").select(["driver_id", "country", "account_type", "account_status", "fleet_id", "vehicle_id", TEXT_LANGUAGE, "created_at"]).where("account_status", "in", ["pending", "on_hold"]).where("account_type", "is not", null).execute();
   for (const d of rows as DriverLike[]) {
     const settings = await onboardingSettings(ex, d.country);
     if (!d.country || !settings.signUpReminders.on) continue;

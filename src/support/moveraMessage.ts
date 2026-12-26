@@ -6,7 +6,7 @@ import type { Executor, Trx } from "../db/db.js";
 import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { scheduleTimer, type TimerHandler } from "../jobs/timers.js";
-import { ownLanguage, personCountry, pickNoticeLanguage } from "../notifications/noticeLanguage.js";
+import { ownLanguage, personCountry, pickNoticeLanguage, TEXT_LANGUAGE } from "../notifications/noticeLanguage.js";
 import { cutReason } from "../notifications/refundDriverNotice.js";
 import { notify } from "../notifications/service.js";
 import * as desk from "./desk.js";
@@ -29,7 +29,7 @@ type Ticket = { ticket_id: string; driver_id: string | null; zone_id: string | n
 /** The movera_message notice for one message from Movera on a driver's movera ticket (written in the caller's transaction). */
 export async function moveraNotice(ex: Executor, ticket: Ticket, text: string, title: string | undefined, now: Date): Promise<string | null> {
   if (!ticket.driver_id) return null;
-  const driver = await ex.selectFrom("drivers").select("language").where("driver_id", "=", ticket.driver_id).executeTakeFirst();
+  const driver = await ex.selectFrom("drivers").select(TEXT_LANGUAGE).where("driver_id", "=", ticket.driver_id).executeTakeFirst();
   if (!driver) return null;
   const lang: Lang = ownLanguage(driver.language) ?? pickNoticeLanguage(null, ticket.country ?? (await personCountry(ex, "driver", ticket.driver_id)));
   return notify(ex, {

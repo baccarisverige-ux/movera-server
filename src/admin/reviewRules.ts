@@ -6,7 +6,7 @@ import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { audit } from "./audit.js";
 import { noticeTexts } from "../notifications/noticeTexts.js";
 import { notify } from "../notifications/service.js";
-import { ownLanguage, personCountry, pickNoticeLanguage } from "../notifications/noticeLanguage.js";
+import { ownLanguage, personCountry, pickNoticeLanguage, TEXT_LANGUAGE } from "../notifications/noticeLanguage.js";
 
 /**
  * Review rules applied by the server (contract v0.18.15 §40, contract.json#reviewRules; owner 2026-11-02 G14 Q6
@@ -75,8 +75,8 @@ function levelOf(average: number, count: number, rules: ReviewRules): "warn" | "
 /** After a rating: where the rated person stands now, and the one action for a newly crossed line. */
 export async function applyPersonRules(trx: Trx, who: "driver" | "rider", personId: string, country: string | null, rules: ReviewRules, now: Date): Promise<void> {
   const person = who === "driver"
-    ? await trx.selectFrom("drivers").select(["rating_sum", "rating_count", "language"]).where("driver_id", "=", personId).executeTakeFirst()
-    : await trx.selectFrom("riders").select(["rating_sum", "rating_count", "language"]).where("rider_id", "=", personId).executeTakeFirst();
+    ? await trx.selectFrom("drivers").select(["rating_sum", "rating_count", TEXT_LANGUAGE]).where("driver_id", "=", personId).executeTakeFirst()
+    : await trx.selectFrom("riders").select(["rating_sum", "rating_count", TEXT_LANGUAGE]).where("rider_id", "=", personId).executeTakeFirst();
   if (!person) return;
   const count = Number(person.rating_count);
   const average = count > 0 ? Math.round((Number(person.rating_sum) / count) * 100) / 100 : 5;

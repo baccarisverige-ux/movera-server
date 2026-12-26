@@ -1,3 +1,4 @@
+import { appLanguageOf, isReport, saveReport } from "../notifications/appLanguage.js";
 import { sql } from "kysely";
 import { adminBankHoldView, adminBankHoldViews } from "../payments/bankChange.js";
 import { resolveCarNames } from "../carCatalogue/service.js";
@@ -103,6 +104,7 @@ export type DriverRow = {
   country: string | null;
   city_id: string | null;
   language: string | null;
+  app_language?: string | null;
   terms_accepted_at: Date | null;
   fleet_id: string | null;
   fleet_linked_at: Date | null;
@@ -251,6 +253,8 @@ export async function driverView(ex: Executor, row: DriverRow, viewer: "driver" 
     ...(row.country ? { country: row.country } : {}),
     ...(row.city_id ? { cityId: row.city_id } : {}),
     ...(row.language ? { language: row.language } : {}),
+    // contract.json#noticeLanguage.appLanguage: always sent; null = no app reported one.
+    appLanguage: row.app_language ?? null,
     ...(row.terms_accepted_at ? { termsAcceptedAt: row.terms_accepted_at.toISOString() } : {}),
     ...(fleet
       ? { fleet: { fleetId: fleet.fleet_id, name: fleet.name, role: fleet.owner_driver_id === row.driver_id ? "owner" : "member", status: fleet.status, linkedAt: (row.fleet_linked_at ?? fleet.created_at).toISOString() } }
@@ -310,7 +314,11 @@ function stale(row: DriverRow, ex: Executor) {
 export async function updateDriverProfile(trx: Trx, driverId: string, body: unknown, now: Date) {
   const problem = schemaProblem("DriverProfileUpdate", body);
   if (problem !== null) throw badRequest(`The profile change is not valid: ${problem}.`, "invalid_body");
-  const update = body as { expectedVersion: number; firstName?: string; vehicleId?: string; categoryIds?: string[]; language?: "sv" | "fr" | "en" };
+  const update = body as { expectedVersion: number; firstName?: string; vehicleId?: string; categoryIds?: string[]; language?: "sv" | "fr" | "en"; appLanguage?: string };
+  if (isReport(update)) {
+    await saveReport(trx, "driver", driverId, update);
+    return driverView(trx, await loadDriver(trx, driverId), "driver", now);
+  }
   const row = await loadDriver(trx, driverId, true);
   if (row.version !== update.expectedVersion) throw new ApiError("version_mismatch", "Your profile changed since you last saw it.", { projection: await stale(row, trx)() });
   let categoryIds = update.categoryIds;
@@ -350,6 +358,7 @@ export async function updateDriverProfile(trx: Trx, driverId: string, body: unkn
       ...(update.firstName !== undefined ? { first_name: update.firstName.trim() } : {}),
       // v0.18.12: the app language, saved to the account so server notices follow it (G9 live 2026-11-02).
       ...(update.language !== undefined ? { language: update.language } : {}),
+      ...appLanguageOf(update, row.language),
       ...(update.vehicleId !== undefined ? { vehicle_id: update.vehicleId } : {}),
       ...(categoryIds !== undefined ? { category_ids: categoryIds } : {}),
       version: row.version + 1,

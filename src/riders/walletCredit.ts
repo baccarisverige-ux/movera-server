@@ -9,7 +9,7 @@ import { liveDocument, standardKey } from "../config/service.js";
 import { creditWallet } from "./wallet.js";
 import { audit } from "../admin/audit.js";
 import { adminRiderView, riderInZones, riderWallets, zonesOf } from "../admin/lists.js";
-import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
+import { pickNoticeLanguage, textLanguage } from "../notifications/noticeLanguage.js";
 import { noticeTexts } from "../notifications/noticeTexts.js";
 import { COUNTRY_WALLET_CURRENCY, riderPlace } from "./place.js";
 
@@ -70,7 +70,7 @@ export async function creditRiderWallet(trx: Trx, who: Principal, riderId: strin
   const entryId = await creditWallet(trx, riderId, { amountMinor: body.amount.amountMinor, currency }, null, now, "adjustment");
   await trx.updateTable("riders").set({ version: row.version + 1, updated_at: now }).where("rider_id", "=", riderId).execute();
   // v0.18.66 §87: the one notice-language rule: his language, else his place's country (TN fr; was Swedish), else en.
-  const lang = pickNoticeLanguage(row.language, country);
+  const lang = pickNoticeLanguage(textLanguage(row), country);
   const { texts, ...text } = noticeTexts(lang, (l) => ({ title: WC.riderText["pushTitle"]![l]!, body: WC.riderText["pushBody"]![l]!.replace("{amount}", amountText(body.amount, l)) }));
   const notificationId = await notify(trx, {
     audience: "rider",

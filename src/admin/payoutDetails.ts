@@ -7,7 +7,7 @@ import { contract } from "../contract/contract.js";
 import type { Executor, Trx } from "../db/db.js";
 import { PAID_AFTER_PAYOUT } from "../drivers/owes.js";
 import { ApiError, badRequest, notFound } from "../http/errors.js";
-import { pickNoticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
+import { type Lang, pickNoticeLanguage, TEXT_LANGUAGE } from "../notifications/noticeLanguage.js";
 import { newId } from "../ids.js";
 import { audit } from "./audit.js";
 
@@ -112,7 +112,7 @@ async function itemsOf(ex: Executor, rows: readonly PayoutDetailsRow[], viewer: 
   const langOf = new Map<string, Lang>();
   const disputed = [...new Set(rows.filter((r) => line.some((d) => d.payout_id === r.payout_id) || held.some((d) => d.held_payout_id === r.payout_id) || taken.some((t) => t.payout_id === r.payout_id)).map((r) => r.driver_id))];
   if (disputed.length) {
-    for (const d of await ex.selectFrom("drivers").select(["driver_id", "language", "country"]).where("driver_id", "in", disputed).execute()) langOf.set(d.driver_id, pickNoticeLanguage(d.language, d.country));
+    for (const d of await ex.selectFrom("drivers").select(["driver_id", TEXT_LANGUAGE, "country"]).where("driver_id", "in", disputed).execute()) langOf.set(d.driver_id, pickNoticeLanguage(d.language, d.country));
   }
   const driverOf = new Map(rows.map((r) => [r.payout_id, r.driver_id]));
   const disputeLabel = (payoutId: string | null) => DISPUTE_LABEL[(payoutId && langOf.get(driverOf.get(payoutId)!)) || "en"];
