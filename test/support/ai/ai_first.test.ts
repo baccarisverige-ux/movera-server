@@ -77,6 +77,7 @@ describe("1. off is as today", () => {
     const r = await row(id);
     expect([r.ai_state, r.handed_at, r.handed_reason]).toEqual([null, null, null]);
     expect(r.waiting_since).toEqual(r.created_at);
+    expect(await calls(id)).toEqual([]);
     expect(await runAi(sim)).toBe(0);
     expect(ai.sent).toEqual([]);
   };
