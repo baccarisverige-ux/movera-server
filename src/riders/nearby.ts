@@ -2,7 +2,7 @@ import { NOT_HELD } from "../reservations/view.js";
 import { createHmac } from "node:crypto";
 import { sql } from "kysely";
 import type { Executor } from "../db/db.js";
-import { offerCounts, offerPlace } from "../drivers/fixAge.js";
+import { heardCounts, positionCounts } from "../drivers/fixAge.js";
 
 import { contract } from "../contract/contract.js";
 import { haversineKm } from "../maps/routing.js";
@@ -105,29 +105,38 @@ type DriverRow = { driver_id: string; lat: number; lng: number; heading: number 
 async function freeCarsAround(ex: Executor, point: { lat: number; lng: number }, radius: number, limit: number, now: Date): Promise<DriverRow[]> {
   const dLat = radius / METERS_PER_DEGREE;
   const dLng = radius / (METERS_PER_DEGREE * Math.max(0.01, Math.cos((point.lat * Math.PI) / 180)));
+  const cos2 = Math.cos((point.lat * Math.PI) / 180) ** 2;
   // Owner 26 Dec ("Newest rough place, as today"; Fable round 10, O1): the good place while it counts, else the newest
-  // rough place heard in the last 300 s (fixAge.ts offerPlace), the same place the offers use.
-  const from = offerPlace(now);
-  return ex
-    .selectFrom("drivers")
-    .innerJoin("driver_locations", "driver_locations.driver_id", "drivers.driver_id")
-    .select(["drivers.driver_id", from.lat.as("lat"), from.lng.as("lng"), "driver_locations.heading", "driver_locations.moving"])
-    .where("drivers.account_status", "=", "active")
-    .where("drivers.online_status", "=", "online")
-    .where("driver_locations.received_at", ">", new Date(now.getTime() - RULES.freshSeconds * 1000))
-    .where(offerCounts(now))
-    .where(from.lat, ">=", point.lat - dLat)
-    .where(from.lat, "<=", point.lat + dLat)
-    .where(from.lng, ">=", point.lng - dLng)
-    .where(from.lng, "<=", point.lng + dLng)
-    // A driver with an accepted trip is not free, also before the app says on_trip.
-    .where(({ not, exists, selectFrom }) =>
-      not(exists(selectFrom("trips").select(sql`1`.as("one")).whereRef("trips.driver_id", "=", "drivers.driver_id").where("trips.status", "in", [...DRIVER_ASSIGNED]).where(NOT_HELD))),
-    )
-    // Job 1 (stress M4): never more than a few times the cars shown, nearest first (a busy city centre has hundreds).
-    .orderBy(sql`(${from.lat} - ${point.lat}) * (${from.lat} - ${point.lat}) + (${from.lng} - ${point.lng}) * (${from.lng} - ${point.lng}) * ${Math.cos((point.lat * Math.PI) / 180) ** 2}`)
-    .limit(limit)
-    .execute() as Promise<DriverRow[]>;
+  // rough place heard in the last 300 s (fixAge.ts offerPlace), the same place the offers use. Two reads, each on plain
+  // columns, so the planner keeps its row guess (query_plans_backlog.test.ts): the good places as before, then the drivers
+  // whose good place does not count but whose rough place does.
+  const read = (rough: boolean) => {
+    const lat = rough ? ("driver_locations.heard_lat" as const) : ("driver_locations.lat" as const);
+    const lng = rough ? ("driver_locations.heard_lng" as const) : ("driver_locations.lng" as const);
+    return ex
+      .selectFrom("drivers")
+      .innerJoin("driver_locations", "driver_locations.driver_id", "drivers.driver_id")
+      .select(["drivers.driver_id", sql<number>`${sql.ref(lat)}`.as("lat"), sql<number>`${sql.ref(lng)}`.as("lng"), "driver_locations.heading", "driver_locations.moving"])
+      .where("drivers.account_status", "=", "active")
+      .where("drivers.online_status", "=", "online")
+      .where("driver_locations.received_at", ">", new Date(now.getTime() - RULES.freshSeconds * 1000))
+      .where(rough ? sql<boolean>`(${heardCounts(now)} AND ${positionCounts(now)} IS NOT TRUE)` : positionCounts(now))
+      .where(lat, ">=", point.lat - dLat)
+      .where(lat, "<=", point.lat + dLat)
+      .where(lng, ">=", point.lng - dLng)
+      .where(lng, "<=", point.lng + dLng)
+      // A driver with an accepted trip is not free, also before the app says on_trip.
+      .where(({ not, exists, selectFrom }) =>
+        not(exists(selectFrom("trips").select(sql`1`.as("one")).whereRef("trips.driver_id", "=", "drivers.driver_id").where("trips.status", "in", [...DRIVER_ASSIGNED]).where(NOT_HELD))),
+      )
+      // Job 1 (stress M4): never more than a few times the cars shown, nearest first (a busy city centre has hundreds).
+      .orderBy(sql`(${sql.ref(lat)} - ${point.lat}) * (${sql.ref(lat)} - ${point.lat}) + (${sql.ref(lng)} - ${point.lng}) * (${sql.ref(lng)} - ${point.lng}) * ${cos2}`)
+      .limit(limit)
+      .execute() as Promise<DriverRow[]>;
+  };
+  const both = [...(await read(false)), ...(await read(true))];
+  const away = (r: DriverRow) => (r.lat - point.lat) ** 2 + (r.lng - point.lng) ** 2 * cos2;
+  return both.sort((x, y) => away(x) - away(y)).slice(0, limit);
 }
 
 /** What the map shows of one car (no identity, no true position). */
