@@ -1,11 +1,11 @@
-# Movera API v0.18.329 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.330 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.329
+  version: 0.18.330
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.329 in this folder; this file must agree with them.
+    v0.18.330 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.329
+  version: 0.18.330
   source: contract.json
 paths:
   /auth/otp/request:
@@ -30906,6 +30906,62 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /support/tickets/{ticketId}/solved:
+    post:
+      operationId: answerTicketSolved
+      summary: Answer the open question under the AI's answer
+      description: 'v0.18.323 (contract.json#supportDesk.aiFirst): POST /support/tickets/{ticketId}/solved, body exactly one
+        of { solved } or { person } (rider / driver, own ticket, Idempotency-Key) -> 200 SupportTicket. { solved: true | false
+        } answers Is your problem solved?, only while aiState is asked: true = aiState solved, status resolved, the stars
+        as after every solved conversation; false = a person. { person: true | false } answers Do you want to talk to an agent?,
+        only while aiState is offered: true = a person at once; false = the AI goes on (aiState thinking). An answer to a
+        question that is not open: 409 invalid_transition, reason ticket_not_asked; both or none: 400. His choice is stored
+        as his own message (Yes / No in the language of his app). For an app without the buttons: while asked, a whole message
+        that is only yes, ja, oui, no, nej or non; while offered, a message of at most six words that begins with yes, ja
+        or oui (Yes please). Open for a paused rider too, as writing to support (riderModeration.limitedSession).'
+      tags:
+      - Support
+      x-actor:
+      - rider
+      - driver
+      parameters:
+      - $ref: '#/components/parameters/TicketId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketSolvedAnswer'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportTicket'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-limited-session: true
   /admin/tickets/{ticketId}/finish:
     post:
       operationId: adminTicketFinish
@@ -32834,6 +32890,204 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SupportTicket'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/support/ai:
+    get:
+      operationId: adminGetSupportAi
+      summary: The AI of the support chat
+      description: 'v0.18.323 (contract.json#supportDesk.aiFirst): GET /admin/support/ai -> SupportAiSettings; PUT /admin/support/ai
+        { expectedRev, countries, model, limits } (another rev: 409 version_mismatch); POST /admin/support/ai/testers and
+        POST /admin/support/ai/testers/remove { person, personId }: a rider or driver the AI answers also while his country
+        is off. Only a Super admin, else 403 super_admin_only. Every change is in the audit log (support.ai_settings, support.ai_tester_add,
+        support.ai_tester_remove). Defaults: every country off, no model, no limits, nobody on the list. Switching a country
+        on while something is missing: 409 invalid_transition, reason ai_not_ready, details = what is missing (key, danger_words,
+        model, limits). These settings are apart from SupportSettings.'
+      tags:
+      - Admin · Support
+      x-actor:
+      - admin
+      x-permission: settings.edit
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportAiSettings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      operationId: adminPutSupportAi
+      summary: Save the AI of the support chat
+      description: 'v0.18.323 (contract.json#supportDesk.aiFirst): GET /admin/support/ai -> SupportAiSettings; PUT /admin/support/ai
+        { expectedRev, countries, model, limits } (another rev: 409 version_mismatch); POST /admin/support/ai/testers and
+        POST /admin/support/ai/testers/remove { person, personId }: a rider or driver the AI answers also while his country
+        is off. Only a Super admin, else 403 super_admin_only. Every change is in the audit log (support.ai_settings, support.ai_tester_add,
+        support.ai_tester_remove). Defaults: every country off, no model, no limits, nobody on the list. Switching a country
+        on while something is missing: 409 invalid_transition, reason ai_not_ready, details = what is missing (key, danger_words,
+        model, limits). These settings are apart from SupportSettings.'
+      tags:
+      - Admin · Support
+      x-actor:
+      - admin
+      x-permission: settings.edit
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SupportAiSettingsUpdate'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportAiSettings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/support/ai/testers:
+    post:
+      operationId: adminAddSupportAiTester
+      summary: Put a person on the AI's test list
+      description: 'v0.18.323 (contract.json#supportDesk.aiFirst): GET /admin/support/ai -> SupportAiSettings; PUT /admin/support/ai
+        { expectedRev, countries, model, limits } (another rev: 409 version_mismatch); POST /admin/support/ai/testers and
+        POST /admin/support/ai/testers/remove { person, personId }: a rider or driver the AI answers also while his country
+        is off. Only a Super admin, else 403 super_admin_only. Every change is in the audit log (support.ai_settings, support.ai_tester_add,
+        support.ai_tester_remove). Defaults: every country off, no model, no limits, nobody on the list. Switching a country
+        on while something is missing: 409 invalid_transition, reason ai_not_ready, details = what is missing (key, danger_words,
+        model, limits). These settings are apart from SupportSettings.'
+      tags:
+      - Admin · Support
+      x-actor:
+      - admin
+      x-permission: settings.edit
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SupportAiTester'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportAiSettings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/support/ai/testers/remove:
+    post:
+      operationId: adminRemoveSupportAiTester
+      summary: Take a person off the AI's test list
+      description: 'v0.18.323 (contract.json#supportDesk.aiFirst): GET /admin/support/ai -> SupportAiSettings; PUT /admin/support/ai
+        { expectedRev, countries, model, limits } (another rev: 409 version_mismatch); POST /admin/support/ai/testers and
+        POST /admin/support/ai/testers/remove { person, personId }: a rider or driver the AI answers also while his country
+        is off. Only a Super admin, else 403 super_admin_only. Every change is in the audit log (support.ai_settings, support.ai_tester_add,
+        support.ai_tester_remove). Defaults: every country off, no model, no limits, nobody on the list. Switching a country
+        on while something is missing: 409 invalid_transition, reason ai_not_ready, details = what is missing (key, danger_words,
+        model, limits). These settings are apart from SupportSettings.'
+      tags:
+      - Admin · Support
+      x-actor:
+      - admin
+      x-permission: settings.edit
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SupportAiTester'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportAiSettings'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -37671,6 +37925,43 @@ components:
             (in the list): the clock of the ride''s zone; absent when the ride has none. The panel shows the ride''s time
             and the times of the messages by it, never by the clock of the staff member''s computer; absent (an older server)
             = as before. The rider''s and the driver''s own views never carry it. (contract.json#supportDesk.timeZone)'
+        aiState:
+          type: string
+          enum:
+          - thinking
+          - talking
+          - asked
+          - offered
+          - handed
+          - solved
+          description: 'v0.18.323 (contract.json#supportDesk.aiFirst): SupportTicket.aiState (person and staff views; absent
+            = a person''s chat): thinking = the AI writes, talking = it is his turn, asked = a full answer was given and the
+            question Is your problem solved? is open, offered = in danger the server''s question Do you want to talk to an
+            agent? is open, handed = a person has it, solved = he said Yes or did not answer for 24 hours. An app shows the
+            AI''s name in the header only while aiState is thinking, talking, asked or offered, and the buttons Yes and No
+            only while it is asked (they answer { solved }) or offered (they answer { person }). When the AI itself does not
+            work the person''s view has no aiState at all. handed never goes back to the AI. Staff views also carry handedAt
+            and handedReason, the person''s view never.'
+        handedAt:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: 'v0.18.323 (contract.json#supportDesk.aiFirst): staff views only: when a person got it from the AI.'
+        handedReason:
+          type: string
+          enum:
+          - not_solved
+          - asked_person
+          - does_not_know
+          - no_fact
+          - text_refused
+          - too_long
+          - limit
+          - error
+          - slow
+          - budget
+          - switched_off
+          - staff
+          description: 'v0.18.323 (contract.json#supportDesk.aiFirst): staff views only: why a person got it.'
     TicketMessage:
       type: object
       description: 'v0.9.0: one message on a support ticket.'
@@ -37712,6 +38003,9 @@ components:
           - finished
           - reopened
           - support_joined
+          - ai
+          - ai_handed
+          - emergency
           description: 'v0.18.231 (contract.json#supportDesk.autoMessages.message): An automatic message is a ticket message
             from support with TicketMessage.auto = its `when`. It has no adminName and no supportName (the apps show ''Movera
             Support''), except support_took, which carries the first name. Older apps show it as an ordinary support message.
@@ -37727,7 +38021,11 @@ components:
             message: supportName on the person''s views, adminName on both; both are absent without a first name. Never a
             last name or an e-mail. An app that knows support_joined shows text as a small line in the middle of the chat,
             not as a message. An older app does not know the word and shows it as an ordinary support message with the full
-            sentence.'
+            sentence. v0.18.323 (contract.json#supportDesk.aiFirst): A message of the AI is a TicketMessage with from support
+            and auto ai; supportName (the person''s view) is Movera AI assistant, the same in every language. The question
+            stands under a full answer in the same message, after an empty line. The line at the hand-over is one message
+            with auto ai_handed, written exactly once. An app that does not know these values shows them as support''s words.
+            The emergency number on a line of its own is a message with auto emergency: the server''s words, without supportName.'
     TicketReplyCommand:
       type: object
       description: 'v0.9.0: Admin › Support answers a ticket.'
@@ -37800,6 +38098,27 @@ components:
             - account
             - safety
             - other
+        supportAi:
+          type: object
+          description: 'v0.18.323 (contract.json#supportDesk.aiFirst): GET /support/topics (rider / driver, also a paused
+            rider) carries supportAi { answersFirst: true, name } when the AI answers first if this person writes now, so
+            an app can show the AI''s name and robot before the first message; name = words.name. The whole field is absent
+            in every other case: the AI is off for this person or not ready, paused after errors, the money of the day or
+            month is used up, or the person''s own answers of 24 hours are used up; the answer never says which. A read only:
+            it books nothing. It is a hint, SupportTicket.aiState decides after the first message. Two things it cannot know:
+            a message that is too long, or a limit reached in between, goes to a person; and its country is that of the topics
+            (supportDesk.topics), while a conversation about a ride has the ride''s country.'
+          required:
+          - answersFirst
+          - name
+          properties:
+            answersFirst:
+              type: boolean
+              enum:
+              - true
+            name:
+              type: string
+              description: The name to show, Movera AI assistant.
     TicketAssignCommand:
       type: object
       description: v0.18.15.
@@ -67466,6 +67785,31 @@ components:
           - type: string
           - type: 'null'
       additionalProperties: false
+    TicketSolvedAnswer:
+      oneOf:
+      - type: object
+        required:
+        - solved
+        properties:
+          solved:
+            type: boolean
+            description: 'The answer to Is your problem solved?: Yes = true, No = false.'
+      - type: object
+        required:
+        - person
+        properties:
+          person:
+            type: boolean
+            description: 'The answer to Do you want to talk to an agent?: Yes = true, No = false.'
+      description: 'v0.18.323 (contract.json#supportDesk.aiFirst): POST /support/tickets/{ticketId}/solved, body exactly one
+        of { solved } or { person } (rider / driver, own ticket, Idempotency-Key) -> 200 SupportTicket. { solved: true | false
+        } answers Is your problem solved?, only while aiState is asked: true = aiState solved, status resolved, the stars
+        as after every solved conversation; false = a person. { person: true | false } answers Do you want to talk to an agent?,
+        only while aiState is offered: true = a person at once; false = the AI goes on (aiState thinking). An answer to a
+        question that is not open: 409 invalid_transition, reason ticket_not_asked; both or none: 400. His choice is stored
+        as his own message (Yes / No in the language of his app). For an app without the buttons: while asked, a whole message
+        that is only yes, ja, oui, no, nej or non; while offered, a message of at most six words that begins with yes, ja
+        or oui (Yes please). Open for a paused rider too, as writing to support (riderModeration.limitedSession).'
     SupportAutoMessage:
       type: object
       description: 'v0.18.231 (contract.json#supportDesk.autoMessages): At most 30 messages per country; id 1-40 characters
@@ -70110,3 +70454,208 @@ components:
           minLength: 1
           maxLength: 2000
           description: The private note.
+    SupportAiLimits:
+      type: object
+      description: 'v0.18.323 (contract.json#supportDesk.aiFirst): Counted before the call is made; a call costs its highest
+        possible price until its real one is known. answersPerTicket: the last one must be a full answer. answersPerPersonDay:
+        the last 24 hours. usdPerDay, usdPerMonth: everybody together, UTC. pauseAfterErrors failed calls in a row: no call
+        for pauseMinutes. The numbers wait for the owner.'
+      required:
+      - answersPerTicket
+      - answersPerPersonDay
+      - usdPerDay
+      - usdPerMonth
+      - maxMessageChars
+      - answerSeconds
+      - pauseAfterErrors
+      - pauseMinutes
+      properties:
+        answersPerTicket:
+          type: integer
+          minimum: 1
+          maximum: 50
+          description: 'v0.18.323 (contract.json#supportDesk.aiFirst): answers of the AI in one conversation.'
+        answersPerPersonDay:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          description: 'v0.18.323 (contract.json#supportDesk.aiFirst): answers to one person in 24 hours.'
+        usdPerDay:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 1000
+          description: 'v0.18.323 (contract.json#supportDesk.aiFirst): the most one day costs, US dollars, UTC; not more than
+            usdPerMonth.'
+        usdPerMonth:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 10000
+          description: 'v0.18.323 (contract.json#supportDesk.aiFirst): the most one month costs, US dollars, UTC.'
+        maxMessageChars:
+          type: integer
+          minimum: 1
+          maximum: 5000
+          description: 'v0.18.323 (contract.json#supportDesk.aiFirst): a longer message of the person goes to a person.'
+        answerSeconds:
+          type: integer
+          minimum: 1
+          maximum: 60
+          description: 'v0.18.323 (contract.json#supportDesk.aiFirst): after so long a person takes over.'
+        pauseAfterErrors:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: 'v0.18.323 (contract.json#supportDesk.aiFirst): so many failed calls in a row pause the AI.'
+        pauseMinutes:
+          type: integer
+          minimum: 1
+          maximum: 1440
+          description: 'v0.18.323 (contract.json#supportDesk.aiFirst): for so long.'
+    SupportAiSettingsUpdate:
+      type: object
+      description: 'v0.18.323 (contract.json#supportDesk.aiFirst): GET /admin/support/ai -> SupportAiSettings; PUT /admin/support/ai
+        { expectedRev, countries, model, limits } (another rev: 409 version_mismatch); POST /admin/support/ai/testers and
+        POST /admin/support/ai/testers/remove { person, personId }: a rider or driver the AI answers also while his country
+        is off. Only a Super admin, else 403 super_admin_only. Every change is in the audit log (support.ai_settings, support.ai_tester_add,
+        support.ai_tester_remove). Defaults: every country off, no model, no limits, nobody on the list. Switching a country
+        on while something is missing: 409 invalid_transition, reason ai_not_ready, details = what is missing (key, danger_words,
+        model, limits). These settings are apart from SupportSettings.'
+      required:
+      - expectedRev
+      - countries
+      - model
+      - limits
+      properties:
+        expectedRev:
+          type: integer
+          minimum: 0
+        countries:
+          type: object
+          description: 'v0.18.323 (contract.json#supportDesk.aiFirst): the switch of each country.'
+          required:
+          - SE
+          - FR
+          - TN
+          properties:
+            SE:
+              type: boolean
+            FR:
+              type: boolean
+            TN:
+              type: boolean
+          additionalProperties: false
+        model:
+          type:
+          - string
+          - 'null'
+          maxLength: 80
+          description: 'v0.18.323 (contract.json#supportDesk.aiFirst): one of models; null = not chosen.'
+        limits:
+          oneOf:
+          - $ref: '#/components/schemas/SupportAiLimits'
+          - type: 'null'
+    SupportAiTester:
+      type: object
+      description: 'v0.18.323 (contract.json#supportDesk.aiFirst): a person the AI answers also while his country is off.'
+      required:
+      - person
+      - personId
+      properties:
+        person:
+          type: string
+          enum:
+          - rider
+          - driver
+        personId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 'v0.18.323 (contract.json#supportDesk.aiFirst): the account''s own id, never a phone number.'
+    SupportAiSettings:
+      type: object
+      description: 'v0.18.323 (contract.json#supportDesk.aiFirst): GET /admin/support/ai -> SupportAiSettings; PUT /admin/support/ai
+        { expectedRev, countries, model, limits } (another rev: 409 version_mismatch); POST /admin/support/ai/testers and
+        POST /admin/support/ai/testers/remove { person, personId }: a rider or driver the AI answers also while his country
+        is off. Only a Super admin, else 403 super_admin_only. Every change is in the audit log (support.ai_settings, support.ai_tester_add,
+        support.ai_tester_remove). Defaults: every country off, no model, no limits, nobody on the list. Switching a country
+        on while something is missing: 409 invalid_transition, reason ai_not_ready, details = what is missing (key, danger_words,
+        model, limits). These settings are apart from SupportSettings.'
+      required:
+      - rev
+      - countries
+      - model
+      - limits
+      - ready
+      - missing
+      - models
+      - testers
+      properties:
+        rev:
+          type: integer
+          minimum: 0
+        countries:
+          type: object
+          description: 'v0.18.323 (contract.json#supportDesk.aiFirst): the switch of each country.'
+          required:
+          - SE
+          - FR
+          - TN
+          properties:
+            SE:
+              type: boolean
+            FR:
+              type: boolean
+            TN:
+              type: boolean
+          additionalProperties: false
+        model:
+          type:
+          - string
+          - 'null'
+          maxLength: 80
+          description: 'v0.18.323 (contract.json#supportDesk.aiFirst): one of models; null = not chosen.'
+        limits:
+          oneOf:
+          - $ref: '#/components/schemas/SupportAiLimits'
+          - type: 'null'
+        ready:
+          type: boolean
+          description: 'v0.18.323 (contract.json#supportDesk.aiFirst): nothing is missing: a country can be switched on.'
+        missing:
+          type: array
+          items:
+            type: string
+            enum:
+            - key
+            - danger_words
+            - model
+            - limits
+        models:
+          type: array
+          items:
+            type: string
+          description: 'v0.18.323 (contract.json#supportDesk.aiFirst): the models that can be chosen.'
+        testers:
+          type: array
+          items:
+            type: object
+            required:
+            - person
+            - personId
+            - addedBy
+            - addedAt
+            properties:
+              person:
+                type: string
+                enum:
+                - rider
+                - driver
+              personId:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: 'v0.18.323 (contract.json#supportDesk.aiFirst): the account''s own id, never a phone number.'
+              addedBy:
+                type: string
+              addedAt:
+                $ref: '#/components/schemas/Timestamp'

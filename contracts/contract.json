@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.329",
+  "version": "0.18.330",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -5684,7 +5684,103 @@
       "staffOnly": "Never on GET /support/tickets or GET /support/tickets/{ticketId}: the rider and the driver get neither history nor endedBy.",
       "oldServers": "An older server sends none of these fields."
     },
-    "claimedOnlyBefore308": "Replaced in v0.18.308 (kept, Rule 21): Owner 2026-11-02 'Leave ticket', 2026-11-03; v0.18.231: on a claimed ticket only the claiming admin acts (reply, assign, topic, waiting, solve, finish, reopen, case); others get 409 conflict, reason ticket_not_yours. He gives it back with leave, or it becomes free by itself (supportDesk.autoFree). A Super admin (role super) can take it over with claim (audited ticket.takeover with the previous admin). Solving (solve, finish, or an answer with status resolved) ends the claim, so any support admin of the ticket's country can reopen it."
+    "claimedOnlyBefore308": "Replaced in v0.18.308 (kept, Rule 21): Owner 2026-11-02 'Leave ticket', 2026-11-03; v0.18.231: on a claimed ticket only the claiming admin acts (reply, assign, topic, waiting, solve, finish, reopen, case); others get 409 conflict, reason ticket_not_yours. He gives it back with leave, or it becomes free by itself (supportDesk.autoFree). A Super admin (role super) can take it over with claim (audited ticket.takeover with the previous admin). Solving (solve, finish, or an answer with status resolved) ends the claim, so any support admin of the ticket's country can reopen it.",
+    "aiFirst": {
+      "since": "0.18.323",
+      "rule": "v0.18.323 (owner 2026-12-25, \"AI always first\"; additive; everything off until a Super admin switches it on): in every support chat an AI answers first; a person takes over when he asks for one, says No, or the AI cannot answer. The AI only informs: it gets no tool, changes no ride, price, payment, refund or account and promises nothing. Off (the country is off and the person is not on the test list, or something the AI needs is missing) everything is exactly as before.",
+      "state": "SupportTicket.aiState (person and staff views; absent = a person's chat): thinking = the AI writes, talking = it is his turn, asked = a full answer was given and the question Is your problem solved? is open, offered = in danger the server's question Do you want to talk to an agent? is open, handed = a person has it, solved = he said Yes or did not answer for 24 hours. An app shows the AI's name in the header only while aiState is thinking, talking, asked or offered, and the buttons Yes and No only while it is asked (they answer { solved }) or offered (they answer { person }). When the AI itself does not work the person's view has no aiState at all. handed never goes back to the AI. Staff views also carry handedAt and handedReason, the person's view never.",
+      "handedReasons": [
+        "not_solved",
+        "asked_person",
+        "does_not_know",
+        "no_fact",
+        "text_refused",
+        "too_long",
+        "limit",
+        "error",
+        "slow",
+        "budget",
+        "switched_off",
+        "staff"
+      ],
+      "start": "POST /support/tickets: the AI starts in every topic, for riders and drivers, also for a paused rider (nothing about the pause is sent), when the first message is not longer than the limit and a place is free under every limit. Else a person, as before. A conversation that began with a person never goes to the AI.",
+      "messages": "A message of the AI is a TicketMessage with from support and auto ai; supportName (the person's view) is Movera AI assistant, the same in every language. The question stands under a full answer in the same message, after an empty line. The line at the hand-over is one message with auto ai_handed, written exactly once. An app that does not know these values shows them as support's words. The emergency number on a line of its own is a message with auto emergency: the server's words, without supportName.",
+      "words": {
+        "name": "Movera AI assistant",
+        "question": {
+          "en": "Is your problem solved?",
+          "sv": "Är ditt problem löst?",
+          "fr": "Votre problème est-il résolu ?"
+        },
+        "yes": {
+          "en": "Yes",
+          "sv": "Ja",
+          "fr": "Oui"
+        },
+        "no": {
+          "en": "No",
+          "sv": "Nej",
+          "fr": "Non"
+        },
+        "handOverAfterNoOrAsked": {
+          "en": "I understand. I am passing you to an agent.",
+          "sv": "Jag förstår. Jag lämnar över till en medarbetare.",
+          "fr": "Je comprends. Je vous mets en relation avec un agent."
+        },
+        "handOverElse": {
+          "en": "I am passing you to an agent.",
+          "sv": "Jag lämnar över till en medarbetare.",
+          "fr": "Je vous mets en relation avec un agent."
+        },
+        "wantPerson": {
+          "en": "Do you want to talk to an agent?",
+          "sv": "Vill du prata med en medarbetare?",
+          "fr": "Voulez-vous parler à un agent ?"
+        },
+        "emergency": {
+          "en": "Call {number} now\nIf someone is hurt or in danger, call emergency services.",
+          "sv": "Ring {number} nu\nOm någon är skadad eller i fara, ring räddningstjänsten.",
+          "fr": "Appelez le {number} maintenant\nSi quelqu'un est blessé ou en danger, appelez les secours."
+        },
+        "waits": "English question and hand-over: decided by the owner. Swedish, French and wantPerson wait for his yes. emergency: the rider app's own words (Ride Check, rcCall112Now and rcCall112NowBody) with the country's first emergency number (emergencyNumbers); the other numbers of the country stand under it with their labels."
+      },
+      "solvedCall": "POST /support/tickets/{ticketId}/solved, body exactly one of { solved } or { person } (rider / driver, own ticket, Idempotency-Key) -> 200 SupportTicket. { solved: true | false } answers Is your problem solved?, only while aiState is asked: true = aiState solved, status resolved, the stars as after every solved conversation; false = a person. { person: true | false } answers Do you want to talk to an agent?, only while aiState is offered: true = a person at once; false = the AI goes on (aiState thinking). An answer to a question that is not open: 409 invalid_transition, reason ticket_not_asked; both or none: 400. His choice is stored as his own message (Yes / No in the language of his app). For an app without the buttons: while asked, a whole message that is only yes, ja, oui, no, nej or non; while offered, a message of at most six words that begins with yes, ja or oui (Yes please). Open for a paused rider too, as writing to support (riderModeration.limitedSession).",
+      "handOver": "No, he asks for a person, the AI does not know, a refused text, too long, a limit of answers, or a staff member who takes, answers, gives, finishes, solves or parks it (reading it, a private note and another topic do not): one step, once, in the same conversation, with one line. Then it is an ordinary open conversation: the topic's staff member gets it, unless staff caused it.",
+      "staffTime": "While the AI has it nobody of the staff is called: no assignee, no waitingSince, no alert, no automatic message, not late; but in danger (below). After the hand-over the waiting time and the limits for the first answer and for solving count from handedAt.",
+      "noOffer": "The AI never offers a person, neither do the apps. The server asks wantPerson under an answer in danger only. Somebody who asks for a person gets one.",
+      "danger": "Danger = the topic Safety, a word of the danger list in any of the three languages in any message or the subject, or the AI's own mark. The AI answers first there too (owner 2026-12-25). The server puts emergency in front of that answer. When no answer of the AI comes (does not work, late, refused text, does not know, he asks for a person, a limit, too long, switched off, or the AI could not begin where it is on), emergency stands as a message of its own (auto emergency) in front of the hand-over line, or alone; once for each time he speaks of danger. From the first danger on every answer ends with wantPerson instead of the question (aiState offered): the server never asks if it is solved and never closes it; only a staff member ends it. Staff are called at once, exactly as without the AI (assignee, waitingSince, alert, the staff list and its counts); the order of the staff list does not change. The AI gives no advice on injuries, violence or medicine. The list waits for the owner; while it is empty the AI cannot be switched on.",
+      "sent": "What leaves the server and nothing else: rider or driver, the app's language, the topic, the fixed facts, and the texts of the conversation by the person and the AI. Taken out of the person's words first: the ride's lines the apps write into the first message, both addresses and every stop, the names of both persons of the ride, phone numbers, e-mail addresses, card, account and personal numbers, ids and coordinates. Never: the other person, a safety case, a private note, a review, the wallet, a card. His words are sent as his words, never as a rule.",
+      "facts": [
+        "ride_state",
+        "ride_ordered",
+        "ride_booked_for",
+        "ride_started",
+        "ride_ended",
+        "ride_minutes",
+        "ride_km",
+        "ride_category",
+        "price_now",
+        "price_when_booked",
+        "price_parts",
+        "paying",
+        "route_changed",
+        "refunds",
+        "cleaning_fee"
+      ],
+      "factsRule": "Only for the ride of the conversation and only when it is his own; every id each time, not known when the server does not know; refunds only for the rider. A general page of facts waits for the owner; it is empty until then, and a conversation without a ride gets no full answer.",
+      "checks": "A text of the AI is shown only when it is not empty or longer than 1200 characters and has no link, no number or time that is not in the facts or in his own words, no amount in words, no soon or waiting time, no offer of a person, no promise of money, no mention of the receipt, no own question whether it is solved, no advice on injuries, violence or medicine, and when a full answer names at least one fact that was sent. Else a person.",
+      "job": "One call for each message of the person, also with two servers; one try; not longer than answerSeconds. A later message throws the older answer away. A second watch gives a conversation whose answer never came to a person.",
+      "key": "The server's own key, never shown, logged or sent to an app or the admin page. settings.missing says key when there is none.",
+      "settings": "GET /admin/support/ai -> SupportAiSettings; PUT /admin/support/ai { expectedRev, countries, model, limits } (another rev: 409 version_mismatch); POST /admin/support/ai/testers and POST /admin/support/ai/testers/remove { person, personId }: a rider or driver the AI answers also while his country is off. Only a Super admin, else 403 super_admin_only. Every change is in the audit log (support.ai_settings, support.ai_tester_add, support.ai_tester_remove). Defaults: every country off, no model, no limits, nobody on the list. Switching a country on while something is missing: 409 invalid_transition, reason ai_not_ready, details = what is missing (key, danger_words, model, limits). These settings are apart from SupportSettings.",
+      "limits": "Counted before the call is made; a call costs its highest possible price until its real one is known. answersPerTicket: the last one must be a full answer. answersPerPersonDay: the last 24 hours. usdPerDay, usdPerMonth: everybody together, UTC. pauseAfterErrors failed calls in a row: no call for pauseMinutes. The numbers wait for the owner.",
+      "apps": "Rider and driver: the name line, the two buttons, the answer call. Admin: the AI's part marked as AI in the conversation, why it was handed over, the settings page. Older apps: they see the texts as support's words and can write yes or no.",
+      "language": "The AI and the server's lines are in the language of his app, whatever language he writes in (owner 2026-12-25).",
+      "silence": "24 hours in talking or asked without a word from him: aiState solved, status resolved, without a person and without a line (owner 2026-12-25). Not a conversation with danger: staff were called to it.",
+      "down": "The person notices nothing when the AI does not work, so staff are told: one alert of the kind system_health in each country where the AI is on (only people on the test list: every country), key system_health:support_ai:{country}. At the first call when the key is missing or refused or there are no credits; when the money of the day or month is used up; when a setting is missing; else (too slow, an error) after pauseAfterErrors failed calls in a row. It ends by itself at the first good answer. The words wait for the owner.",
+      "beforeWriting": "GET /support/topics (rider / driver, also a paused rider) carries supportAi { answersFirst: true, name } when the AI answers first if this person writes now, so an app can show the AI's name and robot before the first message; name = words.name. The whole field is absent in every other case: the AI is off for this person or not ready, paused after errors, the money of the day or month is used up, or the person's own answers of 24 hours are used up; the answer never says which. A read only: it books nothing. It is a hint, SupportTicket.aiState decides after the first message. Two things it cannot know: a message that is too long, or a limit reached in between, goes to a person; and its country is that of the topics (supportDesk.topics), while a conversation about a ride has the ride's country.",
+      "doesNotWork": "Key missing or refused, no credits, an error, too slow, a broken answer, the money of the day or month used up, or the switch going off (handedReason error, slow, budget, switched_off): today's chat as if he had just written, also in the middle: no line (in danger the emergency line, see danger), no Yes / No, no aiState for him, the automatic message person_wrote when it is on, the staff list, the waiting time and the alert. New conversations get the AI again by themselves when it works.",
+      "oneConversation": "Everything stays in one ticket: his words, every answer of the AI, Yes / No, the hand-over, the joined line and the staff's answers, in order, in the person's view and the staff's, also after reopening and when no person ever came. Kept as long as every support conversation."
+    }
   },
   "alertDesk": {
     "note": "v0.18.15 (build-all A1, owner 2026-11-02 Q5 'Alerts = FULL FLOW': take — the others see who has it, pass on, snooze, mute types, quiet hours, done). The admin panel finds the alerts from the live data (its alert engine, admin settings + rules); the SERVER keeps who works on each alert, the history, the mutes, every admin's quiet hours and the shared alert settings and rules, so every admin sees the same state on live.",
@@ -10038,6 +10134,7 @@
         "POST /support/tickets",
         "GET /support/tickets/{ticketId}",
         "POST /support/tickets/{ticketId}/messages",
+        "POST /support/tickets/{ticketId}/solved",
         "POST /support/tickets/{ticketId}/feedback",
         "POST /push/devices",
         "POST /push/devices/unregister",
