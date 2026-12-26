@@ -148,13 +148,14 @@ describe("v0.18.144 live location", () => {
     // Exactly 100 m still goes; turning off always goes.
     clock.now = new Date(clock.now.getTime() + 10_000);
     expect((await share(tripId, rider, { sharing: true, lat: 59.3341, lng: 18.0632, accuracyM: 100 })).statusCode).toBe(200);
-    // v0.18.269 sendAge.noWidth: accuracy 0 is unknown, which is wide: passed on to nobody either.
+    // Accuracy 0 from today's rider app (it sends no age) goes to the driver exactly as on main (Fable 2, 26 Dec): only a
+    // point wider than 100 m is held back.
     clock.now = new Date(clock.now.getTime() + 10_000);
     expect((await share(tripId, rider, { sharing: true, lat: 59.3341, lng: 18.0632, accuracyM: 0 })).statusCode).toBe(200);
     // A stop always goes, even one that carries a wide number (L on #511).
     expect((await share(tripId, rider, { sharing: false, accuracyM: 500 })).statusCode).toBe(200);
     await wait(400);
-    expect(liveFrames(driverLive).map((f) => [f["sharing"], f["accuracyM"]])).toEqual([[true, 100], [false, undefined]]);
+    expect(liveFrames(driverLive).map((f) => [f["sharing"], f["accuracyM"]])).toEqual([[true, 100], [true, 0], [false, undefined]]);
     expect((await share(tripId, driver.headers, { sharing: true, lat: 59.3335, lng: 18.0655, accuracyM: 150 })).statusCode).toBe(200);
     await wait(400);
     expect(liveFrames(riderLive).map((f) => f["accuracyM"])).toEqual([150]);
