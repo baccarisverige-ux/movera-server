@@ -4,6 +4,7 @@ import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Admin, type Json, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
 import { creditWallet } from "../../src/riders/wallet.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * Payment audit finding 9. Owner 2026-12-15: "A refund of a ride paid with credit goes back to credit." The part of a
@@ -44,6 +45,7 @@ const CHOICES = ["wallet", "swish", "bank"];
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   await sim.driver(0, PLACES.nearSergels);
   owner = await sim.owner();

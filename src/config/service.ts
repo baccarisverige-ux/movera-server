@@ -37,6 +37,8 @@ import { cleaningFeeProblem, pricingProblems, sameCleaningFee } from "./pricingR
 import { cleaningClaimsProblem } from "../cleaning/settings.js";
 import { KEPT_KEYS, checkRemoveKeys, withKeptKeys } from "./keptKeys.js";
 import { refuseLongRide } from "./longRideNotBuilt.js";
+import { checkSuperSwitchesDraft, publishSuperSwitches, refuseSuperSwitchChange, SUPER_SWITCH_KEYS, superSwitchesRemoved, withLiveSuperSwitches, withoutSuperSwitches } from "./superSwitches.js";
+import type { SecondFactorProof } from "../admin/secondFactor.js";
 import { refuseAwayPush } from "./awayPushNotBuilt.js";
 import { refuseCleaningCharge } from "../cleaning/chargeNotReleased.js";
 import { checkPayRequestSetting } from "../drivers/payRequestSetting.js";
@@ -293,6 +295,11 @@ async function liveVersion(ex: Executor, doc: ConfigDoc, zoneId: string): Promis
   return row?.version ?? 0;
 }
 
+/** The scope's own live document (never its standard's), read inside the caller's lock; null = none. */
+async function ownLive(ex: Executor, doc: ConfigDoc, zoneId: string): Promise<unknown> {
+  return (await ex.selectFrom("config_live").select("document").where("doc", "=", doc).where("zone_id", "=", zoneId).executeTakeFirst())?.document ?? null;
+}
+
 const scopeFields = (zoneId: string): { zoneId: string } | { country: string } => {
   const country = countryOfKey(zoneId);
   return country === null ? { zoneId } : { country };
@@ -316,7 +323,8 @@ export async function getDraft(db: Executor, doc: ConfigDoc, zoneId: string): Pr
     return { doc, ...scopeFields(zoneId), ...usesStandard, version: 1, liveVersion: live.version, document: live.document, updatedAt: live.published_at.toISOString(), ...(live.published_by ? { updatedBy: live.published_by } : {}) };
   }
   if (standard !== undefined) {
-    const document: Doc = RULES_DOCS.includes(doc) ? { ...(standard.document as Doc) } : { ...(standard.document as Doc), zoneId };
+    // v0.18.300 (contract.json#bankPayouts.copiedDocuments): the zone's first own document never starts with its switches.
+    const document: Doc = withoutSuperSwitches(doc, RULES_DOCS.includes(doc) ? { ...(standard.document as Doc) } : { ...(standard.document as Doc), zoneId });
     delete document["usesStandard"];
     return { doc, zoneId, usesStandard: true, version: 1, liveVersion: 0, document, updatedAt: standard.published_at.toISOString(), ...(standard.published_by ? { updatedBy: standard.published_by } : {}) };
   }
@@ -337,7 +345,7 @@ async function lockDraftVersion(trx: Trx, doc: ConfigDoc, zoneId: string): Promi
 }
 
 /** PUT /admin/config/{doc}: replace the draft, inside the caller's transaction. */
-export async function putDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: string; expectedVersion: number; document: unknown; adminId: string; removeKeys?: readonly string[]; role?: string }, now: Date): Promise<ConfigDraftView> {
+export async function putDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: string; expectedVersion: number; document: unknown; adminId: string; removeKeys?: readonly string[]; role?: string; restore?: boolean }, now: Date): Promise<ConfigDraftView> {
   checkRemoveKeys(input.doc, input.removeKeys ?? []);
   // v0.18.222 (contract.json#pickupLock.adminRead): pickupLock.source is served only; a save that carries it has it
   // dropped before anything is checked or stored (never refused for it, never stored). Only meters is stored.
@@ -361,6 +369,8 @@ export async function putDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: string
     const projection = await getDraft(trx, input.doc, input.zoneId).catch(() => undefined);
     throw new ApiError("version_mismatch", "The settings changed since you last saw them.", projection === undefined ? {} : { projection });
   }
+  // v0.18.300 (contract.json#bankPayouts.kept): a switch named in removeKeys is off, or gone when nothing is live.
+  if (input.removeKeys?.some((key) => SUPER_SWITCH_KEYS.includes(key))) input = { ...input, document: superSwitchesRemoved(input.doc, input.document, input.removeKeys, await ownLive(trx, input.doc, input.zoneId)) };
   // v0.18.123 SF-F1-3 (owner Q-SCS-1 "Keep values, save rest (Rec.)", contract.json#configDocs.keptKeys): a kept key the
   // stored document has and the sent one leaves out is put back (unless removeKeys names it); the rest is saved as sent.
   const { document: whole, kept } = withKeptKeys(input.doc, current.document, input.document, input.removeKeys ?? []);
@@ -371,6 +381,9 @@ export async function putDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: string
   refuseLongRide(input.doc, input.document); // Job 21 takes this out.
   refuseAwayPush(input.doc, input.document); // The build of chat.awayPush takes this out.
   refuseCleaningCharge(input.doc, input.document); // The release of the cleaning fee's payout part takes this out.
+  // v0.18.300 (contract.json#bankPayouts.draftSave): only a Super admin saves another value of the switch. A restore is
+  // checked against the live value (restoreVersion) and puts that one in the draft.
+  if (input.restore !== true) checkSuperSwitchesDraft(input.doc, current.document, input.document, input.role, zone.kind === "standard");
   // v0.18.157 (contract.json#smsSignIn.otherCountries.setting): only a super admin changes the other-countries switch
   // or limit (a save that leaves it as stored, or out, is fine for every admin with settings.edit).
   // Fails closed: a save without a role (Restore, the seed) may not change it either; Restore keeps it (KEPT_ON_RESTORE).
@@ -424,7 +437,7 @@ async function notifyPublished(trx: Trx, doc: ConfigDoc, key: string, version: n
  * a zone's first own document continues above its country standard's version), history row, and a
  * config_published notification sent on commit. v0.8.0: never waits for a second admin.
  */
-export async function publishDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: string; expectedVersion: number; note?: string | undefined; publishedBy: string; approvedBy: string | null; restoredFrom?: number }, now: Date): Promise<Publication> {
+export async function publishDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: string; expectedVersion: number; note?: string | undefined; publishedBy: string; approvedBy: string | null; restoredFrom?: number; role?: string; proof?: SecondFactorProof }, now: Date): Promise<Publication> {
   const zone = await getScope(trx, input.zoneId);
   const current = await lockDraftVersion(trx, input.doc, input.zoneId);
   if (current.version !== input.expectedVersion) {
@@ -434,7 +447,11 @@ export async function publishDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: st
   const standardVersion = zone.kind === "standard" ? 0 : await liveVersion(trx, input.doc, standardKey(zone.country));
   const version = Math.max(await liveVersion(trx, input.doc, input.zoneId), standardVersion) + 1;
   const publishedAt = now.toISOString();
-  const document: Doc = { ...(current.document as Doc), version, publishedAt };
+  // v0.18.300 (contract.json#bankPayouts): a draft without the switch keeps the live value; another value goes live only
+  // from a Super admin with a reason and a fresh code. Checked first: a refusal publishes nothing.
+  const liveBefore = await ownLive(trx, input.doc, input.zoneId);
+  const document: Doc = { ...withLiveSuperSwitches(input.doc, current.document as Doc, liveBefore), version, publishedAt };
+  await publishSuperSwitches(trx, input.doc, liveBefore, document, { zoneId: input.zoneId, standard: zone.kind === "standard", adminId: input.publishedBy, role: input.role, note: input.note, proof: input.proof }, now);
   delete document["usesStandard"];
   checkDocument(input.doc, zone, document);
   refuseLongRide(input.doc, document); // Job 21 takes this out.
@@ -624,7 +641,7 @@ const CANCEL_AFTER_ARRIVED_DEFAULT = (contract as unknown as { configDefaults: {
  * history keeps every version); the standard is re-stamped above the zone's last own version so the zone's apps
  * never see a lower number, and every zone using it is told.
  */
-export async function useStandard(trx: Trx, input: { doc: ConfigDoc; zoneId: string; expectedVersion: number; adminId: string }, now: Date): Promise<Publication> {
+export async function useStandard(trx: Trx, input: { doc: ConfigDoc; zoneId: string; expectedVersion: number; adminId: string; role?: string }, now: Date): Promise<Publication> {
   const zone = await getZone(trx, input.zoneId);
   const key = standardKey(zone.country);
   const current = await lockDraftVersion(trx, input.doc, input.zoneId);
@@ -634,6 +651,8 @@ export async function useStandard(trx: Trx, input: { doc: ConfigDoc; zoneId: str
   if (current.version !== input.expectedVersion) throw new ApiError("version_mismatch", "The settings changed since you last saw them.", { reason: "draft_changed" });
   const standard = await trx.selectFrom("config_live").select(["version", "document"]).where("doc", "=", input.doc).where("zone_id", "=", key).executeTakeFirst();
   if (standard === undefined) throw new ApiError("conflict", "No standard is published for this country.", { reason: "standard_not_published" });
+  // v0.18.272 (contract.json#bankPayouts.whoMayChange): without its own document the zone is off.
+  refuseSuperSwitchChange(input.doc, await ownLive(trx, input.doc, input.zoneId), null, input.role, false);
   await trx.deleteFrom("config_live").where("doc", "=", input.doc).where("zone_id", "=", input.zoneId).execute();
   await trx.deleteFrom("config_drafts").where("doc", "=", input.doc).where("zone_id", "=", input.zoneId).execute();
   const version = Math.max(standard.version, own.version) + 1;
@@ -681,7 +700,8 @@ async function rewriteAppDocs(trx: Trx, keys: string[], change: (doc: ConfigDoc,
       // A zone's own pricing and the country's standard app document: the zone's apps must show the zone's prices,
       // so the zone takes the standard as its own document with the new values (it no longer uses the standard).
       const adopted = own === undefined && by.adoptStandard === true && zone.kind !== "standard" ? await liveDocument<Doc>(trx, doc, key) : null;
-      const live = own ?? (adopted === null ? undefined : { version: adopted.version, document: adopted.document });
+      // v0.18.300 (contract.json#bankPayouts.copiedDocuments): the standard's bank payouts switch is never copied into a zone.
+      const live = own ?? (adopted === null ? undefined : { version: adopted.version, document: withoutSuperSwitches(doc, adopted.document) });
       if (live === undefined) continue;
       const current = live.document as Doc;
       const synced = change(doc, current);
@@ -752,6 +772,9 @@ export const KEPT_ON_RESTORE: Partial<Record<ConfigDoc, readonly string[]>> = {
   country_rules: ["payoutMode", "payoutSchedule", "maxRiderDebt", "driverOwesLimit", "calls.adminCallRoles", "calls.phoneProvider", "driverPayRequest", "riderFeeStripe", "smsSignInOtherCountries", "mapCars"],
   // v0.18.157 (pricingHistory.restoreKeeps): the SMS sign-in for other countries stays too (super admins only change it).
   // v0.18.136 (pricingHistory.restoreKeeps): the Stripe rider fee switch stays too.
+  // v0.18.300 (contract.json#bankPayouts.kept): the bank payouts switch stays as it is live (another value is refused before).
+  // v0.18.281 (contract.json#driverBankDetails.modeSwitch): so does the way drivers give their bank.
+  driver_app_config: SUPER_SWITCH_KEYS,
 };
 
 /**
@@ -811,13 +834,18 @@ export async function restoreVersion(trx: Trx, input: { doc: ConfigDoc; zoneId: 
   if (input.version === live) throw new ApiError("invalid_transition", "That version is already live.", { reason: "already_live" });
   const old = await trx.selectFrom("config_history").select("document").where("doc", "=", input.doc).where("zone_id", "=", input.zoneId).where("version", "=", input.version).executeTakeFirst();
   if (old === undefined) throw new ApiError("not_found", "That version is not in the history.", { reason: "version_not_found" });
-  const { document, removed } = keepOnRestore(input.doc, old.document as Record<string, unknown>, await trx.selectFrom("config_live").select("document").where("doc", "=", input.doc).where("zone_id", "=", input.zoneId).executeTakeFirst());
+  const liveNow = await trx.selectFrom("config_live").select("document").where("doc", "=", input.doc).where("zone_id", "=", input.zoneId).executeTakeFirst();
+  // v0.18.272 / v0.18.300 (contract.json#bankPayouts): a version with another value than the live one is not restored.
+  if (input.doc === "driver_app_config" && isObject(old.document) && SUPER_SWITCH_KEYS.some((key) => key in (old.document as Doc))) {
+    refuseSuperSwitchChange(input.doc, liveNow?.document, old.document, (await trx.selectFrom("admins").select("role").where("admin_id", "=", input.by).executeTakeFirst())?.role, countryOfKey(input.zoneId) !== null);
+  }
+  const { document, removed } = keepOnRestore(input.doc, old.document as Record<string, unknown>, liveNow);
   // v0.18.123 kept keys: a payout / debt key Restore removes (live lacks it) is named in removeKeys, else putDraft would
   // copy it back from the unpublished draft (Q-SCS-2: Restore keeps the payout / debt settings as they are live now).
   const kept = KEPT_KEYS[input.doc] ?? [];
   const removedKept = [...removed.filter((key) => kept.includes(key)), ...restoredAbsent(input.doc, old.document)];
   const draft = await trx.selectFrom("config_drafts").select("version").where("doc", "=", input.doc).where("zone_id", "=", input.zoneId).executeTakeFirst();
-  const saved = await putDraft(trx, { doc: input.doc, zoneId: input.zoneId, expectedVersion: draft?.version ?? 1, document, adminId: input.by, ...(removedKept.length > 0 ? { removeKeys: removedKept } : {}) }, now);
+  const saved = await putDraft(trx, { doc: input.doc, zoneId: input.zoneId, expectedVersion: draft?.version ?? 1, document, adminId: input.by, restore: true, ...(removedKept.length > 0 ? { removeKeys: removedKept } : {}) }, now);
   return publishDraft(trx, { doc: input.doc, zoneId: input.zoneId, expectedVersion: saved.version, note: input.note ?? `Restore version ${input.version}`, publishedBy: input.by, approvedBy: null, restoredFrom: input.version }, now);
 }
 

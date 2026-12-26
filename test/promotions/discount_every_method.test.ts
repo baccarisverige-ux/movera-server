@@ -12,6 +12,7 @@ import { weekCreditUsed } from "../../src/finance/moveraCredit.js";
 import contract from "../../contracts/contract.json" with { type: "json" };
 import { drive, fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Res, type Rider } from "../e2e/harness.js";
 import { cardFake } from "../payments/cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * Plan job 3 (contract 0.18.247, Fable 1's rules R1 to R16): the promotion's discount works with every payment method, from
@@ -86,6 +87,7 @@ const budget = (minorLeft: number) => sql`UPDATE promotions SET budget_minor = p
 beforeAll(async () => {
   osrm = await fakeOsrm({ distance: 8000, duration: 1080 });
   sim = await Sim.start({ osrmUrl: osrm.url, stripe: F.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   driver = await sim.driver(1, PLACES.nearSergels);
   owner = await sim.owner();

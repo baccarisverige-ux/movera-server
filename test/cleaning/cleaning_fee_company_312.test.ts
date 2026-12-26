@@ -8,6 +8,7 @@ import { setCardStripe } from "../../src/payments/rideCard.js";
 import { bookAndAccept, drive, newKey, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 import { cardFake } from "../payments/cardFake.js";
 import { insertTrip } from "../support/seed.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * Owner decision 312 (2026-12-23): a company member's PAID cleaning fee goes to the COMPANY, the way all his money goes;
@@ -110,6 +111,7 @@ async function payoutByHand(d: Driver): Promise<string> {
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   boss = await sim.driver(0, PLACES.nearSergels);
   member = await sim.driver(1, PLACES.nearSergels);

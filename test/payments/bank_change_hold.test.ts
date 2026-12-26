@@ -8,6 +8,7 @@ import { setCardStripe } from "../../src/payments/rideCard.js";
 import { stripeSignatureHeader } from "../../src/payments/stripe.js";
 import { PLACES, Sim, type Admin, type Driver } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * Fable fix plan step 12, owner Q4 2026-12-16 (contract.json#payoutHold.bankChange, v0.18.226): a real change of the
@@ -60,6 +61,7 @@ const changeBank = (d: Driver = driver, fp = "fp_new", last4 = "2222") => connec
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api, env: { STRIPE_CONNECT_WEBHOOK_SECRET: CONNECT } });
+  await bankPayoutsOnEverywhere(sim.database.db);
   driver = await sim.driver(0, PLACES.nearSergels);
   other = await sim.driver(1, PLACES.nearSergels);
   owner = await sim.owner();

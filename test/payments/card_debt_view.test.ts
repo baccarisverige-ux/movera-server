@@ -10,6 +10,7 @@ import { chargeRiderFee } from "../../src/trips/ride/money.js";
 import { drive, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 import { insertTrip } from "../support/seed.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * v0.18.228 (contract.json#debtWallet, P3 step 3): a card debt is shown as a negative Movera wallet balance (apps whose
@@ -96,6 +97,7 @@ function shape(x: unknown): unknown {
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   driver = await sim.driver(0, PLACES.nearSergels);
   owner = await sim.owner();

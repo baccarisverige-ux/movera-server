@@ -7,6 +7,7 @@ import { STRIPE_MINIMUM_MINOR, StripeRefused, chargeable } from "../../src/payme
 import { Sim, type Admin, type Json, type Rider } from "../e2e/harness.js";
 import { insertRider, insertTrip } from "../support/seed.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * Plan job 7: Stripe refuses a charge under 3.00 SEK / 0.50 EUR. Before, a rest of 0.20 kr (fee 65.00, hold 64.80) became a
@@ -36,6 +37,7 @@ async function ended(due: number, hold: number): Promise<string> {
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   owner = await sim.owner();
   await db().insertInto("rider_cards").values({ payment_method_id: pm(), rider_id: rider.id, brand: "visa", last4: "4242", created_at: sim.clock.now, removed_at: null, consent_at: sim.clock.now }).execute();

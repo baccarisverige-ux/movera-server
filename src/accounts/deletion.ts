@@ -6,6 +6,7 @@ import type { Executor, Trx } from "../db/db.js";
 import { ApiError } from "../http/errors.js";
 import { TERMINAL, type TripStatus } from "../rules/transitions.js";
 import { owedByDriver } from "../drivers/owes.js";
+import { BANK_DETAILS_ERASE_SQL } from "../drivers/bankDetailsStore.js";
 import { BANK_ERASE_SQL } from "../payments/bankChange.js";
 import { COUNTRY_CURRENCY } from "../drivers/onboardingRules.js";
 import { outstandingByCurrency } from "../riders/service.js";
@@ -304,6 +305,8 @@ async function eraseOne(trx: Trx, a: Due, now: Date): Promise<Record<string, num
     await run("documents", sql`DELETE FROM documents WHERE driver_id = ${a.id}`);
     // v0.18.226 (contract.json#payoutHold.bankChange.storage): bank fingerprints go; notice addresses and texts blanked.
     for (const [name, q] of BANK_ERASE_SQL(a.id)) await run(name, q);
+    // v0.18.281 (contract.json#driverBankDetails.erase): the typed bank, its history and the old contacts.
+    for (const [name, q] of BANK_DETAILS_ERASE_SQL(a.id)) await run(name, q);
     // v0.18.226 (contract.json#documentNumbers.erase): a one-person company loses its licence number and its history numbers.
     await eraseFleetDocumentNumbers(trx, a.id);
     // Supervisor MUST: his own cars (no fleet) are anonymised in place, so trips keep their vehicle_id but the plate is

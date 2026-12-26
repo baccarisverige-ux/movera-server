@@ -7,6 +7,7 @@ import { creditWallet, walletBalance } from "../../src/riders/wallet.js";
 import { createTrip } from "../../src/trips/service.js";
 import { drive, fakeOsrm, PLACES, Sim, type Admin, type Json, type Res, type Rider } from "../e2e/harness.js";
 import { cardFake } from "../payments/cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * Plan job 3 (B12b), through the HTTP API with the Stripe fake: a booking whose discount cannot be given (an older app, or a
@@ -41,6 +42,7 @@ const book = (quote: Json, method: string, version = "0.18.246"): Promise<Res> =
 beforeAll(async () => {
   osrm = await fakeOsrm({ distance: 8000, duration: 1080 });
   sim = await Sim.start({ osrmUrl: osrm.url, stripe: F.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   owner = await sim.owner();
   await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, paymentMethods: ["cash", "card", "apple_pay"], cardPayments: { on: true, holdPercent: 20 } }));

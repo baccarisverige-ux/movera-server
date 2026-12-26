@@ -5,6 +5,7 @@ import { setCardStripe } from "../../src/payments/rideCard.js";
 import { parsePayoutSchedule, stripeSignatureHeader } from "../../src/payments/stripe.js";
 import { PLACES, Sim, type Admin, type Driver } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * Fable step 2b (contract.json#payoutHold.bankChange.stripePayouts, v0.18.226): our pause stops Movera's transfers, but
@@ -41,6 +42,7 @@ const alerts = () => db().selectFrom("card_alerts").select(["alert_key", "solved
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api, env: { STRIPE_CONNECT_WEBHOOK_SECRET: CONNECT } });
+  await bankPayoutsOnEverywhere(sim.database.db);
   driver = await sim.driver(0, PLACES.nearSergels);
   owner = await sim.owner();
 });

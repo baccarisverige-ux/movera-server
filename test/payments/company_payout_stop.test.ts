@@ -8,6 +8,7 @@ import { releaseHeldShares, transferRun } from "../../src/payments/connect.js";
 import { setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Admin, type Driver } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * Company money plan, step 1 (the safe stop; owner 2026-10-29 "We just send payout to owner fleet"): no card transfer, no
@@ -64,6 +65,7 @@ const companyOwner = (d: Driver) => db().updateTable("fleets").set({ owner_drive
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   boss = await sim.driver(0, PLACES.nearSergels);
   member = await sim.driver(1, PLACES.nearSergels);
   admin = await sim.owner();

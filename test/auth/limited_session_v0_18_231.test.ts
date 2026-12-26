@@ -7,7 +7,7 @@ import type { ProviderVerifier } from "../../src/auth/provider.js";
 import { TEST_CODE } from "../../src/auth/service.js";
 import { contract } from "../../src/contract/contract.js";
 import { bookAndAccept, drive, fakeOsrm, newKey, PLACES, Sim, until, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
-import { contractOps, serverRoutes } from "../e2e/routeMatrix.js";
+import { BANK_DETAILS_OPS, contractOps, serverRoutes } from "../e2e/routeMatrix.js";
 
 /**
  * Contract v0.18.231 (contract.json#riderModeration.limitedSession): a blocked rider may write to support inside the app
@@ -172,7 +172,7 @@ describe("the server decides, on every request", () => {
   it("the closed list: every other rider route of the server is refused before it reads anything", async () => {
     // Read from the server and the contract, so a new route is refused until the contract opens it.
     // Contract 0.18.318 (contract.json#zones.ownNames): an admin call the contract copy does not list yet; remove it with the copy.
-    const ops = contractOps({ "GET /admin/zones/names": { actors: ["admin"] } });
+    const ops = contractOps({ ...BANK_DETAILS_OPS, "GET /admin/zones/names": { actors: ["admin"] } });
     const open = new Set([...RULES.open, ...RULES.runningRide.open.filter((r) => !r.includes("{"))].map((r) => r.replace(/\{(\w+)\}/g, ":$1")));
     await rider.get("/rider/profile"); // a token older than 15 minutes is refreshed first, like the app
     await moderate("banned");

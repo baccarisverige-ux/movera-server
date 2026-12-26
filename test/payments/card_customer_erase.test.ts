@@ -5,6 +5,7 @@ import { StripeRefused } from "../../src/payments/stripe.js";
 import { Sim, type Admin, type Rider } from "../e2e/harness.js";
 import { insertRider, insertTrip } from "../support/seed.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * Fable research M6 (2026-12-15, plan step 11, GDPR): erasing a rider's account now also deletes her Stripe customer
@@ -37,6 +38,7 @@ const customerRow = (riderId: string) => db().selectFrom("rider_stripe_customers
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   owner = await sim.owner();
   await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, paymentMethods: ["cash", "card"], cardPayments: { on: true, holdPercent: 20 } }));
   await eraseOn();

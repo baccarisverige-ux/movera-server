@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { drive, fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * L-HALF-LINE-WAITING repair (1): a much cheaper route keeps its "never below half" line (contract.json#onTrip.routeChange.price)
@@ -61,6 +62,7 @@ const TODAY: Record<string, Numbers> = {
 beforeEach(async () => {
   osrm = await fakeOsrm(LONG);
   sim = await Sim.start({ osrmUrl: osrm.url, stripe: F.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   F.reset();
   rider = await sim.rider(0);
   driver = await sim.driver(1, PLACES.nearSergels);
@@ -206,6 +208,7 @@ describe("the half line goes when the route is long again (K, 2026-12-22)", () =
     await osrm.close();
     osrm = await fakeOsrm(LONG);
     sim = await Sim.start({ osrmUrl: osrm.url, stripe: F.api });
+    await bankPayoutsOnEverywhere(sim.database.db);
     rider = await sim.rider(0);
     driver = await sim.driver(1, PLACES.nearSergels);
     owner = await sim.owner();
@@ -273,6 +276,7 @@ describe("F18: a change back to a longer route takes the old half line off (K, c
     await osrm.close();
     osrm = await fakeOsrm(LONG);
     sim = await Sim.start({ osrmUrl: osrm.url, stripe: F.api });
+    await bankPayoutsOnEverywhere(sim.database.db);
     F.reset();
     rider = await sim.rider(0);
     driver = await sim.driver(1, PLACES.nearSergels);

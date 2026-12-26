@@ -5,6 +5,7 @@ import { CONTRACTS_DIR } from "../../src/contract/contract.js";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Admin, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * v0.18.228 (contract.json#debtWallet, P3 step 2: ledger + end of ride). W1: above the hold ONE off-session charge of
@@ -39,6 +40,7 @@ const charges = () => fake.ops("charge").map((c) => ({ amountMinor: c["amountMin
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   await sim.driver(0, PLACES.nearSergels);
   owner = await sim.owner();

@@ -4,6 +4,7 @@ import { cardSweep, recordCardHold, renewHold, setCardStripe } from "../../src/p
 import { setWalletAgreementRequired, walletOffSessionAllowed, WALLET_AGREEMENT } from "../../src/payments/walletAgreement.js";
 import { PLACES, Sim, type Admin, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * P1 step 6 (Fable fix plan 6, owner Q2 2026-12-16; contract v0.18.226 cardPayments.walletAgreement): a wallet ride needs
@@ -34,6 +35,7 @@ const holds = () => fake.ops("hold").length;
 beforeAll(async () => {
   setWalletAgreementRequired(true);
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   await sim.driver(0, PLACES.nearSergels);
   owner = await sim.owner();

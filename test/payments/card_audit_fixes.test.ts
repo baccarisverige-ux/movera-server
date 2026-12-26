@@ -6,6 +6,7 @@ import { drive, PLACES, Sim, type Admin, type Driver, type Json, type Rider } fr
 import { STRIPE_MINIMUM_MINOR, StripeRefused } from "../../src/payments/stripe.js";
 import { insertTrip } from "../support/seed.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * The payment audit of 2026-12-22 (Rules proofs payment-audit: report.md findings 1, 6, 7, 10; Fable 1's answer): the card
@@ -71,6 +72,7 @@ const debts = (tripId: string) => db().selectFrom("rider_card_debts").select(["a
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   driver = await sim.driver(0, PLACES.nearSergels);
   owner = await sim.owner();

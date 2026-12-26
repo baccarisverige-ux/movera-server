@@ -4,6 +4,7 @@ import { sendQueuedRefunds } from "../../src/payments/cardRefund.js";
 import { StripeRefused } from "../../src/payments/stripe.js";
 import { PLACES, Sim, type Admin, type Json, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * Plan job 13, server part: the rider's app is told what really happened to a card refund (RiderRefund.cardRefund), from
@@ -47,6 +48,7 @@ const CHOICES = ["wallet", "swish", "bank"];
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   await sim.driver(0, PLACES.nearSergels);
   owner = await sim.owner();

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ADMIN_ROLES, permissionsOf, type AdminRole } from "../../src/admin/permissions.js";
 import { newId } from "../../src/ids.js";
 import { bookAndAccept, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "./harness.js";
-import { contractOps as contractOpsOf, serverRoutes, type Op } from "./routeMatrix.js";
+import { BANK_DETAILS_OPS, contractOps as contractOpsOf, serverRoutes, type Op } from "./routeMatrix.js";
 
 /**
  * Audit Phase 4: the route-by-route authorization matrix. Every route the server really registers (read from
@@ -39,6 +39,7 @@ const EXTRA: Record<string, Op> = {
   "GET /rider/payment-defaults": { actors: ["rider"] },
   "PUT /rider/payment-defaults": { actors: ["rider"] },
   "GET /admin/riders/:riderId/payment-defaults": { actors: ["admin"], permission: "riders.read" },
+  ...BANK_DETAILS_OPS,
 };
 const contractOps = () => contractOpsOf(EXTRA);
 

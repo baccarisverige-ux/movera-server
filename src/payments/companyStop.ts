@@ -2,6 +2,7 @@ import { sql, type RawBuilder } from "kysely";
 import { audit } from "../admin/audit.js";
 import type { Db, Executor, Trx } from "../db/db.js";
 import { ApiError } from "../http/errors.js";
+import { cardJobPaysPayout } from "../config/bankDetailsMode.js";
 import { CARD_JOB_LOCK, recordOp, solveRefusedAlert, withRunLock } from "./cardOps.js";
 import "./cardSchema.js";
 import type { StripeCardApi } from "./stripe.js";
@@ -72,10 +73,6 @@ export const leftStayMoneySql = (driverId: RawBuilder<unknown>) => sql<boolean>`
 
 /** SQL: nothing of the payout `payoutId` may be sent to the driver: the company's now (companyPayoutSql) or of a company they left. */
 export const companySendStopSql = (payoutId: RawBuilder<unknown>) => sql<boolean>`(${companyPayoutSql(payoutId)} OR ${leftCompanyPayoutSql(payoutId)})`;
-
-export async function isCompanySendStopped(ex: Executor, payoutId: string): Promise<boolean> {
-  return (await sql<{ stop: boolean }>`SELECT ${companySendStopSql(sql`${payoutId}`)} AS stop`.execute(ex)).rows[0]!.stop;
-}
 
 export async function isCompanyPayout(ex: Executor, payoutId: string): Promise<boolean> {
   return (await sql<{ company: boolean }>`SELECT ${companyPayoutSql(sql`${payoutId}`)} AS company`.execute(ex)).rows[0]!.company;
@@ -296,14 +293,15 @@ export async function payoutPauseView(ex: Executor, driverId: string): Promise<{
 
 /**
  * Before "Mark as paid" (admin/payouts.ts), with no transaction open: Stripe is asked, at every such click, whether it has a
- * transfer for this payout, when its claim was refused, or waits and the company was paid outside. Under the card job's own
+ * transfer for this payout, when its claim was refused, or waits and the card job sends
+ * nothing for it (a company was left, or bank payouts are off for it). Under the card job's own
  * lock, so nothing is sent meanwhile. Found: it is recorded and the payout is refused as sent. Not there: the claim may be
  * closed. No answer: the claim keeps no answer and the payout is refused.
  */
 export async function askBeforePaidByHand(db: Db, card: StripeCardApi | null, payoutId: string, now: Date): Promise<void> {
   const key = `card_payout:${payoutId}`;
   const row = await db.selectFrom("payouts as p").innerJoin("card_ops as o", (j) => j.on("o.op_key", "=", key)).select(["p.driver_id", "o.refusals"]).where("p.payout_id", "=", payoutId).where("p.status", "=", "pending").where("o.status", "=", "pending").executeTakeFirst();
-  if (!row || (!row.refusals && (await leftCompaniesOf(db, row.driver_id)).length === 0)) return;
+  if (!row || (!row.refusals && (await leftCompaniesOf(db, row.driver_id)).length === 0 && (await cardJobPaysPayout(db, payoutId)))) return;
   const asked = await withRunLock(db, CARD_JOB_LOCK, async () => {
     await forgetNotSent(db, key);
     if (card) await sentBefore(db, card, key, now).catch(() => null);

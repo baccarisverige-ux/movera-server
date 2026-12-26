@@ -156,6 +156,22 @@ export async function externalAccountEvent(trx: Trx, event: { id: string; type: 
   return String(hold.hold_id);
 }
 
+/**
+ * v0.18.281 (contract.json#driverBankDetails.hold): a bank typed in the app is a second source of the same pause: the same
+ * hours, notices and Release early. It says nothing about a Stripe account, so Stripe's own payouts are left alone.
+ */
+export async function startTypedBankHold(trx: Trx, driverId: string, bank: { historyId: string; currency: string; oldLast4: string | null; newLast4: string; bankName: string | null }, now: Date): Promise<void> {
+  const { hours } = await bankHoldHours(trx);
+  if (hours <= 0) return;
+  const until = new Date(now.getTime() + hours * HOUR);
+  const hold = await trx
+    .insertInto("driver_bank_holds")
+    .values({ driver_id: driverId, since: now, until, event_id: `typed:${bank.historyId}`, currency: bank.currency, old_last4: bank.oldLast4, new_last4: bank.newLast4, bank_name: bank.bankName })
+    .returning("hold_id")
+    .executeTakeFirstOrThrow();
+  await queueBankNotices(trx, driverId, String(hold.hold_id), bank.newLast4, until, now);
+}
+
 /** account.updated turned the account active: its default external accounts are the baseline (no pause). */
 export async function baselineFromAccount(trx: Trx, object: Record<string, unknown>, now: Date): Promise<void> {
   const accountId = typeof object["id"] === "string" ? object["id"] : "";

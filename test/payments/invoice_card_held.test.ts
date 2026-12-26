@@ -4,6 +4,7 @@ import { writeSellerSnapshot } from "../../src/finance/invoices.js";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * L-INVOICE-FIRST-MINUTE: an invoice is made once and never changed, so it is not made while the card job still has to
@@ -51,6 +52,7 @@ async function payment(id: string): Promise<Json> {
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   driver = await sim.driver(0, PLACES.nearSergels);
   owner = await sim.owner();

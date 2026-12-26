@@ -1,3 +1,4 @@
+import { noteContactChange } from "../drivers/contactChanges.js";
 import { sessionsRevoked } from "./sessionCache.js";
 import { revokeKeptBiometricOnChange } from "./biometric.js";
 import { createHash, randomInt, timingSafeEqual } from "node:crypto";
@@ -46,7 +47,7 @@ const table = (actor: Who["actor"]) => (actor === "rider" ? "riders" : "drivers"
 const idCol = (actor: Who["actor"]) => (actor === "rider" ? "rider_id" : "driver_id");
 const hourAgo = (now: Date) => new Date(now.getTime() - 3_600_000);
 
-async function recentSignIn(ex: Executor, who: Who, now: Date): Promise<void> {
+export async function recentSignIn(ex: Executor, who: Who, now: Date): Promise<void> {
   const session = await ex.selectFrom("auth_sessions").select("created_at").where("session_id", "=", who.sessionId).executeTakeFirst();
   if (!session || now.getTime() - session.created_at.getTime() > RECENT_SIGN_IN_MS) {
     throw new ApiError("forbidden", "Sign in again on this phone, then change it within 10 minutes.", { reason: "reauth_required" });
@@ -317,6 +318,8 @@ const TEXT = {
 
 /** The notice to the OLD number / address (pending until a provider sends it), the in-app notice, other sessions end. */
 async function afterChange(trx: Trx, who: Who, what: "phone" | "email", old: string | null, now: Date) {
+  // v0.18.281 (contract.json#driverBankDetails.recentContactChange): no typed bank for 72 hours after it.
+  if (who.actor === "driver") await noteContactChange(trx, who.subjectId, what, old, now);
   const row = await trx.selectFrom(table(who.actor) as "drivers").select("language").where(idCol(who.actor) as "driver_id", "=", who.subjectId).executeTakeFirst();
   const l = row?.language === "sv" || row?.language === "fr" ? row.language : "en";
   if (old) await trx.insertInto("outbound_notices").values({ channel: what === "phone" ? "sms" : "email", to_address: old, kind: `${what}_changed`, language: l, status: "pending_provider", created_at: now, actor: who.actor, subject_id: who.subjectId }).execute();

@@ -23,6 +23,7 @@ import { runIdempotent } from "../http/idempotency.js";
 import { parseBody } from "../http/validate.js";
 import { draftForPreview, previewRoutes } from "./preview.js";
 import { scopeKey } from "./scope.js";
+import { withSecondFactorFailures } from "../admin/secondFactor.js";
 import { decideApproval, listApprovals } from "../admin/approvals.js";
 import { sendApprovedFeeRefunds } from "../admin/secondApproval.js";
 import { withShareTrip } from "./shareTrip.js";
@@ -37,6 +38,7 @@ import { withBusyLabel } from "./busyLabel.js";
 import { attachOfferFeed, offerHead } from "../dispatch/offerFeed.js";
 import { COUNTRY_ONLY_DOCS, CONFIG_DOCS, EDIT_PERMISSION, PUBLISH_PERMISSION, countryOfKey, getDraft, getZone, liveDocument, publishDraft, putDraft, useStandard, withLivePricing } from "./service.js";
 import { servedPickupLock } from "../quotes/pickupLock.js";
+import { withBankDetailsMode } from "./bankDetailsMode.js";
 import { contractAtLeast } from "../drivers/reminders.js";
 import { APP_METHODS_SINCE, appPaymentMethodsStatus } from "../payments/appMethods.js";
 
@@ -57,7 +59,8 @@ const OptionalZoneQuery = z.object({ zoneId: ZONE_ID.optional() });
 const AppDocQuery = z.object({ zoneId: ZONE_ID.optional(), draft: z.enum(["0", "1"]).optional() });
 // v0.18.123 (configDocs.keptKeys.removeKeys): optional dotted paths of kept keys to really remove.
 const PutBody = z.object({ expectedVersion: z.number().int().min(1), ...Scope, document: z.unknown(), removeKeys: z.array(z.string().max(100)).max(20).optional() });
-const PublishBody = z.object({ expectedVersion: z.number().int().min(1), ...Scope, note: z.string().max(1000).optional() });
+// v0.18.300 (contract.json#bankPayouts.changeAtPublish): the fresh code of a publish that changes a zone's bank payouts switch.
+const PublishBody = z.object({ expectedVersion: z.number().int().min(1), ...Scope, note: z.string().max(1000).optional(), totpCode: z.string().regex(/^[0-9]{6}$/).optional(), recoveryCode: z.string().min(10).max(20).optional() });
 const UseStandardBody = z.object({ expectedVersion: z.number().int().min(1), zoneId: ZONE_ID });
 const ApprovalParam = z.object({ approvalId: ZONE_ID });
 const DecisionBody = z.object({ note: z.string().max(1000).optional() });
@@ -157,6 +160,8 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     // v0.18.101 §92 (contract.json#sosContactsSms.driverConfig): the switch of the zone's country and whether SMS can go.
     // v0.18.122 L20 stream (contract.json#driverOneStream.server): the driver app always gets realtime.oneStream (missing = false).
     if (doc === "driver_app_config") document = withOneStream(document);
+    // v0.18.281 (contract.json#driverBankDetails.mode): the zone's own mode, never the standard's.
+    if (doc === "driver_app_config") document = await withBankDetailsMode(deps.db, document, zoneId);
     if (doc === "driver_app_config") document = { ...document, sosContactsSms: await sosSmsDriverConfig(deps.db, zone.country, deps.smsConnected === true) };
     // v0.18.158 (contract.json#crashCatcher.setting): both apps always get crashReports.on (missing = on).
     document = withCrashReports(document);
@@ -255,10 +260,10 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     const body = parseBody(PublishBody, request.body);
     const zoneId = await scopeKey(deps.db, who, body, doc);
     const idem = { actor: "admin" as const, subjectId: who.subjectId, key: keyOf(request.headers["idempotency-key"]), method: "POST", route: request.url.split("?")[0]!, body };
-    const outcome = await runIdempotent(deps.db, idem, async (trx) => ({
+    const outcome = await withSecondFactorFailures(deps.db, who.subjectId, request.ip, now(), () => runIdempotent(deps.db, idem, async (trx) => ({
       status: 200,
-      body: await publishDraft(trx, { doc, zoneId, expectedVersion: body.expectedVersion, ...(body.note ? { note: body.note } : {}), publishedBy: who.subjectId, approvedBy: null }, now()),
-    }));
+      body: await publishDraft(trx, { doc, zoneId, expectedVersion: body.expectedVersion, ...(body.note ? { note: body.note } : {}), publishedBy: who.subjectId, approvedBy: null, role: who.role, proof: { totpCode: body.totpCode, recoveryCode: body.recoveryCode } }, now()),
+    })));
     return outcome.body;
   });
 
@@ -270,7 +275,7 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     checkZone(who, body.zoneId);
     if (COUNTRY_ONLY_DOCS.includes(doc)) throw new ApiError("invalid_request", "These settings are per country; name the country.", { reason: "scope_country_only" });
     const idem = { actor: "admin" as const, subjectId: who.subjectId, key: keyOf(request.headers["idempotency-key"]), method: "POST", route: request.url.split("?")[0]!, body };
-    const outcome = await runIdempotent(deps.db, idem, async (trx) => ({ status: 200, body: await useStandard(trx, { doc, zoneId: body.zoneId, expectedVersion: body.expectedVersion, adminId: who.subjectId }, now()) }));
+    const outcome = await runIdempotent(deps.db, idem, async (trx) => ({ status: 200, body: await useStandard(trx, { doc, zoneId: body.zoneId, expectedVersion: body.expectedVersion, adminId: who.subjectId, role: who.role }, now()) }));
     return outcome.body;
   });
 

@@ -3,6 +3,7 @@ import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { refuseLiveKeysOutsideProduction, stripeKeyStatus } from "../../src/payments/stripe.js";
 import { PLACES, Sim, type Admin, type Driver, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * Fable 2 word-by-word payment review (2026-12-14): one proof per finding. Each test fails on the card branch head
@@ -43,6 +44,7 @@ const hook = (body: object) => {
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   driver = await sim.driver(0, PLACES.nearSergels);
   owner = await sim.owner();
