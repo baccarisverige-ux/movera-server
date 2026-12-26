@@ -11,11 +11,12 @@ import { audit } from "../admin/audit.js";
 import { contract } from "../contract/contract.js";
 import { CONFIG_CHANNEL, getZone } from "../config/service.js";
 import { unacceptedLegalCountries } from "../legal/service.js";
+import { termsBlockOn } from "../legal/termsBlock.js";
 
 /**
  * Contract v0.10.0 §19 (owner Content answers 2026-10-28, contract.json#content): the admin's Content page publishes
  * texts per place and zone (one admin, audited, history and rollback), the apps read their places, and a legal item
- * published with reaccept blocks booking (rider) and going online (driver) until it is accepted.
+ * published with reaccept can be accepted. It blocks nothing since the owner's order of 26 Dec 2026 (legal/termsBlock.ts).
  */
 
 export type ContentDeps = { db: Db; jwtSecret: string; defaultZoneId: string; clock?: () => Date };
@@ -81,6 +82,9 @@ function atLeast(a: string, b: string): boolean {
   return true;
 }
 
+/** What an app gets: the item, without the "accept again" mark while the terms block is off (legal/termsBlock.ts). */
+const appContentView = (row: Row) => contentView(row.reaccept && !termsBlockOn() ? { ...row, reaccept: false } : row);
+
 /** The live (highest) version of every place in a zone. */
 async function liveItems(ex: Executor, zoneId: string): Promise<Row[]> {
   const rows = (await ex.selectFrom("content_items").selectAll().where("zone_id", "=", zoneId).orderBy("slot").orderBy("version", "desc").execute()) as unknown as Row[];
@@ -132,8 +136,9 @@ async function unacceptedZones(ex: Executor, actor: "rider" | "driver", subjectI
   return out;
 }
 
-/** §19 Legal: until the new terms are accepted the rider cannot book and the driver cannot go online. */
+/** §19 Legal: may this person book / go online as far as the terms go? Always yes while the block is off (legal/termsBlock.ts). */
 export async function termsAccepted(ex: Executor, actor: "rider" | "driver", subjectId: string, zoneIds: readonly string[]): Promise<boolean> {
+  if (!termsBlockOn()) return true;
   // v0.18.5 (G1-B2): also the country's legal texts (contract.json#legal) when their live version asks for re-acceptance.
   return (await unacceptedZones(ex, actor, subjectId, zoneIds)).length === 0 && (await unacceptedLegalCountries(ex, actor, subjectId, zoneIds)).length === 0;
 }
@@ -244,7 +249,7 @@ export async function contentRoutes(app: FastifyInstance, deps: ContentDeps): Pr
         const owner = CONTENT.apps[r.slot];
         return (owner === actor || owner === "both") && (r.expires_at === null || r.expires_at.getTime() > at);
       });
-      return { items: items.map(contentView) };
+      return { items: items.map(appContentView) };
     });
   }
 
