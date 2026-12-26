@@ -229,6 +229,16 @@ it.each([["fr", "Ma banque", "Approuvé", "Refusé"], ["en", "My bank", "Approve
   }
 });
 
+it("the notice follows the language the app shows (contract.json#noticeLanguage.appLanguage), not the account's", async () => {
+  await db().updateTable("drivers").set({ language: "sv", app_language: "fr" }).where("driver_id", "=", boss.id).execute();
+  try {
+    await approvedBank();
+    expect((await notices()).map((x) => [x.title, x.body])).toEqual([["Ma banque", "Approuvé"]]);
+  } finally {
+    await db().updateTable("drivers").set({ language: null, app_language: null }).where("driver_id", "=", boss.id).execute();
+  }
+});
+
 it("another file is never behind the same documentId and version: sent again, after a rejection, a renewal, its replacement, a renewal made clear", async () => {
   await save();
   const files = new Map<string, number>();
