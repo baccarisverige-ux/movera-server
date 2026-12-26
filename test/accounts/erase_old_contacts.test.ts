@@ -93,6 +93,9 @@ afterAll(async () => {
 });
 
 describe.each(["rider", "driver"] as const)("the erase of a %s", (who) => {
+  // A driver's replaced contact is also kept 72 hours beside his typed bank details (0249); it goes with his erase.
+  const kept = who === "driver" ? ["driver_contact_changes"] : [];
+
   it("takes every number and e-mail he had before, and leaves his current ones nowhere as today", async () => {
     const [first, second, last] = [number(), number(), number()];
     const mail = (k: string) => `${k}.${who}@example.se`;
@@ -104,8 +107,8 @@ describe.each(["rider", "driver"] as const)("the erase of a %s", (who) => {
     await changeEmail(second, who, mail("last"));
     await changePhone(second, who, last);
     // Before the erase the old contacts are there (the search finds them).
-    expect(Object.keys(await whereIs(first))).toEqual(["fleet_invitations", "otp_sessions", "outbound_notices", "sign_in_waitlist", "sms_outbox"]);
-    expect(Object.keys(await whereIs(mail("first")))).toEqual(["email_changes", "outbound_notices"]);
+    expect(Object.keys(await whereIs(first))).toEqual([...kept, "fleet_invitations", "otp_sessions", "outbound_notices", "sign_in_waitlist", "sms_outbox"]);
+    expect(Object.keys(await whereIs(mail("first")))).toEqual([...kept, "email_changes", "outbound_notices"]);
     await erase(last, who);
     const left: Record<string, unknown> = {};
     for (const value of [first, second, last, mail("first"), mail("second"), mail("last")]) left[value] = await whereIs(value);
@@ -160,7 +163,7 @@ describe.each(["rider", "driver"] as const)("the erase of a %s", (who) => {
     const [shared, earlierNow, hisNow] = [number(), number(), number()];
     await changePhone(shared, who, earlierNow);
     const earlier = await whereIs(shared);
-    expect(Object.keys(earlier)).toEqual(["otp_sessions", "outbound_notices", "sms_outbox"]);
+    expect(Object.keys(earlier)).toEqual([...kept, "otp_sessions", "outbound_notices", "sms_outbox"]);
     await changePhone(shared, who, hisNow);
     await erase(hisNow, who);
     expect(await whereIs(shared)).toEqual(earlier);
