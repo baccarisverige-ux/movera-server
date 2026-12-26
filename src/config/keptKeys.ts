@@ -16,7 +16,9 @@ export const KEPT_KEYS: Partial<Record<ConfigDoc, readonly string[]>> = {
   // kill switch or the limits. Listed here until the contract copy's configDocs.keptKeys.country_rules carries it.
   country_rules: [...new Set([...(listed["country_rules"] as string[]), "mapCars"])],
   // v0.18.232 (contract.json#dispatch.searchStop): the dispatch list carries searchStopAfterMin, and reoffer (v0.18.241).
-  dispatch: listed["dispatch"] as string[],
+  // contract.json#ownTurns.setting: DispatchDocument.ownTurns (the turns, one switch per zone). Listed here until the
+  // contract copy's configDocs.keptKeys.dispatch carries it.
+  dispatch: [...new Set([...(listed["dispatch"] as string[]), "ownTurns"])],
   // v0.18.220 (contract.json#silentWhileOnline.settings): the two silence settings are kept keys. Listed here until the
   // contract copy's configDocs.keptKeys.driver_app_config carries them.
   driver_app_config: [...new Set([...(listed["driver_app_config"] as string[]), "offers.autoOffline.silentExcludeSeconds", "offers.autoOffline.silentPushSeconds"])],

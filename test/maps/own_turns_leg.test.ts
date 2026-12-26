@@ -104,7 +104,7 @@ describe("who makes the line of a leg (own turns)", () => {
     t.fake.state.mode = "error";
     t.isToday(await t.nav(FAR));
     t.fake.state.mode = "ok";
-    await t.w.database.db.updateTable("trips").set({ pickup: JSON.stringify({ ...w.NORRMALM, lat: t.w.NORRMALM.lat + 0.0004 }) as never }).where("trip_id", "=", tripId).execute();
+    await t.w.database.db.updateTable("trips").set({ pickup: JSON.stringify({ ...t.w.NORRMALM, lat: t.w.NORRMALM.lat + 0.0004 }) as never }).where("trip_id", "=", tripId).execute();
     t.isOwn(await t.nav(FAR));
   });
 });

@@ -88,6 +88,11 @@ const schema = z.object({
   OSRM_TIMEOUT_MS: z.coerce.number().int().min(100).max(30_000).default(OSRM_TIMEOUT_MS_DEFAULT),
   OSRM_BREAKER_FAILURES: z.coerce.number().int().min(0).max(1000).default(OSRM_BREAKER_FAILURES_DEFAULT),
   OSRM_BREAKER_COOLDOWN_SECONDS: z.coerce.number().int().min(1).max(3600).default(OSRM_BREAKER_COOLDOWN_SECONDS_DEFAULT),
+  /**
+   * contract.json#ownTurns.connection (design point 2): the address of OUR own route server for the driver's line and
+   * turns in GET /routes/driving only. Its own name: OSRM_URL is never read for it. Missing or empty = as before.
+   */
+  OWN_ROUTES_URL: z.preprocess((value) => (typeof value === "string" && value.trim() === "" ? undefined : value), z.string().url().optional()),
   /** Google Places / Geocoding key for address search (owner decision 4). Unset: address search answers 503. */
   GOOGLE_MAPS_API_KEY: z.string().min(10).optional(),
   // v0.18.196 (contract.json#sentry.server): read-only Sentry API token for Admin › Crashes & errors › Sentry; missing = "not configured".

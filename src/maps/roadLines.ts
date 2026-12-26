@@ -10,6 +10,7 @@ import { googleBudgetOpen, type GoogleCallBudget } from "./googleBudget.js";
 import { liveTrafficSettings } from "./liveTraffic.js";
 import { alongRoute, cutFrom, decodePolyline } from "./polyline.js";
 import { EstimateRouter, haversineKm, type LatLng, type Router } from "./routing.js";
+import { ownLineOf } from "./ownTurns/leg.js";
 
 /**
  * v0.18.171 (contract.json#googleRoadLines.navigation / trust / offRouteRule / calls / spacing / atCap; owner 2026-11-27
@@ -33,6 +34,14 @@ export const LEG_MATCH_METERS = 150;
 export type RoadLine = { source: "google" | "stored" | "estimate"; points: LatLng[]; distanceMeters: number; durationSeconds: number };
 
 type CacheEntry = { at: number; line: RoadLine };
+
+/**
+ * contract.json#ownTurns: the leg an answer was made for (only for the caller's own active leg whose target or stop
+ * he asked), so the own turns can be asked for the same leg: from `origin` through the stops ahead (`via`) to `to`;
+ * `askedStop` = the index in `via` of the stop he asked, else null. `googleLine` = the kept Google line of the leg.
+ */
+export type LegInfo = { tripId: string; target: "pickup" | "dropoff"; origin: LatLng; via: LatLng[]; to: LatLng; askedStop: number | null; googleLine: (trip: TripRow) => LatLng[] | null };
+type Out = { leg?: LegInfo };
 
 /** Best effort, per server copy: trip + target + origin rounded to about 100 m, 120 s. The DB rules above are the real guards. */
 export class RoadLineCache {
@@ -103,6 +112,17 @@ function cut(stored: { points: LatLng[]; meters: number; seconds: number }, orig
 }
 
 export async function driverRoadLine(db: Db, driverId: string, asked: LatLng[], now: Date, traffic: Router | undefined, cache: RoadLineCache, log?: { warn(data: Record<string, unknown>, message: string): void }): Promise<RoadLine> {
+  return (await driverRoadLineLeg(db, driverId, asked, now, traffic, cache, log)).line;
+}
+
+/** driverRoadLine with the leg it was made for (contract.json#ownTurns), null when it was no leg's answer. */
+export async function driverRoadLineLeg(db: Db, driverId: string, asked: LatLng[], now: Date, traffic: Router | undefined, cache: RoadLineCache, log?: { warn(data: Record<string, unknown>, message: string): void }): Promise<{ line: RoadLine; leg: LegInfo | null }> {
+  const out: Out = {};
+  const line = await driverRoadLineOut(db, driverId, asked, now, traffic, cache, log, out);
+  return { line, leg: out.leg ?? null };
+}
+
+async function driverRoadLineOut(db: Db, driverId: string, asked: LatLng[], now: Date, traffic: Router | undefined, cache: RoadLineCache, log: { warn(data: Record<string, unknown>, message: string): void } | undefined, out: Out): Promise<RoadLine> {
   const active = await ownActiveLeg(db, driverId);
   if (active === null) return straight(asked);
   const { trip, target } = active;
@@ -120,7 +140,8 @@ export async function driverRoadLine(db: Db, driverId: string, asked: LatLng[], 
   })();
   const stopEnd = stopsAhead.find((s) => haversineKm(askedEnd, s) * 1000 <= LEG_MATCH_METERS) ?? null;
   if (stopEnd === null && haversineKm(askedEnd, { lat: legTarget.lat, lng: legTarget.lng }) * 1000 > LEG_MATCH_METERS) return straight(asked);
-  const line = await legRoadLine(db, driverId, trip, target, asked, now, traffic, cache, log);
+  const line = await legRoadLine(db, driverId, trip, target, asked, now, traffic, cache, log, out);
+  if (out.leg !== undefined && stopEnd !== null) out.leg.askedStop = stopsAhead.indexOf(stopEnd);
   return stopEnd === null ? line : untilStop(line, stopEnd);
 }
 
@@ -143,17 +164,31 @@ export function untilStop(line: RoadLine, stop: LatLng): RoadLine {
   return { source: line.source, points: points.length > 2 ? points : [], distanceMeters: Math.round(line.distanceMeters * share), durationSeconds: Math.round(line.durationSeconds * share) };
 }
 
-async function legRoadLine(db: Db, driverId: string, trip: TripRow, target: "pickup" | "dropoff", asked: LatLng[], now: Date, traffic: Router | undefined, cache: RoadLineCache, log?: { warn(data: Record<string, unknown>, message: string): void }): Promise<RoadLine> {
+async function legRoadLine(db: Db, driverId: string, trip: TripRow, target: "pickup" | "dropoff", asked: LatLng[], now: Date, traffic: Router | undefined, cache: RoadLineCache, log: { warn(data: Record<string, unknown>, message: string): void } | undefined, out: Out): Promise<RoadLine> {
   const fix = await db.selectFrom("driver_locations").select(["lat", "lng", "received_at"]).where("driver_id", "=", driverId).executeTakeFirst();
   const first = asked[0]!;
   const stored = storedLeg(trip, target);
+  // contract.json#ownTurns: the same leg, through the stops still ahead, for the own turns.
+  const to = (target === "pickup" ? trip.pickup : trip.dropoff) as LatLng;
+  const stops = (Array.isArray(trip.stops) ? (trip.stops as LatLng[]) : []).map((p) => ({ lat: p.lat, lng: p.lng }));
+  const next = target === "dropoff" ? nextStopIndex(stops.length, visitsOf({ stop_visits: trip.stop_visits })) : null;
+  const via = next === null ? [] : stops.slice(next);
+  const noteLeg = (origin: LatLng): void => {
+    out.leg = { tripId: trip.trip_id, target, origin, via, to: { lat: to.lat, lng: to.lng }, askedStop: null, googleLine: (fresh) => storedLeg(fresh, target)?.points ?? null };
+  };
+  noteLeg(first);
   // No position, or one older than 120 s (review #345): the stored line cut from the asked point, no call, nothing written.
   if (!fix || now.getTime() - fix.received_at.getTime() > STALE_AFTER_SECONDS * 1000) return stored !== null ? strip(cut(stored, first)) : straight(asked);
   const at = { lat: fix.lat, lng: fix.lng };
   const origin = haversineKm(first, at) * 1000 <= TRUST_METERS ? first : at;
+  noteLeg(origin);
 
   const onLine = stored !== null ? cut(stored, origin) : null;
   if (onLine !== null && onLine.offMeters <= OFF_ROUTE_METERS) return strip(onLine);
+  // contract.json#ownTurns.googleAsks (design point 6): while the leg is on OUR line, a car on that line is not off the
+  // line; Google's kept line cut at the car is answered (its numbers), no Google call. Leaving both asks as before.
+  const own = ownLineOf(trip, target);
+  if (onLine !== null && own !== null && cutFrom(own, origin).offMeters <= OFF_ROUTE_METERS) return strip(onLine);
   const fallback = async () => (onLine !== null ? strip(onLine) : straight([origin, ...asked.slice(1)]));
 
   const key = RoadLineCache.key(trip.trip_id, target, origin, (target === "pickup" ? trip.pickup : trip.dropoff) as LatLng);
@@ -182,11 +217,7 @@ async function legRoadLine(db: Db, driverId: string, trip: TripRow, target: "pic
   }
   if (!open) return fallback();
 
-  // The leg's target, through the stops still ahead (as the ETA tick asks).
-  const to = (target === "pickup" ? trip.pickup : trip.dropoff) as LatLng;
-  const stops = (Array.isArray(trip.stops) ? (trip.stops as LatLng[]) : []).map((p) => ({ lat: p.lat, lng: p.lng }));
-  const next = target === "dropoff" ? nextStopIndex(stops.length, visitsOf({ stop_visits: trip.stop_visits })) : null;
-  const via = next === null ? [] : stops.slice(next);
+  // The leg's target, through the stops still ahead (as the ETA tick asks): `to` and `via` above.
   // Review #345 S1: the trip-cap slot is claimed BEFORE the call, so parallel asks never pass the cap.
   if (!(await claimRouteCall(db, trip.trip_id, driverId, routeCallLimit(isReroute, settings.roadLines, target)))) return fallback();
   const leg = await traffic.route([origin, ...via, { lat: to.lat, lng: to.lng }], { budget: ask });
