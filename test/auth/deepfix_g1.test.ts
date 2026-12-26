@@ -1,6 +1,6 @@
 import { TEST_CODE } from "../../src/auth/service.js";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { TEST_PHONES } from "../../src/auth/testPhones.js";
 import { REFRESH_RETRY_WINDOW_MS } from "../../src/auth/service.js";
 import { contract } from "../../src/contract/contract.js";
@@ -147,7 +147,7 @@ describe("G1-B2: terms and privacy per country (SE and FR), sv/fr/en, from the a
     expect(se.privacy.text.sv).toMatch(/IMY/);
   });
 
-  it("the admin publishes a new version with company details; filled placeholders show, empty ones are left out; re-accept blocks until accepted (SE)", async () => {
+  it("the admin publishes a new version with company details; filled placeholders show, empty ones are left out; re-accept is stored but blocks nobody (SE)", async () => {
     const sup = await adminSession(app, database.db, "super", { now: clock.now });
     const draft = (await call(app, "GET", "/admin/legal/SE", sup.headers)).json();
     expect(draft.live).toMatchObject({ country: "SE", version: 0, source: "default" });
@@ -171,7 +171,13 @@ describe("G1-B2: terms and privacy per country (SE and FR), sv/fr/en, from the a
     const rider = await signIn(app, TEST_PHONES[1]!, "rider");
     expect((await call(app, "POST", "/account/legal/accept", rider.headers, { country: "SE", version: 2 })).json()).toMatchObject({ reason: "terms_version_not_current" });
     const { termsAccepted } = await import("../../src/content/routes.js");
+    const { setTermsBlock } = await import("../../src/legal/termsBlock.js");
     const riderId = (await database.db.selectFrom("riders").select("rider_id").where("phone", "=", TEST_PHONES[1]!).executeTakeFirstOrThrow()).rider_id;
+    // Not accepted, and not blocked (owner's order). The old rule is kept behind the one switch and still knows who accepted.
+    expect(await termsAccepted(database.db, "rider", riderId, ["Z001"])).toBe(true);
+    setTermsBlock(true);
+    onTestFinished(() => setTermsBlock(null));
+    expect((await app.inject({ method: "GET", url: "/api/v1/legal/SE" })).json()).toMatchObject({ version: 1, reaccept: true, reacceptFrom: 1 });
     expect(await termsAccepted(database.db, "rider", riderId, ["Z001"])).toBe(false);
     expect(await termsAccepted(database.db, "rider", riderId, ["FR-PC"])).toBe(true);
     expect((await call(app, "POST", "/account/legal/accept", rider.headers, { country: "SE", version: 1 })).statusCode).toBe(204);
@@ -206,9 +212,14 @@ describe("G1-B2: terms and privacy per country (SE and FR), sv/fr/en, from the a
     const read = (await app.inject({ method: "GET", url: "/api/v1/legal/FR" })).json();
     expect(read).toMatchObject({ version: required + 1, reaccept: false, reacceptFrom: null });
     const { termsAccepted } = await import("../../src/content/routes.js");
+    const { setTermsBlock } = await import("../../src/legal/termsBlock.js");
     const rider = await signIn(app, TEST_PHONES[2]!, "rider");
     const riderId = (await database.db.selectFrom("riders").select("rider_id").where("phone", "=", TEST_PHONES[2]!).executeTakeFirstOrThrow()).rider_id;
-    // Never accepted the re-accept version: still blocked although the live one asks nothing.
+    expect(await termsAccepted(database.db, "rider", riderId, ["FR-PC"])).toBe(true);
+    // The old rule, kept behind the switch: never accepted the re-accept version = still blocked although the live one asks nothing.
+    setTermsBlock(true);
+    onTestFinished(() => setTermsBlock(null));
+    expect((await app.inject({ method: "GET", url: "/api/v1/legal/FR" })).json()).toMatchObject({ reaccept: false, reacceptFrom: required });
     expect(await termsAccepted(database.db, "rider", riderId, ["FR-PC"])).toBe(false);
     // Accepting the live (newer) version also satisfies the older re-accept one.
     expect((await call(app, "POST", "/account/legal/accept", rider.headers, { country: "FR", version: required + 1 })).statusCode).toBe(204);
