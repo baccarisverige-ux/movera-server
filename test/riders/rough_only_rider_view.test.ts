@@ -6,7 +6,7 @@ import { PLACES, Sim, type Driver, type Json, type Rider } from "../e2e/harness.
  * Owner 26 Dec ~21:11 and ~21:25 UTC (Rules decisions/session-2026-12-26-account2-answers.md:15, :17): "No, still give offers"
  * and "Newest rough place, as today". Fable round 10, order O1: the rider's readers follow the same rule, so a driver whose
  * phone finds only rough places (wider than 100 m) for more than 300 s shows on the rider's map and counts for the pickup
- * ETA from his newest rough place, as on main today (src/riders/nearby.ts freeCarsAround, src/trips/upgrade.ts freeDriverRows).
+ * ETA (the quote's pickupEtaSeconds and availability, GET /rider/pickup-eta) from his newest rough place, as on main today (src/riders/nearby.ts freeCarsAround, src/trips/upgrade.ts freeDriverRows).
  */
 let sim: Sim;
 let rider: Rider;
@@ -37,11 +37,11 @@ describe("a driver with only rough places for longer than 300 s, as the rider se
     expect((map.body["items"] as Json[]).length).toBeGreaterThan(0);
   });
 
-  it("counts for the rider's pickup ETA from his newest rough place", async () => {
-
-    const eta = await rider.get(`/rider/pickup-eta?lat=${SOUTH_1KM.lat}&lng=${SOUTH_1KM.lng}`);
-    expect(eta.status, JSON.stringify(eta.body)).toBe(200);
-    const counted = (eta.body["categories"] as Json[]).filter((c) => typeof c["etaSeconds"] === "number");
-    expect(counted.length).toBeGreaterThan(0);
+  it("counts for the quote's pickup ETA and keeps the category available, from his newest rough place", async () => {
+    const quotes = await rider.quote({ categoryIds: ["economy"] });
+    expect(quotes.status, JSON.stringify(quotes.body)).toBe(201);
+    const quote = (quotes.body["quotes"] as Json[])[0]!;
+    expect(quote["pickupEtaSeconds"]).toEqual(expect.any(Number));
+    expect(quote["availability"]).toBe("available");
   });
 });
