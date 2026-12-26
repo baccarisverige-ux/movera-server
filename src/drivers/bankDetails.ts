@@ -19,7 +19,7 @@ import { sameHolder } from "./bankHolderName.js";
 import { ibanAccount, swedishAccount } from "./bankNumbers.js";
 import { contactChanges } from "./contactChanges.js";
 import { moveraBalanceOf, PAID_AFTER_PAYOUT } from "./owes.js";
-import { bankReviewOf, endBankReview } from "./bankReviewState.js";
+import { BANK_STATEMENT, bankReviewOf, endBankReview } from "./bankReviewState.js";
 import { countryHome } from "./payRequest.js";
 
 /**
@@ -90,15 +90,31 @@ function readBank(body: unknown): { secret: BankSecret; clear: BankClear } {
   return { secret: { holderName, kind: "iban", iban: { iban, ...(bic ? { bic } : {}) } }, clear: { country, last4, bankName: bankName ?? null } };
 }
 
+/** Why no bank is typed in the app where this driver drives (null: it is): a cash-only country, or a zone on Stripe's form. */
+export async function noTypedBankHere(ex: Executor, driver: { zone_ids: string[]; country: string | null }): Promise<"bank_country_not_supported" | "bank_details_mode_stripe" | null> {
+  const zones = driver.zone_ids.length === 0 ? [] : await ex.selectFrom("zones").select("country").where("zone_id", "in", driver.zone_ids).execute();
+  const countries = zones.length > 0 ? zones.map((z) => z.country) : driver.country ? [driver.country] : [];
+  if (countries.length > 0 && countries.every((c) => CASH_ONLY_COUNTRIES.includes(c))) return "bank_country_not_supported";
+  // The first zone is the driver's own, as for the next payout (admin/payouts.ts nextPayoutOf).
+  return (await zoneBankDetailsMode(ex, driver.zone_ids[0])) === "typed" ? null : "bank_details_mode_stripe";
+}
+
+/**
+ * review.statementFile: the driver's own list of papers (Driver.requiredDocuments, their own answer only) with bank_statement
+ * last for a driver without a company who types a bank here: it is sent from that list. Activation, going online and the
+ * reminders read the country's setting, never this; a company's owner has it among the company's papers.
+ */
+export async function withBankStatement(ex: Executor, driver: { account_type: string | null; fleet_id: string | null; zone_ids: string[]; country: string | null }, list: string[]): Promise<string[]> {
+  const theirs = driver.account_type === "driver" && driver.fleet_id === null && !list.includes(BANK_STATEMENT) && (await noTypedBankHere(ex, driver)) === null;
+  return theirs ? [...list, BANK_STATEMENT] : list;
+}
+
 /** May this driver save a bank here and now? Before any number is looked at. */
 async function mayTypeBank(ex: Executor, driverId: string, sessionId: string, now: Date): Promise<void> {
   if (await isCompanyMember(ex, driverId)) throw conflict("You drive for a company, so your payouts go to the company. Only its owner can add a bank.", "company_driver_no_bank");
   const driver = await ex.selectFrom("drivers").select(["zone_ids", "country"]).where("driver_id", "=", driverId).executeTakeFirstOrThrow();
-  const zones = driver.zone_ids.length === 0 ? [] : await ex.selectFrom("zones").select("country").where("zone_id", "in", driver.zone_ids).execute();
-  const countries = zones.length > 0 ? zones.map((z) => z.country) : driver.country ? [driver.country] : [];
-  if (countries.length > 0 && countries.every((c) => CASH_ONLY_COUNTRIES.includes(c))) throw conflict("Bank payouts are not offered in your country.", "bank_country_not_supported");
-  // The first zone is the driver's own, as for the next payout (admin/payouts.ts nextPayoutOf).
-  if ((await zoneBankDetailsMode(ex, driver.zone_ids[0])) !== "typed") throw conflict("Bank details are not typed in the app in your zone.", "bank_details_mode_stripe");
+  const no = await noTypedBankHere(ex, driver);
+  if (no !== null) throw conflict(no === "bank_country_not_supported" ? "Bank payouts are not offered in your country." : "Bank details are not typed in the app in your zone.", no);
   await recentSignIn(ex, { actor: "driver", subjectId: driverId, sessionId }, now);
   if ((await contactChanges(ex, driverId, now)).length > 0) throw conflict("Your phone number or e-mail address was changed recently. Try again later.", RECENT_CHANGE);
 }

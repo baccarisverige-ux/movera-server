@@ -18,6 +18,7 @@ import { scheduleTimer } from "../jobs/timers.js";
 import { CLEAR_OFFLINE_REASON } from "./offlineReason.js";
 import { availabilityOnTrip, noteFixAfterOutage, offlineAfterTripView } from "./presence.js";
 import { documentSummaries, documentSummariesOf } from "../documents/service.js";
+import { withBankStatement } from "./bankDetails.js";
 import { bankReviewsOf, type AdminBankReview } from "./bankReviewState.js";
 import { EXTRA_CATEGORIES, carRuleProblems, categoryProblem, liveRequiredDocuments, onboardingSettings, onboardingSettingsOf, requiredOf, type Fuel, type OnboardingSettings } from "./onboardingSettings.js";
 import { expiredBlockers, pickableCars, vehicleCountry, vehicleDocumentBlockers } from "./readiness.js";
@@ -265,7 +266,7 @@ export async function driverView(ex: Executor, row: DriverRow, viewer: "driver" 
     ...(row.account_type === "fleet" ? { payoutTo: "self" } : row.account_type === "driver" && fleet ? { payoutTo: "fleet" } : {}),
     ...(row.account_type ? { pendingFleetInvitations: pendingInvitations } : {}),
     // v0.18.0 (§27): the lists of the country's onboarding settings (the admin's), else the contract defaults.
-    requiredDocuments: row.country ? requiredOf(settings, "driver") : [],
+    requiredDocuments: !row.country ? [] : viewer === "driver" ? await withBankStatement(ex, row, requiredOf(settings, "driver")) : requiredOf(settings, "driver"),
     ...(row.account_type === "fleet" ? { requiredFleetDocuments: row.country ? requiredOf(settings, "fleet") : [] } : {}),
     ...(active ? { activeTripId: active.trip_id } : {}),
     // v0.18.17 (owner BL-Q4): the driver's home area, set in the driver app; admins see it too.
