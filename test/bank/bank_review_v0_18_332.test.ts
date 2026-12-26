@@ -6,7 +6,7 @@ import { settingsProblems, defaultSettings } from "../../src/drivers/onboardingS
 import { seedTestAccounts } from "../../src/drivers/seedTest.js";
 import { newId } from "../../src/ids.js";
 import { Sim, type Admin, type Driver, type Json } from "../e2e/harness.js";
-import { decide, markStatement, openWindow, seenIn, sendStatement } from "./bankReviewHelp.js";
+import { decide, markStatement, markUnopened, openStatement, openWindow, seenIn, sendStatement } from "./bankReviewHelp.js";
 import { eraseAccount, scheduleForErase } from "./erase.js";
 
 /**
@@ -107,6 +107,17 @@ describe("the states", () => {
     expect(await notices()).toEqual([]);
     expect((await save())["state"]).toBe("in_review");
   });
+  it("Mark clear needs the file opened first (v0.18.297 approveAfterOpening): 409 not_opened, nothing is clear; after opening it is", async () => {
+    await save();
+    const sent = await sendStatement(sim, boss);
+    const id = String(sent["documentId"]);
+    expect(answer(await markUnopened(staff, id, "clear"))).toEqual([409, "not_opened"]);
+    expect((await openWindow(staff, boss.id)).statement?.status).toBe("in_review");
+    expect(await state()).toBe("in_review");
+    await openStatement(staff, id);
+    expect((await markUnopened(staff, id, "clear")).status).toBe(200);
+    expect((await openWindow(staff, boss.id)).statement?.status).toBe("clear");
+  });
   it("'clear' is only for the bank statement", async () => {
     const other = await db().selectFrom("documents").select("document_id").where("owner_id", "=", boss.id).where("type", "=", "driving_license").executeTakeFirstOrThrow();
     expect(answer(await markStatement(staff, other.document_id, "clear"))).toEqual([400, "clear_not_allowed"]);
@@ -114,6 +125,7 @@ describe("the states", () => {
   it("the statement has no end date: a sent one is not stored, and the setting refuses one", async () => {
     const sent = await sendStatement(sim, boss, 1, { expiresAt: new Date(sim.clock.now.getTime() + 40 * 24 * HOUR).toISOString() });
     expect(sent["expiresAt"]).toBeUndefined();
+    await openStatement(staff, String(sent["documentId"]));
     const res = await staff.post(`/admin/documents/${String(sent["documentId"])}/review`, { decision: "clear", expiresAt: new Date(sim.clock.now.getTime() + 40 * 24 * HOUR).toISOString() });
     expect([res.status, res.body["expiresAt"]]).toEqual([200, undefined]);
     const settings = defaultSettings("SE");

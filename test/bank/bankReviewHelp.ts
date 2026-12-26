@@ -19,7 +19,19 @@ export type Window = { state: string; statement: { documentId: string; status: s
 export const openWindow = async (staff: Admin, driverId: string) => (await staff.get(`/admin/drivers/${driverId}/bank-details/review`)).body as unknown as Window;
 /** What the page sends for the bank and the statement it shows. */
 export const seenIn = (w: Window): Json => ({ documentId: w.statement?.documentId, documentVersion: w.statement?.version, bankId: w.bank?.["bankId"] });
-export const markStatement = (staff: Admin, documentId: string, decision: string, note?: string) => staff.post(`/admin/documents/${documentId}/review`, { decision, ...(note ? { note } : {}) });
+/** The staff member opens the statement's file, as the admin page does before Mark clear or Approve (v0.18.297 approveAfterOpening). */
+export async function openStatement(staff: Admin, documentId: string): Promise<number> {
+  const res = await fetch(`${staff.sim.base}/admin/documents/${documentId}/file`, { headers: { authorization: `Bearer ${staff.token}` } });
+  await res.arrayBuffer();
+  return res.status;
+}
+/** Mark clear or reject the bank statement alone, after opening its file as the admin page does. */
+export async function markStatement(staff: Admin, documentId: string, decision: string, note?: string) {
+  await openStatement(staff, documentId);
+  return markUnopened(staff, documentId, decision, note);
+}
+/** The same call without opening the file first (an older page, or a page that skipped it). */
+export const markUnopened = (staff: Admin, documentId: string, decision: string, note?: string) => staff.post(`/admin/documents/${documentId}/review`, { decision, ...(note ? { note } : {}) });
 export async function decide(staff: Admin, driverId: string, decision: string, note?: string) {
   return staff.post(`/admin/drivers/${driverId}/bank/review`, { decision, ...seenIn(await openWindow(staff, driverId)), ...(note ? { note } : {}) });
 }
