@@ -86,7 +86,8 @@ export interface EmailChangesTable {
 /** Checker round: account change starts (rate limit) and notices waiting for an SMS / e-mail provider. */
 export interface AccountChangeStartsTable { actor: "rider" | "driver"; subject_id: string; kind: "phone" | "email"; at: Timestamp }
 
-export interface OutboundNoticesTable { notice_id: Generated<number>; channel: "sms" | "email"; to_address: string; kind: string; language: string; status: "pending_provider" | "sent"; created_at: Timestamp }
+/** actor, subject_id (migration 0250): whose old contact it is; null = a row from before, no single person matched. */
+export interface OutboundNoticesTable { notice_id: Generated<number>; channel: "sms" | "email"; to_address: string; kind: string; language: string; status: "pending_provider" | "sent"; created_at: Timestamp; actor: ColumnType<"rider" | "driver" | null, "rider" | "driver" | null | undefined, "rider" | "driver" | null>; subject_id: ColumnType<string | null, string | null | undefined, string | null> }
 
 export interface AuthSessionsTable {
   session_id: string;

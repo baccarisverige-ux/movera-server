@@ -1,6 +1,7 @@
 import { sql } from "kysely";
 import { contract } from "../contract/contract.js";
 import { liveDocument } from "../config/service.js";
+import { archivedTypes } from "../pricing/archivedTypes.js";
 import type { Executor, Trx } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
 import { positionCounts } from "../drivers/fixAge.js";
@@ -172,7 +173,7 @@ export function nearestPickupEta(rows: readonly FreeDriverRow[], pickup: { lat: 
 }
 
 /** The target of the ladder for this trip: a category id with its price, "raise", or null (no offer). */
-function targetOf(offer: Offer, pricing: PricingDocument, trip: TripRow, surge: (c: string) => number): { kind: "raise" } | { kind: "category"; categoryId: string } | null {
+function targetOf(offer: Offer, pricing: PricingDocument, trip: TripRow, archived: ReadonlySet<string>, surge: (c: string) => number): { kind: "raise" } | { kind: "category"; categoryId: string } | null {
   const from = trip.category_id;
   const step = offer.ladder[from] ?? "next";
   if (step === "none") return null;
@@ -180,13 +181,13 @@ function targetOf(offer: Offer, pricing: PricingDocument, trip: TripRow, surge: 
   const current = Number(trip.fare_minor);
   const raised = raisesOf(trip).reduce((a, l) => a + l.amount.amountMinor, 0);
   if (step !== "next") {
-    if (step === from) return null;
+    if (step === from || archived.has(step)) return null;
     const p = priceFor(pricing, trip, step, surge(step));
     return p && p.total.amountMinor + raised > current ? { kind: "category", categoryId: step } : null;
   }
   let best: { categoryId: string; total: number } | null = null;
   for (const id of Object.keys(pricing.categories)) {
-    if (id === from) continue;
+    if (id === from || archived.has(id)) continue;
     const p = priceFor(pricing, trip, id, surge(id));
     if (!p || p.total.amountMinor + raised <= current) continue;
     if (best === null || p.total.amountMinor < best.total) best = { categoryId: id, total: p.total.amountMinor };
@@ -220,7 +221,7 @@ export async function upgradeQuote(trx: Trx, riderId: string, tripId: string, no
   const docSurge = (pricing.document as unknown as { surge?: DocSurge }).surge;
   const surges = new Map<string, number>();
   for (const id of Object.keys(pricing.document.categories)) surges.set(id, (await surgeFor(trx, trip.zone_id, docSurge, id, now)).multiplier);
-  const target = targetOf(offer, pricing.document, trip, (c) => surges.get(c) ?? 1);
+  const target = targetOf(offer, pricing.document, trip, await archivedTypes(trx), (c) => surges.get(c) ?? 1);
   if (target === null) throw notOffered("ladder");
   if (target.kind === "raise") return { kind: "raise", tripId, fromCategoryId: trip.category_id };
   const fare = priceFor(pricing.document, trip, target.categoryId, surges.get(target.categoryId) ?? 1)!;

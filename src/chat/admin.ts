@@ -73,15 +73,18 @@ export async function adminMessagePerson(trx: Trx, who: Principal, actor: "rider
   // Authorization first (the person and the zone), then the body.
   const text = (body as { text?: unknown } | null)?.text;
   if (typeof text !== "string" || text.trim() === "" || text.length > 2000) throw badRequest("text (1–2000 characters) is needed.", "invalid_body");
-  const zoneId = zoneIds[0] ?? null;
+  // A new ticket goes to the writing admin's own team: the first of the person's zones that this admin covers
+  // (a Super admin covers all: the person's first zone).
+  const zoneId = covered[0] ?? null;
   // v0.18.202 (contract.json#driverNoticeGroups.moveraSend.single): to a driver it is a Movera message (origin movera,
   // his one open movera ticket, a movera_message notice).
   if (actor === "driver") {
     const rawTitle = (body as { title?: unknown } | null)?.title;
     if (rawTitle !== undefined && (typeof rawTitle !== "string" || rawTitle.trim() === "" || rawTitle.length > 80)) throw badRequest("title (1–80 characters).", "invalid_body");
     const id = await sendMoveraMessage(trx, who.subjectId, personId, { text, title: rawTitle as string | undefined }, zoneId, now);
-    await audit(trx, { adminId: who.subjectId, action: "driver.message", targetType: "driver", targetId: personId, zoneId, detail: { ticketId: id }, at: now });
     const row = await trx.selectFrom("support_tickets").selectAll().where("ticket_id", "=", id).executeTakeFirstOrThrow();
+    // His open Movera ticket keeps its own zone; the audit row names the ticket's zone.
+    await audit(trx, { adminId: who.subjectId, action: "driver.message", targetType: "driver", targetId: personId, zoneId: row.zone_id, detail: { ticketId: id }, at: now });
     // The answer follows the reader's zones, as GET /admin/tickets/{ticketId} does: of a conversation outside them only
     // which one it is and its state, nothing anybody wrote (no messages, an empty subject, no feedback).
     if (!(await desk.coversTicket(trx, who.zones, row.zone_id, row.country))) return ticketView({ ...row, subject: "", feedback_at: null } as never);

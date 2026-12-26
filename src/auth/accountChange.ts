@@ -114,10 +114,16 @@ export async function startPhoneChange(deps: AuthDeps, who: Who, phone: string, 
   await recentSignIn(deps.db, who, now);
   // P1 step 2d: at 5 wrong codes this hour the start is refused BEFORE anything is counted or sent (no SMS, no cost),
   // with the real wait. The lock is the account's own: the same answer for every number (also one that has an account).
-  const tries = await phoneWrongTries(deps.db, who, now);
-  if (tries.wrong >= OTP.maxAttempts) throw tooManyWrong(tries.freeAt, now);
-  await startsLeft(deps.db, who, "phone", now);
-  await recordStart(deps.db, who, "phone", now);
+  // The counts and the new start are one transaction under a per-account lock, as for the e-mail start below, so the starts
+  // of one account queue here and STARTS_PER_HOUR is exact (also across server copies). The lock ends with this
+  // transaction, before the number is looked up or any SMS is sent.
+  await deps.db.transaction().execute(async (trx) => {
+    await sql`SELECT pg_advisory_xact_lock(hashtext(${`phone_start:${changeSubjectOf(who)}`}))`.execute(trx);
+    const tries = await phoneWrongTries(trx, who, now);
+    if (tries.wrong >= OTP.maxAttempts) throw tooManyWrong(tries.freeAt, now);
+    await startsLeft(trx, who, "phone", now);
+    await recordStart(trx, who, "phone", now);
+  });
   if (await phoneHasAccount(deps.db, phone)) {
     // The same answer as a sent code (no code is sent): nobody learns that this number has an account.
     // v0.18.133: nor from the answer time, now that a real code is an SMS handed to the SMS company first.
@@ -125,10 +131,9 @@ export async function startPhoneChange(deps: AuthDeps, who: Who, phone: string, 
     const codeLength = await silentSmsWait(deps, phone, who.actor);
     return { requestId: newId("otp"), sessionId: newId("otp", now.getTime()), expiresAt: new Date(now.getTime() + OTP.expiresSeconds * 1000).toISOString(), retryAfterSeconds: OTP.retryAfterSeconds, codeLength };
   }
-  const challenge = await requestOtp(deps, { phone, app: who.actor, requestId: newId("otp") }, client);
-  // P1 step 2d: the code is this account's phone change code (its wrong tries count for the account).
-  await deps.db.updateTable("otp_sessions").set({ change_subject: changeSubjectOf(who) }).where("session_id", "=", challenge.sessionId).execute();
-  return challenge;
+  // P1 step 2d: the code is this account's phone change code (its wrong tries count for the account). Written with the
+  // code itself, so it is there also when the SMS is refused.
+  return requestOtp(deps, { phone, app: who.actor, requestId: newId("otp"), changeSubject: changeSubjectOf(who) }, client);
 }
 
 export async function verifyPhoneChange(deps: AuthDeps, who: Who, input: { phone: string; sessionId: string; code: string }, now: Date) {
@@ -314,7 +319,7 @@ const TEXT = {
 async function afterChange(trx: Trx, who: Who, what: "phone" | "email", old: string | null, now: Date) {
   const row = await trx.selectFrom(table(who.actor) as "drivers").select("language").where(idCol(who.actor) as "driver_id", "=", who.subjectId).executeTakeFirst();
   const l = row?.language === "sv" || row?.language === "fr" ? row.language : "en";
-  if (old) await trx.insertInto("outbound_notices").values({ channel: what === "phone" ? "sms" : "email", to_address: old, kind: `${what}_changed`, language: l, status: "pending_provider", created_at: now }).execute();
+  if (old) await trx.insertInto("outbound_notices").values({ channel: what === "phone" ? "sms" : "email", to_address: old, kind: `${what}_changed`, language: l, status: "pending_provider", created_at: now, actor: who.actor, subject_id: who.subjectId }).execute();
   // v0.18.66 §87: the bell + push follow the one notice-language rule (own → country → en); the SMS / e-mail to the OLD
   // address keeps its own language rule above (supervisor answer 13, owner to review).
   const n = await noticeLanguage(trx, { actor: who.actor, id: who.subjectId, language: row?.language ?? null });

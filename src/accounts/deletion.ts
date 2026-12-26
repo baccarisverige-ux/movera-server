@@ -14,6 +14,7 @@ import { openDeletionTicket, reactivationTicketNote } from "./deletionFollowUp.j
 import { eraseFleetDocumentNumbers } from "../documents/documentNumbers.js";
 import { newId } from "../ids.js";
 import { eraseOwnedFleetSellerData } from "../drivers/sellerDetails.js";
+import { eraseOldContacts } from "./oldContacts.js";
 
 /**
  * contract v0.18.134 (contract.json#accountDeletion; owner button 2026-11-20 "Accept, keep debt (Rec.)", Rules
@@ -43,16 +44,29 @@ export function closedError(): ApiError {
 /** CountryRules.accountDeletion of the country standard, read without the live cache (a job, rarely). */
 export async function deletionSetting(ex: Executor, country: string | null): Promise<Setting> {
   const row = await ex.selectFrom("config_live").select("document").where("doc", "=", "country_rules").where("zone_id", "=", `standard-${country ?? "SE"}`).executeTakeFirst();
-  const set = (row?.document as { accountDeletion?: Partial<Setting> } | undefined)?.accountDeletion;
+  return settingOf(row?.document);
+}
+
+function settingOf(document: unknown): Setting {
+  const set = (document as { accountDeletion?: Partial<Setting> } | undefined)?.accountDeletion;
   const days = typeof set?.eraseAfterDays === "number" && Number.isInteger(set.eraseAfterDays) ? Math.max(30, Math.min(365, set.eraseAfterDays)) : DEFAULT_SETTING.eraseAfterDays;
   return { eraseEnabled: set?.eraseEnabled === true, eraseAfterDays: days };
 }
 
-const OPEN = (status: string) => !TERMINAL.has(status as TripStatus);
+/** Every country standard's setting, read by the same rule as deletionSetting; a country without one has the default. */
+async function driverSettings(ex: Executor): Promise<Array<Setting & { country: string }>> {
+  const rows = await ex.selectFrom("config_live").select(["zone_id", "document"]).where("doc", "=", "country_rules").where("zone_id", "like", "standard-%").execute();
+  return rows.map((row) => ({ country: row.zone_id.slice("standard-".length), ...settingOf(row.document) }));
+}
 
+/**
+ * R2 (owner 2026-12-24, PROOF-ORDER.md R2, routes 77 and 50 and the erase job): ANY open trip of the person, at any age.
+ * It read only the 50 newest before, so an old booked ride behind 50 newer finished ones was missed: the account closed
+ * and the ride stayed open with nobody signed in to cancel it.
+ */
 async function hasOpenTrip(ex: Executor, kind: Kind, id: string): Promise<boolean> {
-  const rows = await ex.selectFrom("trips").select("status").where(kind === "rider" ? "rider_id" : "driver_id", "=", id).orderBy("created_at", "desc").limit(50).execute();
-  return rows.some((r) => OPEN(r.status));
+  const open = await ex.selectFrom("trips").select("trip_id").where(kind === "rider" ? "rider_id" : "driver_id", "=", id).where("status", "not in", [...TERMINAL] as TripStatus[]).limit(1).executeTakeFirst();
+  return open !== undefined;
 }
 
 async function debtsOf(trx: Trx, kind: Kind, id: string, row: { country?: string | null; outstanding_minor?: string; outstanding_currency?: string | null }): Promise<Array<{ amountMinor: number; currency: string }>> {
@@ -167,26 +181,40 @@ type Due = { kind: Kind; id: string; requestedAt: Date; country: string | null }
 
 const TERMINAL_LIST = [...TERMINAL] as string[];
 
-async function dueAccounts(ex: Executor, now: Date, limit: number): Promise<Due[]> {
-  // Due at the shortest period (30 days); a longer per-country period is checked per account below. Review MUST-FIX 3:
+/**
+ * The accounts to look at in this run, and how many drivers are due. M4: a driver's own country's setting (on, days) is part
+ * of the question, so a driver whose country has erasing off or a longer wait never fills the batch.
+ */
+async function dueAccounts(ex: Executor, now: Date, limit: number): Promise<{ accounts: Due[]; driversDue: number }> {
+  // Riders: due at the shortest period (30 days); a longer period is checked per account below. Review MUST-FIX 3:
   // accounts blocked by an open trip or an open safety case are left out in SQL, so they never fill the batch.
-  const cut = new Date(now.getTime() - 30 * DAY_MS);
+  const cutAfter = (days: number) => new Date(now.getTime() - days * DAY_MS);
+  const cut = cutAfter(30);
   const riders = await sql<{ id: string; deletion_requested_at: Date }>`
     SELECT r.rider_id AS id, r.deletion_requested_at FROM riders r
     WHERE r.deletion_requested_at <= ${cut} AND r.erased_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM trips t WHERE t.rider_id = r.rider_id AND NOT (t.status = ANY(${TERMINAL_LIST})))
       AND NOT EXISTS (SELECT 1 FROM incidents i WHERE i.rider_id = r.rider_id AND i.status IN ('open', 'investigating'))
     ORDER BY r.deletion_requested_at LIMIT ${limit}`.execute(ex);
-  const drivers = await sql<{ id: string; deletion_requested_at: Date; country: string | null }>`
-    SELECT d.driver_id AS id, d.deletion_requested_at, d.country FROM drivers d
-    WHERE d.deletion_requested_at <= ${cut} AND d.erased_at IS NULL
+  const settings = await driverSettings(ex);
+  const pastPeriod = sql`
+    FROM drivers d
+    LEFT JOIN unnest(${settings.map((s) => s.country)}::text[], ${settings.map((s) => s.eraseEnabled)}::boolean[], ${settings.map((s) => cutAfter(s.eraseAfterDays).toISOString())}::timestamptz[])
+      AS s (country, erase_on, cut) ON s.country = COALESCE(d.country, 'SE')
+    WHERE d.deletion_requested_at <= ${cut} AND d.deletion_requested_at <= COALESCE(s.cut, ${cutAfter(DEFAULT_SETTING.eraseAfterDays)}) AND d.erased_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM trips t WHERE t.driver_id = d.driver_id AND NOT (t.status = ANY(${TERMINAL_LIST})))
-      AND NOT EXISTS (SELECT 1 FROM incidents i WHERE i.driver_id = d.driver_id AND i.status IN ('open', 'investigating'))
+      AND NOT EXISTS (SELECT 1 FROM incidents i WHERE i.driver_id = d.driver_id AND i.status IN ('open', 'investigating'))`;
+  const count = await sql<{ n: number }>`SELECT count(*)::int AS n ${pastPeriod}`.execute(ex);
+  const drivers = await sql<{ id: string; deletion_requested_at: Date; country: string | null }>`
+    SELECT d.driver_id AS id, d.deletion_requested_at, d.country ${pastPeriod} AND COALESCE(s.erase_on, ${DEFAULT_SETTING.eraseEnabled})
     ORDER BY d.deletion_requested_at LIMIT ${limit}`.execute(ex);
-  return [
-    ...riders.rows.map((r) => ({ kind: "rider" as const, id: r.id, requestedAt: r.deletion_requested_at, country: null })),
-    ...drivers.rows.map((d) => ({ kind: "driver" as const, id: d.id, requestedAt: d.deletion_requested_at, country: d.country })),
-  ];
+  return {
+    accounts: [
+      ...riders.rows.map((r) => ({ kind: "rider" as const, id: r.id, requestedAt: r.deletion_requested_at, country: null })),
+      ...drivers.rows.map((d) => ({ kind: "driver" as const, id: d.id, requestedAt: d.deletion_requested_at, country: d.country })),
+    ],
+    driversDue: count.rows[0]!.n,
+  };
 }
 
 async function waitingReason(ex: Executor, a: Due, now: Date, setting: Setting): Promise<"erase_off" | "open_trip" | "open_safety_case" | "not_due" | null> {
@@ -212,6 +240,8 @@ async function eraseOne(trx: Trx, a: Due, now: Date): Promise<Record<string, num
   await run("push_devices", sql`DELETE FROM push_devices WHERE actor = ${a.kind} AND subject_id = ${a.id}`);
   // Fable round 3: every Face ID row of the person (devices, status reports, old token hashes).
   counts["biometric"] = await eraseBiometricRows(trx, a.kind, a.id);
+  // Owner 2026-12-25: the numbers and e-mails he had before, and typed ones; before the bell notices go (it reads them).
+  Object.assign(counts, await eraseOldContacts(trx, a.kind, a.id));
   await run("notifications", sql`DELETE FROM notifications WHERE audience = ${a.kind} AND subject_id = ${a.id}`);
   // Review round 3 SHOULD: unused Apple / Google sign-in link tokens of the person's identities (name, e-mail) first.
   await run("auth_link_tokens", sql`DELETE FROM auth_link_tokens WHERE provider_subject IN (SELECT provider_subject FROM auth_provider_links WHERE actor = ${a.kind} AND subject_id = ${a.id}) AND app = ${a.kind}`);
@@ -259,6 +289,8 @@ async function eraseOne(trx: Trx, a: Due, now: Date): Promise<Record<string, num
     // v0.18.155 privacy: the first name the rider let a driver review show is wiped (the review text stays, anonymous).
     // v0.18.205 (contract.json#guestBooking.deletion): the guest names the rider typed go with his own name.
     await run("trips_guest_name", sql`UPDATE trips SET guest_name = NULL WHERE rider_id = ${a.id} AND guest_name IS NOT NULL`);
+    // M5 (contract.json#accountDeletion.erase): the first name each ride kept for its driver goes too; the rating stays.
+    await run("trips_rider_first_name", sql`UPDATE trips SET rider_summary = rider_summary - 'firstName' WHERE rider_id = ${a.id} AND jsonb_typeof(rider_summary) = 'object' AND jsonb_exists(rider_summary, 'firstName')`);
     await run("driver_reviews_name", sql`UPDATE driver_reviews SET name = NULL WHERE name IS NOT NULL AND trip_id IN (SELECT trip_id FROM trips WHERE rider_id = ${a.id})`);
     await trx
       .updateTable("riders")
@@ -294,16 +326,19 @@ async function eraseOne(trx: Trx, a: Due, now: Date): Promise<Record<string, num
 
 /**
  * The account_erase job: { due, erased }. due = accounts past their period and not blocked (the dry-run count while the
- * switch is off); erased = how many this run erased. Settled debt records go too.
+ * switch is off; every such driver, and the riders of this run); erased = how many this run erased. Settled debt records
+ * go too.
  */
 export async function eraseDueAccounts(ex: Executor, now: Date): Promise<{ due: number; erased: number }> {
-  let due = 0;
+  const { accounts, driversDue } = await dueAccounts(ex, now, ERASE_BATCH);
+  let due = driversDue;
   let erased = 0;
-  for (const a of await dueAccounts(ex, now, ERASE_BATCH)) {
+  for (const a of accounts) {
+    // Read again per account: a setting switched off after the question above still stops the erase.
     const setting = await deletionSetting(ex, a.country);
     const why = await waitingReason(ex, a, now, setting);
     if (why === "not_due" || why === "open_trip" || why === "open_safety_case") continue;
-    due += 1;
+    if (a.kind === "rider") due += 1;
     if (why === "erase_off") continue;
     const one = async (trx: Trx) => {
       // Review MUST-FIX 2: a request from before v0.18.134 (riders.deletion_requested_at since 0006) has no debt row yet:

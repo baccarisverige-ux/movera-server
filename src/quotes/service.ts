@@ -1,3 +1,4 @@
+import { archivedTypes } from "../pricing/archivedTypes.js";
 import { sql } from "kysely";
 import { holdAmountOf } from "../payments/cardZone.js";
 import { shownHoldPercentOf } from "../payments/rideCard.js";
@@ -196,9 +197,10 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
   // 2026-12-14 (contract.json#pickupLock.circle): every quote of the answer carries the radius of its circle.
   const lockMeters = await quotePickupLockMeters(trx, zone.zoneId, pricing.scope ?? zone.zoneId, pricing.document);
   const discounter = await quoteDiscounter(trx, { riderId, zoneId: zone.zoneId, currency: pricing.document.currency, paymentMethod: body.paymentMethod, pickupAt: kind === "scheduled" ? new Date(body.scheduledAt!) : null, now, contractVersion: options.contractVersion });
+  const archived = await archivedTypes(trx);
   for (const categoryId of wanted) {
     const category = pricing.document.categories[categoryId];
-    if (category === undefined || !category.enabled) {
+    if (category === undefined || !category.enabled || archived.has(categoryId)) {
       if (body.categoryIds !== undefined) throw badRequest(`${categoryId} is not offered here.`, "category_not_offered");
       continue;
     }

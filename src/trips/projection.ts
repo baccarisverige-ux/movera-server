@@ -425,7 +425,8 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
     ...(row.driver_summary && !riderSeesAssignedOnly ? { driver: row.driver_summary } : {}),
     ...(riderSeesAssignedOnly && row.driver_id ? { driverAssigned: true } : {}),
     // v0.18.7 (Q1): the rider as the driver sees him; never in the rider's own view.
-    ...(row.rider_summary && viewer !== "rider" ? { rider: row.rider_summary } : {}),
+    // RiderSummary requires firstName: after the rider is erased there is no name, so no `rider`.
+    ...((row.rider_summary as { firstName?: unknown } | null)?.firstName && viewer !== "rider" ? { rider: row.rider_summary } : {}),
     // v0.18.205 (contract.json#guestBooking): the guest booked for; the driver sees it only where he sees the account
     // holder's first name (from accept, set and cleared with rider_summary). No key on an ordinary trip.
     ...(row.guest_name && (viewer !== "driver" || row.rider_summary) ? { guestName: row.guest_name } : {}),
