@@ -15,7 +15,7 @@ import "./cardSchema.js";
 import { baselineFromAccount, driverBankHoldView, driverPayable, noBankHoldSql, runningBankHold } from "./bankChange.js";
 import { cardJobPaysPayoutSql, payoutDayInZone } from "../config/bankDetailsMode.js";
 import { bankStopSql } from "../drivers/bankApproved.js";
-import { companySendStopSql, companyStopAlerts, forgetNotSent, isCompanyMember, maybeSentSql, payoutPauseView, refuseCompanyMember, sentBefore } from "./companyStop.js";
+import { companySendStopSql, companyStopAlerts, forgetNotSent, isCompanyMember, maybeSentSql, payeeOfPayoutSql, payoutPauseView, refuseCompanyMember, sentBefore } from "./companyStop.js";
 
 /**
  * v0.18.223 (contract.json#cardPayments.payout + driverApp): the driver's bank for card rides is a Stripe Connect Express
@@ -54,7 +54,9 @@ async function homeOf(ex: Executor, driverId: string) {
 async function pendingPayouts(ex: Executor, driverId: string, currency?: string) {
   let q = ex
     .selectFrom("payouts")
-    .select(["payout_id", "driver_id", "zone_id", "currency", "amount_minor", "period_start", cardJobPaysPayoutSql(sql.ref("payouts.payout_id")).as("job_pays")])
+    .select(["payout_id", "driver_id", "zone_id", "currency", "amount_minor", "period_start", cardJobPaysPayoutSql(sql.ref("payouts.payout_id")).as("job_pays"),
+      // Their own bank is not approved (a payout that is a company's waits for its owner's, not for theirs).
+      sql<boolean>`(${payeeOfPayoutSql(sql.ref("payouts.payout_id"))} = payouts.driver_id AND ${bankStopSql(sql.ref("payouts.payout_id"))})`.as("bank_waits")])
     .where("driver_id", "=", driverId)
     .where("status", "=", "pending")
     .where("amount_minor", ">", "0")
@@ -81,8 +83,10 @@ export async function driverPayoutAccount(trx: Executor, driverId: string, now: 
   const paidHere = status === "active" && !(await isCompanyMember(trx, driverId));
   const next = paidHere ? await nextPayoutOf(trx, driverId, now) : null;
   const nextOn = next !== null && (await payoutDayInZone(trx, next.zoneId));
+  const pause = await payoutPauseView(trx, driverId);
+  const paused = pause.payoutPause !== undefined || (await runningBankHold(trx, driverId, now));
   // The whole waiting sum while they are not paid here or their payouts are paused, as before.
-  const waiting = next === null ? payouts.reduce((sum, p) => sum + Number(p.amount_minor), 0) + unpaid : await heldBySwitch(trx, payouts, account!.account_id, now);
+  const waiting = !paidHere || paused ? payouts.reduce((sum, p) => sum + Number(p.amount_minor), 0) + unpaid : await heldBack(trx, payouts, account!.account_id, now);
   return {
     status,
     // v0.18.226 (payoutHold.bankChange.driverApp): DriverPayoutAccount.bankHold while a bank change pause runs.
@@ -91,7 +95,7 @@ export async function driverPayoutAccount(trx: Executor, driverId: string, now: 
     // Never a made-up date: null while the payouts are paused (by an admin, after leaving a company, a bank change).
     // v0.18.271 (contract.json#bankPayouts.driverView): null too while the zone of his next payout has the switch off; a typed zone, paid by hand, shows the day (driverBankDetails.approvedBank.payoutDay).
     nextPayoutAt: nextOn ? next!.nextPayoutAt : null,
-    ...(await payoutPauseView(trx, driverId)),
+    ...pause,
   };
 }
 
@@ -409,16 +413,17 @@ async function payablePayouts(db: Db, now: Date): Promise<Map<string, PayablePay
 }
 
 /**
- * The owner, 25 Dec 2026 (contract.json#bankPayouts.waitingSum): what the switch holds back of one driver's pending payouts
- * (the oldest first): the amounts the run would send (planOf), each payout by its own zone. One Stripe already made is sent.
+ * The owner, 25 Dec 2026 (contract.json#bankPayouts.waitingSum): what the switch, or the driver's bank not being approved,
+ * holds back of one driver's pending payouts (the oldest first): the amounts the run would send (planOf), each payout by its
+ * own zone. One Stripe already made is sent.
  */
-async function heldBySwitch(ex: Executor, payouts: Awaited<ReturnType<typeof pendingPayouts>>, accountId: string, now: Date): Promise<number> {
+async function heldBack(ex: Executor, payouts: Awaited<ReturnType<typeof pendingPayouts>>, accountId: string, now: Date): Promise<number> {
   let sum = 0;
   let netted = 0;
   for (const p of payouts) {
     const { plan, sent } = await planOf(ex, { payoutId: p.payout_id, driverId: p.driver_id, zoneId: p.zone_id, currency: p.currency, accountId, gross: Number(p.amount_minor), periodStart: p.period_start }, now, netted);
     netted += plan.netted;
-    if (!p.job_pays && !sent) sum += plan.amount;
+    if ((!p.job_pays || p.bank_waits) && !sent) sum += plan.amount;
   }
   return sum;
 }
