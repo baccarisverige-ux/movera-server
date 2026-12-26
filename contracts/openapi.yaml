@@ -2851,8 +2851,9 @@ paths:
       description: 'v0.18.14: GET /notifications shows title and body in the account''s current language when the notice was
         stored with every language (data.texts, taken out of the answer): set_offline, signed_in_elsewhere, phone/email changed,
         rider trip moments. Rider trip moments (riderTripPush) are now also kept in the list (bell true). A refund sends the
-        rider a notice kind refund (bell + push). v0.18.83 (S2, owner ''Yes, 7 checks''): under overload it may answer 503
-        unavailable, reason server_busy, Retry-After 2 at once; the app keeps the last value (contract.json#fastDispatch.shedPolls).'
+        rider a notice kind refund (bell + push). v0.18.324: the rider trip moments are still stored, but no longer shown
+        in the rider''s list or counted (riderTripPush.note). v0.18.83 (S2, owner ''Yes, 7 checks''): under overload it may
+        answer 503 unavailable, reason server_busy, Retry-After 2 at once; the app keeps the last value (contract.json#fastDispatch.shedPolls).'
   /notifications/{notificationId}/read:
     post:
       operationId: markNotificationRead
@@ -10181,7 +10182,15 @@ paths:
         a security boundary: approval still needs documents.approve and is audited. A legal number (licence number, org number;
         a Swedish sole trader''s org number is his personal number, plate) is never in an error text or a log line. The audit
         (fleet.licence_number with source / documentId / reason, document.confirm with type / field) keeps the last 4 characters
-        only. Org numbers keep today''s visibility (admins see them; not widened, not narrowed).'
+        only. Org numbers keep today''s visibility (admins see them; not widened, not narrowed). v0.18.297 (A 2): an approval
+        of a paper that has a file (POST /admin/documents/{documentId}/review { decision: approved } of a document or a renewal,
+        and POST /admin/drivers/{driverId}/bank/review { decision: approved }) counts only for the file this admin opened
+        with GET /admin/documents/{documentId}/file, at its version now; the server keeps each opening in the audit (document.file),
+        so the review body carries nothing new. Never opened by this admin (an opening by another admin does not count, nor
+        one saved before the audit kept the version) = 409 conflict, reason not_opened; the driver sent a newer file after
+        the opening = 409 version_mismatch with the document as projection. In both cases nothing is approved and the admin
+        opens the file and approves again. Reject needs no opening. A paper with no file keeps its rule (reviewNeedsFile,
+        settings.adminCheck).'
       tags:
       - Admin · People
       x-actor:
@@ -13404,7 +13413,15 @@ paths:
         has no endpoint. POST /admin/drivers/{driverId}/bank/review { decision: approved | rejected, note? } (documents.approve)
         → Document: the review of the account''s bank details document (bank_statement: Kontobevis in Sweden, RIB in France),
         like POST /admin/documents/{documentId}/review (no expiry date: the type does not expire by default). No such document
-        uploaded: 404 not_found, reason bank_not_uploaded. Rejecting needs a note (400 invalid_request, reason note_required).'
+        uploaded: 404 not_found, reason bank_not_uploaded. Rejecting needs a note (400 invalid_request, reason note_required).
+        v0.18.297 (A 2): an approval of a paper that has a file (POST /admin/documents/{documentId}/review { decision: approved
+        } of a document or a renewal, and POST /admin/drivers/{driverId}/bank/review { decision: approved }) counts only for
+        the file this admin opened with GET /admin/documents/{documentId}/file, at its version now; the server keeps each
+        opening in the audit (document.file), so the review body carries nothing new. Never opened by this admin (an opening
+        by another admin does not count, nor one saved before the audit kept the version) = 409 conflict, reason not_opened;
+        the driver sent a newer file after the opening = 409 version_mismatch with the document as projection. In both cases
+        nothing is approved and the admin opens the file and approves again. Reject needs no opening. A paper with no file
+        keeps its rule (reviewNeedsFile, settings.adminCheck).'
       tags:
       - Admin · People
       x-actor:
@@ -14400,8 +14417,9 @@ paths:
       summary: Accept the published legal terms
       description: 'v0.10.0. When a legal item is published with reaccept true: the next time the app opens (never during
         a trip) it shows the new terms with ''Jag godkänner'' / ''J''accepte'' / ''I accept''; POST /account/terms/accept
-        { contentVersion } stores who accepted and when (GET /admin/content/legal/acceptances?zoneId lists them). Until accepted,
-        the rider cannot book and the driver cannot go online.'
+        { contentVersion } stores who accepted and when (GET /admin/content/legal/acceptances?zoneId lists them). It blocks
+        nothing, and since the owner''s order of 2026-12-26 the server sends the apps no reaccept true, so they ask nobody
+        again (contract.json#legal.block).'
       tags:
       - Account
       x-actor:
@@ -14974,19 +14992,20 @@ paths:
         { title, text } , privacy: LegalDocument } with title and text in sv / fr / en and the placeholders already filled.
         version 0 = the built-in drafts (nothing published). Unknown country: 404 not_found (reason legal_country_unknown).
         Apps read it on start and when they come back to the foreground (no stream event), and keep the last answer offline.
-        reacceptFrom = the newest version published with reaccept true (null when none was): the version a person must have
-        accepted (or a later one). v0.18.8: ?zoneId= (optional) fills {waitingRules} with that zone''s live waiting, no-show
-        and cancel numbers (contract.json#arrivedWaiting.termsTexts). Both apps show ''Terms'' and ''Privacy'' as two separate
-        links on the sign-in screen and in the menu, read from GET /legal/{country} of the start country (auth.startCountry),
+        reaccept is always false and reacceptFrom always null here (contract.json#legal.block); the version an admin published
+        with reaccept true is in GET /admin/legal/{country}. v0.18.8: ?zoneId= (optional) fills {waitingRules} with that zone''s
+        live waiting, no-show and cancel numbers (contract.json#arrivedWaiting.termsTexts). Both apps show ''Terms'' and ''Privacy''
+        as two separate links on the sign-in screen and in the menu, read from GET /legal/{country} of the start country (auth.startCountry),
         else of the account''s country. When reacceptFrom is not null and the person has not accepted a version >= reacceptFrom
         (it then accepts the live version), the next app start (never during a trip) shows the new terms with ''Jag godkänner''
-        / ''J''accepte'' / ''I accept''. Drafts (version 0) say so on their first line. A lawyer reviews the texts before
-        launch; the admin publishes the reviewed ones. v0.18.8: The Terms (contract.json#legal.defaults SE / FR, terms, sv
-        / fr / en) state the waiting, no-show and cancel rules (owner decision 4) in paragraphs 3.1–3.5. Paragraph 3.5 holds
-        the placeholder {waitingRules}: GET /legal/{country}?zoneId= fills it with the zone''s live numbers, one line per
-        category of the zone''s pricing and one per extra rule that is on, in the text''s language and the zone''s currency
-        (templates below); without zoneId (or a zone of another country) the paragraph is left out like any paragraph with
-        an empty placeholder. An admin who publishes own texts keeps {waitingRules} where the numbers should go.'
+        / ''J''accepte'' / ''I accept''; the server always sends null (contract.json#legal.block), so this screen does not
+        show. Drafts (version 0) say so on their first line. A lawyer reviews the texts before launch; the admin publishes
+        the reviewed ones. v0.18.8: The Terms (contract.json#legal.defaults SE / FR, terms, sv / fr / en) state the waiting,
+        no-show and cancel rules (owner decision 4) in paragraphs 3.1–3.5. Paragraph 3.5 holds the placeholder {waitingRules}:
+        GET /legal/{country}?zoneId= fills it with the zone''s live numbers, one line per category of the zone''s pricing
+        and one per extra rule that is on, in the text''s language and the zone''s currency (templates below); without zoneId
+        (or a zone of another country) the paragraph is left out like any paragraph with an empty placeholder. An admin who
+        publishes own texts keeps {waitingRules} where the numbers should go.'
       tags:
       - Account
       x-actor:
@@ -15127,13 +15146,8 @@ paths:
       operationId: acceptLegal
       summary: Accept the live legal texts of a country
       description: 'v0.18.5: POST /account/legal/accept { country, version } (rider, driver) → 204; version must be the live
-        one (409 conflict, reason terms_version_not_current). Who must accept: the newest version published with reaccept
-        true (LegalTexts.reacceptFrom) is the one that counts; accepting it or any later version satisfies it (accepting v3
-        also satisfies v2), and a later publish without reaccept never unblocks a person who did not accept it. Until then
-        the rider cannot book (POST /trips 409 conflict, reason terms_not_accepted) and the driver cannot go online (POST
-        /driver/availability 409 invalid_transition, reason terms_not_accepted); a person counts for the countries of his
-        zones (rider: the pickup zone; driver: his zones and his latest position''s zone). Version 0 needs no accept (accepted
-        at sign-up).'
+        one (409 conflict, reason terms_version_not_current). It stores who accepted which version and when. Nobody must accept
+        to go on: a person who did not accept books and goes online as before (contract.json#legal.block).'
       tags:
       - Account
       x-actor:
@@ -25525,7 +25539,8 @@ paths:
         rows, audience from the token, bell rows only, hidden kinds as in the list) answers { total, important, byGroup {
         trips, money, account, messages }, ungrouped }: total = every unread row, byGroup = unread rows per group (0 when
         none), ungrouped = unread rows without a group. Replaces counting GET /notifications?unreadOnly=true (capped at 50)
-        for the bell badge and the tab badges.'
+        for the bell badge and the tab badges. v0.18.324: for a rider the hidden kinds are the moments of a ride, listed in
+        riderTripPush.note.'
       tags:
       - Notifications & messages
       x-actor:
@@ -51160,9 +51175,9 @@ components:
         default | admin, publishedAt?, reaccept, reacceptFrom, terms: LegalDocument { title, text } , privacy: LegalDocument
         } with title and text in sv / fr / en and the placeholders already filled. version 0 = the built-in drafts (nothing
         published). Unknown country: 404 not_found (reason legal_country_unknown). Apps read it on start and when they come
-        back to the foreground (no stream event), and keep the last answer offline. reacceptFrom = the newest version published
-        with reaccept true (null when none was): the version a person must have accepted (or a later one). v0.18.8: ?zoneId=
-        (optional) fills {waitingRules} with that zone''s live waiting, no-show and cancel numbers (contract.json#arrivedWaiting.termsTexts).'
+        back to the foreground (no stream event), and keep the last answer offline. reaccept is always false and reacceptFrom
+        always null here (contract.json#legal.block); the version an admin published with reaccept true is in GET /admin/legal/{country}.
+        v0.18.8: ?zoneId= (optional) fills {waitingRules} with that zone''s live waiting, no-show and cancel numbers (contract.json#arrivedWaiting.termsTexts).'
       required:
       - country
       - version
@@ -51190,8 +51205,7 @@ components:
           - integer
           - 'null'
           minimum: 1
-          description: 'The newest version published with reaccept (null: none); a person must have accepted it or a later
-            version (contract.json#legal.accept).'
+          description: 'Always null: terms never block and the apps ask nobody again (contract.json#legal.block).'
         terms:
           $ref: '#/components/schemas/LegalDocument'
         privacy:
@@ -51274,13 +51288,8 @@ components:
     LegalAcceptCommand:
       type: object
       description: 'v0.18.5: POST /account/legal/accept { country, version } (rider, driver) → 204; version must be the live
-        one (409 conflict, reason terms_version_not_current). Who must accept: the newest version published with reaccept
-        true (LegalTexts.reacceptFrom) is the one that counts; accepting it or any later version satisfies it (accepting v3
-        also satisfies v2), and a later publish without reaccept never unblocks a person who did not accept it. Until then
-        the rider cannot book (POST /trips 409 conflict, reason terms_not_accepted) and the driver cannot go online (POST
-        /driver/availability 409 invalid_transition, reason terms_not_accepted); a person counts for the countries of his
-        zones (rider: the pickup zone; driver: his zones and his latest position''s zone). Version 0 needs no accept (accepted
-        at sign-up).'
+        one (409 conflict, reason terms_version_not_current). It stores who accepted which version and when. Nobody must accept
+        to go on: a person who did not accept books and goes online as before (contract.json#legal.block).'
       required:
       - country
       - version
@@ -60684,7 +60693,8 @@ components:
         rows, audience from the token, bell rows only, hidden kinds as in the list) answers { total, important, byGroup {
         trips, money, account, messages }, ungrouped }: total = every unread row, byGroup = unread rows per group (0 when
         none), ungrouped = unread rows without a group. Replaces counting GET /notifications?unreadOnly=true (capped at 50)
-        for the bell badge and the tab badges.'
+        for the bell badge and the tab badges. v0.18.324: for a rider the hidden kinds are the moments of a ride, listed in
+        riderTripPush.note.'
       required:
       - total
       - important
