@@ -59,7 +59,7 @@ describe("person replies chat-style (QO-1) and sees only the agent's first name 
     expect(seen.body["messages"].at(-1)).toMatchObject({ from: "support", adminName: "Sara", supportName: "Sara" });
     const again = await rider.post(`/support/tickets/${id}/messages`, { text: "Thanks, here is the receipt." });
     expect(again.status).toBe(201);
-    expect(again.body).toMatchObject({ status: "open", messages: [{ from: "rider" }, { from: "support" }, { from: "rider", text: "Thanks, here is the receipt." }] });
+    expect(again.body).toMatchObject({ status: "open", messages: [{ from: "rider" }, { from: "support", auto: "support_joined" }, { from: "support", text: "We look at it." }, { from: "rider", text: "Thanks, here is the receipt." }] });
     // another person's ticket is not found
     const other = await sim.rider(2);
     expect((await other.post(`/support/tickets/${id}/messages`, { text: "x" })).status).toBe(404);
@@ -237,15 +237,18 @@ describe("owner \"Leave ticket\": the claiming admin gives the ticket back to th
     for (const res of await Promise.all(tries)) expect([res.status]).toEqual([409]);
     expect((await agent.post(`/admin/tickets/${id}/reply`, { text: "On it" })).status).toBe(200);
     await agent.post(`/admin/tickets/${id}/solve`, {});
-    // Checker re-check (owner "until solved or handed over"): solving ends the claim; any support admin reopens.
-    const solvedView = (await other.get(`/admin/tickets/${id}`)).body;
-    expect(solvedView["assignedTo"]).toBeUndefined();
-    expect((await other.post(`/admin/tickets/${id}/reopen`, { reason: "Rider wrote again" })).body["status"]).toBe("open");
+    // Checker re-check (owner "until solved or handed over"): solving ends the claim. 0.18.308 (owner 2026-12-25): only
+    // who took part or a Super admin opens and reopens it.
+    expect((await agent.get(`/admin/tickets/${id}`)).body["assignedTo"]).toBeUndefined();
+    expect((await other.get(`/admin/tickets/${id}`)).body).toMatchObject({ reason: "ticket_held_by_other", details: ["ended"] });
+    expect((await other.post(`/admin/tickets/${id}/reopen`, { reason: "Rider wrote again" })).body).toMatchObject({ reason: "ticket_held_by_other", details: ["ended"] });
+    expect((await agent.post(`/admin/tickets/${id}/reopen`, { reason: "Rider wrote again" })).body["status"]).toBe("open");
     // Also when solved through an answer with status resolved.
     const id3 = await open();
     await agent.post(`/admin/tickets/${id3}/claim`, {});
     await agent.post(`/admin/tickets/${id3}/reply`, { text: "Done", status: "resolved" });
-    expect((await other.post(`/admin/tickets/${id3}/reopen`, { reason: "x" })).body["status"]).toBe("open");
+    expect((await other.post(`/admin/tickets/${id3}/reopen`, { reason: "x" })).body).toMatchObject({ reason: "ticket_held_by_other", details: ["ended"] });
+    expect((await owner.post(`/admin/tickets/${id3}/reopen`, { reason: "x" })).body["status"]).toBe("open");
     await agent.post(`/admin/tickets/${id}/claim`, {});
     await agent.post(`/admin/tickets/${id}/solve`, {});
     // Owner 2026-11-03: a Super admin can take over another admin's claim (audited); then only he acts.
@@ -439,7 +442,10 @@ describe("time limits", () => {
     expect((await agent.get(`/admin/tickets/${id}`)).body["late"]).toEqual({ reply: true, solve: false });
     sim.clock.now = new Date(sim.clock.now.getTime() + 3 * 86_400_000 + 1000);
     const later = await sim.admin("support");
-    expect((await later.get(`/admin/tickets/${id}`)).body["assignedTo"]).toMatchObject({ adminId: agent.id });
+    // 0.18.308: a colleague sees in the list who has it, and does not open it.
+    const row = ((await later.get("/admin/tickets?limit=100")).body["items"] as Json[]).find((t) => t["ticketId"] === id)!;
+    expect(row).toMatchObject({ assignedTo: { adminId: agent.id }, canOpen: false });
+    expect((await later.get(`/admin/tickets/${id}`)).body["reason"]).toBe("ticket_held_by_other");
     expect((await later.post(`/admin/tickets/${id}/claim`, {})).body["reason"]).toBe("ticket_claimed");
   });
 });

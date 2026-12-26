@@ -297,6 +297,12 @@ for (const c of COUNTRIES) {
       await solved("ticket_open");
     });
 
+    it("ticket_open of a safety ticket says so in its title", async () => {
+      const r = await rider();
+      await db().insertInto("support_tickets").values({ ticket_id: newId("tkt"), opened_by: "rider", rider_id: r, driver_id: null, trip_id: null, zone_id: c.zone, country: c.country, category: "safety", subject: "Help", created_at: NOW, updated_at: NOW, last_message_at: NOW, waiting_since: NOW } as never).execute();
+      expect(await raised("ticket_open")).toMatchObject({ level: "critical", title: "Safety ticket from Lina" });
+    });
+
     it("system_health when background jobs fail and are parked", async () => {
       await db().insertInto("timers").values({ kind: "x_test", ref_id: c.country, due_at: later(600), attempts: MAX_ATTEMPTS }).execute();
       const rows = await (async () => { await sweep(); return live("system_health"); })();

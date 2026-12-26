@@ -172,7 +172,13 @@ describe("the server decides, on every request", () => {
   it("the closed list: every other rider route of the server is refused before it reads anything", async () => {
     // Read from the server and the contract, so a new route is refused until the contract opens it.
     // Contract 0.18.318 (contract.json#zones.ownNames): an admin call the contract copy does not list yet; remove it with the copy.
-    const ops = contractOps({ "GET /admin/zones/names": { actors: ["admin"] } });
+    // v0.18.306: two routes of the admin panel. Remove them here when the contract copy has them.
+    const ops = contractOps({
+      "GET /admin/zones/names": { actors: ["admin"] },
+      "GET /admin/tickets/:ticketId/context": { actors: ["admin"], permission: "support.reply" },
+      "GET /admin/tickets/:ticketId/context/reports": { actors: ["admin"], permission: "support.reply" },
+      "POST /admin/tickets/:ticketId/note": { actors: ["admin"], permission: "support.reply" }, // v0.18.317
+    });
     const open = new Set([...RULES.open, ...RULES.runningRide.open.filter((r) => !r.includes("{"))].map((r) => r.replace(/\{(\w+)\}/g, ":$1")));
     await rider.get("/rider/profile"); // a token older than 15 minutes is refreshed first, like the app
     await moderate("banned");

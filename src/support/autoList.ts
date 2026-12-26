@@ -2,11 +2,15 @@ import { contract } from "../contract/contract.js";
 import { ApiError } from "../http/errors.js";
 
 /** Contract v0.18.231 (contract.json#supportDesk.autoMessages): the list of automatic messages an admin saves per country. */
-export type AutoWhen = "person_wrote" | "support_took" | "support_silent" | "person_silent" | "finished";
+export type AutoWhen = "person_wrote" | "support_took" | "support_silent" | "person_silent" | "finished" | "reopened";
 export type AutoMessage = { id: string; when: AutoWhen; on: boolean; minutes?: number; text: { sv: string; fr: string; en: string } };
 
+/** The tickets nobody is written to: the account is closed. */
+export const DELETION_CATEGORY = (contract as unknown as { deletionFollowUp: { category: string } }).deletionFollowUp.category;
 const SPEC = (contract as unknown as { supportDesk: { autoMessages: { when: AutoWhen[]; defaults: AutoMessage[] } } }).supportDesk.autoMessages;
 export const AUTO_DEFAULTS: readonly AutoMessage[] = SPEC.defaults;
+/** 0.18.299 `reopened`: not one of the standard messages; it is in a country's list only when staff put it there. */
+const WHEN: readonly AutoWhen[] = [...new Set<AutoWhen>([...SPEC.when, "reopened"])];
 export const SILENCES: readonly AutoWhen[] = ["support_silent", "person_silent"];
 /** The moments with a staff member: only their texts may name him. */
 export const NAMED: readonly AutoWhen[] = ["support_took", "finished"];
@@ -32,9 +36,9 @@ export function checkAutoMessages(raw: unknown): AutoMessage[] {
     seen.add(id);
     for (const key of Object.keys(m)) if (!["id", "when", "on", "minutes", "text"].includes(key)) throw invalid(id, `${key.slice(0, 40)} is not a field.`);
     const when = m["when"] as AutoWhen;
-    if (!SPEC.when.includes(when)) throw invalid(id, `when is one of ${SPEC.when.join(", ")}.`);
-    // The five standard ids are their `when`; a message with one of these ids has the same word as its `when`.
-    if ((SPEC.when as string[]).includes(id) && id !== when) throw invalid(id, `this id belongs to the standard message ${id}.`);
+    if (!WHEN.includes(when)) throw invalid(id, `when is one of ${WHEN.join(", ")}.`);
+    // The standard ids and `reopened` are their `when`; a message with one of these ids has the same word as its `when`.
+    if ((WHEN as readonly string[]).includes(id) && id !== when) throw invalid(id, `this id belongs to the standard message ${id}.`);
     if (typeof m["on"] !== "boolean") throw invalid(id, "on is true or false.");
     const minutes = m["minutes"];
     if (SILENCES.includes(when) ? !(typeof minutes === "number" && Number.isInteger(minutes) && minutes >= 1 && minutes <= MAX_MINUTES) : minutes !== undefined) {

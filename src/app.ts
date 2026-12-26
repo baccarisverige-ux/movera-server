@@ -55,6 +55,7 @@ import { cardRoutes } from "./payments/cardRoutes.js";
 import { riderFeeUse } from "./riders/feeStripe.js";
 import { driverInvoiceUse } from "./drivers/payMoveraStripe.js";
 import { realDataRoutes } from "./admin/realdataRoutes.js";
+import { ticketContextRoutes } from "./support/context/routes.js";
 import { financeRoutes } from "./finance/routes.js";
 import { adminEventRoutes } from "./realtime/adminEvents.js";
 import { driverRoutes } from "./drivers/routes.js";
@@ -517,6 +518,8 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     // v0.18.116 §94 (BQ-S10): the rider's live trip link and its two public reads (their own budget, per copy).
     await shareRoutes(app, { db, jwtSecret, ...(env.SHARE_LINK_BASE ? { linkBase: env.SHARE_LINK_BASE } : {}), perAddressPerMinute: shareOf(SHARE_LIMITS.perAddressPerMinute, env.WEB_COPIES), perTokenPerMinute: shareOf(SHARE_LIMITS.perTokenPerMinute, env.WEB_COPIES), ...(clock ? { clock } : {}) });
     await realDataRoutes(app, { db, jwtSecret, ...(hub ? { hub } : {}), ...(clock ? { clock } : {}) });
+    // v0.18.306 (contract.json#ticketContext): the ride and the persons beside a support ticket.
+    await ticketContextRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     await financeRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) }); // v0.18.153 P29 driver income year (DAC7)
     await invoiceRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) }); // v0.18.226 P1b ride invoices (contract.json#sellerDetails.invoice)
     await adminEventRoutes(app, { db, jwtSecret, ...(hub ? { hub } : {}), ...(clock ? { clock } : {}) });
