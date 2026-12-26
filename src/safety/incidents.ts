@@ -219,7 +219,7 @@ export async function raiseSos(
   // is connected); later SOS answer the stored result. The SMS step never fails the SOS (own savepoint).
   let contactsSms = row.contacts_sms as SosContactsSms | null;
   if (contactsSms === null) {
-    const written = await writeSosSms(trx, row, body.position ?? null, sms.connected, now, sms.warn);
+    const written = await writeSosSms(trx, row, body.position ?? null, pressedAt, sms.connected, now, sms.warn);
     contactsSms = written.result;
     sms.queued?.push(...written.queued);
     await appendIncidentEvent(trx, { ...row, contacts_sms: contactsSms }, "incident_updated", now);
