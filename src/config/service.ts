@@ -8,6 +8,7 @@ import { liveLocationProblem } from "../trips/liveLocation.js";
 import { searchingSheetProblem } from "./searchingSheet.js";
 import { busyLabelProblem } from "./busyLabel.js";
 import { livePickupEtaProblem } from "./livePickupEta.js";
+import { ownTurnsProblem } from "../maps/ownTurns/settings.js";
 import { mapCarsProblem } from "../riders/nearbyRoads/settings.js";
 import { staleFixProblem } from "../drivers/fixAge.js";
 import { searchStopProblem } from "../dispatch/searchStop.js";
@@ -238,6 +239,9 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
     // Job 34 A1 "the offer comes back": reoffer (checked here, so the rule holds whatever contract copy the schema check reads).
     const comeback = reofferProblem(document);
     if (comeback !== null) throw badRequest(`The dispatch document is not valid: ${comeback}.`, "invalid_document");
+    // contract.json#ownTurns.setting: the turns' zone switch, missing or { on } (checked here, whatever contract copy the schema check reads).
+    const turns = ownTurnsProblem(document);
+    if (turns !== null) throw badRequest(`The dispatch document is not valid: ${turns}.`, "invalid_document");
   }
   // Map cars on roads (docs/contract-notes/map-cars-roads.md §4): CountryRules.mapCars is checked here (the contract copy does not carry it yet).
   if (doc === "country_rules") {
