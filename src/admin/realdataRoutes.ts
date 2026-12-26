@@ -36,6 +36,7 @@ import { driverInScope, driverPaidMovera, listOwingDrivers } from "./driversOwin
 import { deletionRequests } from "../accounts/deletion.js";
 import { cardRefundStates } from "../payments/cardRefundOutcome.js";
 import { registerDeletedAccounts } from "../accounts/deletedAccountsRoutes.js";
+import { STAGES } from "../support/inbox.js";
 
 /**
  * contract v0.9.0 §16 (owner real-data decisions, part 3): payouts with lines, refunds, support tickets, ratings and
@@ -68,7 +69,7 @@ const MoneyBody = z.object({ amountMinor: z.number().int(), currency: z.string()
 const PaidMoveraBody = z.object({ expectedOwed: MoneyBody, amount: MoneyBody, reason: z.string().max(2000) });
 const RefundsQuery = { ...Page, ...TotalQuery, ...When, status: many(z.enum(["pending_approval", "done", "rejected"])), paymentId: z.string().max(80).optional(), tripId: ID.optional(), ...ZoneFilterQuery };
 const TicketStatus = z.enum(["open", "pending", "resolved", "closed"]);
-const TicketsQuery = { ...Page, ...TotalQuery, status: many(TicketStatus), priority: z.enum(["low", "normal", "high", "urgent"]).optional(), tripId: ID.optional(), riderId: ID.optional(), driverId: ID.optional(), q: z.string().max(200).optional(), assignedTo: z.union([z.literal("me"), z.literal("none"), ID]).optional(), origin: z.enum(["person", "movera"]).optional(), ...ZoneFilterQuery };
+const TicketsQuery = { ...Page, ...TotalQuery, status: many(TicketStatus), priority: z.enum(["low", "normal", "high", "urgent"]).optional(), tripId: ID.optional(), riderId: ID.optional(), driverId: ID.optional(), q: z.string().max(200).optional(), assignedTo: z.union([z.literal("me"), z.literal("none"), ID]).optional(), origin: z.enum(["person", "movera"]).optional(), order: z.enum(["waiting", "newest"]).optional(), personKind: z.enum(["rider", "driver"]).optional(), stage: many(z.enum(STAGES)), counts: z.enum(["true", "false"]).optional().transform((v) => v === "true"), ...ZoneFilterQuery };
 const OwnTicketsQuery = z.object({ ...Page, status: TicketStatus.optional() });
 const TicketBody = z.object({ tripId: ID.optional(), category: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/), subject: z.string().trim().min(1).max(200), text: z.string().trim().min(1).max(5000) });
 /** v0.18.30 (contract.json#smallFixes.ticketReasons): a bad category or subject / text gets its own reason. */
@@ -98,6 +99,8 @@ const DESK_BODIES = {
   topic: z.object({ category: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/) }),
   waiting: z.object({ waiting: z.boolean() }),
   solve: z.object({ note: z.string().max(2000).optional() }),
+  // v0.18.317 (contract.json#supportDesk.note)
+  note: z.object({ note: staffText(2000) }),
   // v0.18.231 (contract.json#supportDesk.finish)
   finish: z.object({ text: staffText(5000).optional() }).strict(),
   reopen: z.object({ reason: REASON }),

@@ -12,6 +12,7 @@ import { googleUse, readGoogleBudget } from "../maps/googleBudget.js";
 import { serverStripeStatus, type StripeOffReason } from "../payments/stripeKeys.js";
 import { settingsOf as supportSettingsOf } from "../support/desk.js";
 import { SUPPORT_FALLBACK_COUNTRY } from "../support/claims.js";
+import { SAFETY_TOPICS } from "../support/inbox.js";
 import { AlertSettings, hhmm, levelFor, METRIC_UNITS, render, rulesOf, SWEEP_MS, type Level, type Text } from "./kinds.js";
 
 /**
@@ -337,8 +338,8 @@ async function riderCauses(ctx: Ctx): Promise<Cause[]> {
     if (level) out.push({ key: `rider_cancels:${r.rider_id}`, kind: "rider_cancels", country, zoneId: r.zone_id, level, title: T("{0} cancels {1}% of rides", [name(r.first_name, "Rider"), rate]), detail: T("{0} rides", [Number(r.rides)]), ref: { riderId: r.rider_id } });
   }
   // v0.18.231 (alertDesk kind ticket_open): a person waits for an answer, whether somebody has the ticket or not.
-  const tickets = await sql<{ ticket_id: string; zone_id: string | null; country: string | null; driver_id: string | null; rider: string | null; driver: string | null; held_by: string | null; waiting_since: Date }>`
-    SELECT s.ticket_id, s.zone_id, s.country, s.driver_id, r.first_name AS rider, d.first_name AS driver, a.first_name AS held_by, s.waiting_since
+  const tickets = await sql<{ ticket_id: string; zone_id: string | null; country: string | null; driver_id: string | null; category: string; rider: string | null; driver: string | null; held_by: string | null; waiting_since: Date }>`
+    SELECT s.ticket_id, s.zone_id, s.country, s.driver_id, s.category, r.first_name AS rider, d.first_name AS driver, a.first_name AS held_by, s.waiting_since
       FROM support_tickets s LEFT JOIN riders r ON r.rider_id = s.rider_id LEFT JOIN drivers d ON d.driver_id = s.driver_id
       LEFT JOIN admins a ON a.admin_id = s.assigned_admin_id
      WHERE s.status = 'open' AND s.waiting_since IS NOT NULL`.execute(ctx.ex);
@@ -346,7 +347,7 @@ async function riderCauses(ctx: Ctx): Promise<Cause[]> {
     const country = countryOf(ctx, t.zone_id, t.country ?? SUPPORT_FALLBACK_COUNTRY);
     const k = settingsOf(ctx, country).kind("ticket_open");
     const who = t.driver_id ? name(t.driver, "Driver") : name(t.rider, "Rider");
-    if (k.on) out.push({ key: `ticket_open:${t.ticket_id}`, kind: "ticket_open", country, zoneId: t.zone_id, level: k.level, title: T("Support ticket from {0}", [who]), detail: t.held_by ? T("{0} · {1} · {2}", [zoneName(ctx, t.zone_id), t.ticket_id, t.held_by]) : T("{0} · {1}", [zoneName(ctx, t.zone_id), t.ticket_id]), ref: { ticketId: t.ticket_id }, since: t.waiting_since });
+    if (k.on) out.push({ key: `ticket_open:${t.ticket_id}`, kind: "ticket_open", country, zoneId: t.zone_id, level: k.level, title: T(SAFETY_TOPICS.includes(t.category) ? "Safety ticket from {0}" : "Support ticket from {0}", [who]), detail: t.held_by ? T("{0} · {1} · {2}", [zoneName(ctx, t.zone_id), t.ticket_id, t.held_by]) : T("{0} · {1}", [zoneName(ctx, t.zone_id), t.ticket_id]), ref: { ticketId: t.ticket_id }, since: t.waiting_since });
   }
   return out;
 }

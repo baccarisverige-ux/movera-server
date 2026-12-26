@@ -28,6 +28,6 @@ it("a suspended driver opens a ticket, reads the answer and writes again, also a
   const id = opened.body["ticketId"] as string;
   expect((await owner.post(`/admin/tickets/${id}/reply`, { text: "We look at it." })).status).toBe(200);
   driver.session = await sim.signIn(driver.login, "driver");
-  expect((await driver.get(`/support/tickets/${id}`)).body["messages"]).toHaveLength(2);
+  expect((await driver.get(`/support/tickets/${id}`)).body["messages"]).toMatchObject([{ from: "driver" }, { auto: "support_joined" }, { from: "support" }]);
   expect((await driver.post(`/support/tickets/${id}/messages`, { text: "Thank you." })).status).toBe(201);
 });

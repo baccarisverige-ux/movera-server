@@ -21,6 +21,11 @@ import { contractOps as contractOpsOf, serverRoutes, type Op } from "./routeMatr
 const EXTRA: Record<string, Op> = {
   // Contract 0.18.318 (contract.json#zones.ownNames): the names of an admin's own zones. Remove this one with the contract copy.
   "GET /admin/zones/names": { actors: ["admin"] },
+  // v0.18.306: the ride and the persons beside a support ticket. Remove these two when the contract copy has them.
+  "GET /admin/tickets/:ticketId/context": { actors: ["admin"], permission: "support.reply" },
+  "GET /admin/tickets/:ticketId/context/reports": { actors: ["admin"], permission: "support.reply" },
+  // v0.18.317: the private note. Remove it when the contract copy has it.
+  "POST /admin/tickets/:ticketId/note": { actors: ["admin"], permission: "support.reply" },
   // Plan job 13: card refunds the card could not take. Remove these two when the contract copy has them.
   "GET /admin/refunds/card-failed": { actors: ["admin"], permission: "finance.read" },
   "POST /admin/refunds/card-failed/:failureId/let-rider-choose": { actors: ["admin"], permission: "payments.refund" },
