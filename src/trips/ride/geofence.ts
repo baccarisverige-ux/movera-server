@@ -143,10 +143,17 @@ export function pickupGeofenceHandler(autoArrive: AutoArrive): TimerHandler {
     const now = timer.firedAt;
     const trip = await lockTripNow(trx, timer.refId);
     if (!trip || !trip.driver_id || (trip.status !== "driver_to_pickup" && trip.status !== "arrived" && !ON_THE_WAY.has(trip.status))) return;
-    const fix = await trx.selectFrom("driver_locations").select(["lat", "lng", "accuracy", "measured_at", "speed_mps"]).where("driver_id", "=", trip.driver_id).executeTakeFirst();
-    if (!fix || fix.accuracy > AUTO_MAX_ACCURACY_METERS) return;
+    const fix = await trx.selectFrom("driver_locations").select(["lat", "lng", "accuracy", "measured_at", "speed_mps", "heard_at"]).where("driver_id", "=", trip.driver_id).executeTakeFirst();
+    // v0.18.269 (sendAge.noWidth): accuracy 0 is unknown (wide), never a precise fix.
+    if (!fix || fix.accuracy > AUTO_MAX_ACCURACY_METERS || fix.accuracy <= 0) return;
     const maxAge = await positionMaxAge(trx, trip.zone_id);
-    if (Math.abs(now.getTime() - fix.measured_at.getTime()) > maxAge * 1000) return;
+    // LOC-9 (contract.json#sendAge.server): the PLACE's age on the server's clock when the app sent its age at sending
+    // (heard_at), else by the phone's date as before. The fixes' own times stay the phone's (one clock, so the confirm rule's
+    // gaps are right); a moment taken from them is moved onto the server's clock by the same offset (shift).
+    const placeAt = fix.heard_at ?? fix.measured_at;
+    if (Math.abs(now.getTime() - placeAt.getTime()) > maxAge * 1000) return;
+    const offsetMs = fix.heard_at ? fix.heard_at.getTime() - fix.measured_at.getTime() : 0;
+    const shift = (d: Date) => new Date(d.getTime() + offsetMs);
     const fence = await tripGeofence(trx, trip);
     // The trip's counting fixes up to the latest one, newest first (trip_locations is written before this job is booked).
     const rows = await trx
@@ -155,6 +162,7 @@ export function pickupGeofenceHandler(autoArrive: AutoArrive): TimerHandler {
       .where("trip_id", "=", trip.trip_id)
       .where("driver_id", "=", trip.driver_id)
       .where("accuracy", "<=", AUTO_MAX_ACCURACY_METERS)
+      .where("accuracy", ">", 0)
       .where("measured_at", "<=", fix.measured_at)
       .where("measured_at", ">=", new Date(fix.measured_at.getTime() - maxAge * 1000))
       .orderBy("measured_at", "desc")
@@ -191,7 +199,7 @@ export function pickupGeofenceHandler(autoArrive: AutoArrive): TimerHandler {
       if (!open || !openStop) return;
       const first = confirmedBy(fixesTo(openStop), open.away ? within : beyond, rule, Boolean(open.away), apart);
       if (!first) return;
-      const changed = open.away ? stopBackAt(open, first.measuredAt, now) : stopAwayFrom(open, first.measuredAt, now);
+      const changed = open.away ? stopBackAt(open, shift(first.measuredAt), now) : stopAwayFrom(open, shift(first.measuredAt), now);
       await writeStopVisits(trx, trip, visits.map((v) => (v.stopIndex === open.stopIndex ? changed : v)), now);
       return;
     }
@@ -204,12 +212,12 @@ export function pickupGeofenceHandler(autoArrive: AutoArrive): TimerHandler {
     if (!waiting) return;
     if (!waiting.away) {
       const first = confirmedBy(fixes, (f) => f.meters > fence.leaveMeters, rule, false, apart);
-      if (first) await writeWaiting(trx, trip, awayFrom(waiting, first.measuredAt, now), now);
+      if (first) await writeWaiting(trx, trip, awayFrom(waiting, shift(first.measuredAt), now), now);
       return;
     }
     const first = confirmedBy(fixes, within, rule, true, apart);
     if (first) {
-      const back = backAt(waiting, first.measuredAt, now);
+      const back = backAt(waiting, shift(first.measuredAt), now);
       await rebookWaitingAlerts(trx, trip.trip_id, back);
       await writeWaiting(trx, trip, back, now);
     }

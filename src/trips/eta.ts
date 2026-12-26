@@ -1,5 +1,6 @@
 import type { Trx } from "../db/db.js";
 import { appendTripEvent, type TripRow } from "../db/tripLog.js";
+import { hasGoodPlace, placeMeasuredAt } from "../drivers/sendAge.js";
 import { ETA_FIX_MAX_AGE_SECONDS, fixView, STALE_AFTER_SECONDS } from "../drivers/service.js";
 import { contract } from "../contract/contract.js";
 import { scheduleTimer, cancelTimer, type TimerHandler } from "../jobs/timers.js";
@@ -54,9 +55,9 @@ export function estimateEta(from: Place, to: Place, target: "pickup" | "dropoff"
 export const isFreshEta = (eta: TripEta | null | undefined, now: Date): eta is TripEta => !!eta && now.getTime() - Date.parse(eta.at) <= ETA_STALE_MS;
 /** Checker L5: a position older than dispatch's "gone" age (STALE_AFTER_SECONDS) is not routed; the previous ETA is kept as source stale. */
 /** No fix received for 120 s, or (G5 live re-test) the fix itself measured longer ago than ETA_FIX_MAX_AGE_SECONDS. */
-export const isStaleFix = (fix: { received_at: Date; measured_at?: Date }, now: Date): boolean =>
+export const isStaleFix = (fix: { received_at: Date; measured_at?: Date | undefined; heard_at?: Date | null | undefined; good_at?: Date | null | undefined }, now: Date): boolean =>
   now.getTime() - fix.received_at.getTime() > STALE_AFTER_SECONDS * 1000 ||
-  (fix.measured_at !== undefined && now.getTime() - fix.measured_at.getTime() > ETA_FIX_MAX_AGE_SECONDS * 1000);
+  (fix.measured_at !== undefined && now.getTime() - placeMeasuredAt({ ...fix, measured_at: fix.measured_at }).getTime() > ETA_FIX_MAX_AGE_SECONDS * 1000);
 const staleOf = (previous: TripEta, target: "pickup" | "dropoff", now: Date): TripEta => ({ ...previous, target, at: now.toISOString(), source: "stale" });
 
 /** Books the first tick (at accept, and for a trip that has none yet). */
@@ -82,7 +83,9 @@ export function etaHandler(router: Router, traffic?: Router): TimerHandler {
       if (trip.status === "arrived") await scheduleTimer(trx, { kind: TRIP_ETA, refId: trip.trip_id, dueAt: new Date(now.getTime() + ETA_EVERY_MS), payload: {} });
       return;
     }
-    const fix = await trx.selectFrom("driver_locations").selectAll().where("driver_id", "=", trip.driver_id!).executeTakeFirst();
+    const stored = await trx.selectFrom("driver_locations").selectAll().where("driver_id", "=", trip.driver_id!).executeTakeFirst();
+    // LOC-5: the last good place; only wide positions ever heard = no position.
+    const fix = stored && hasGoodPlace(stored) ? stored : undefined;
     await scheduleTimer(trx, { kind: TRIP_ETA, refId: trip.trip_id, dueAt: new Date(now.getTime() + ETA_EVERY_MS), payload: {} });
     if (!fix) {
       // v0.18.13 (G5-8): no position at all is no proof the driver is coming.
@@ -152,7 +155,7 @@ export function etaHandler(router: Router, traffic?: Router): TimerHandler {
     const withVersion = { ...eta, legVersion, ...(nextStop ? { nextStop } : {}) };
     // The stored ETA carries the same legVersion / nextStop, so every read equals the event.
     await trx.updateTable("trips").set({ eta: JSON.stringify(withVersion) }).where("trip_id", "=", trip.trip_id).execute();
-    await appendTripEvent(trx, { tripId: trip.trip_id, kind: "location", version: trip.version, occurredAt: now, location: fixView(fix), etaSeconds: eta.etaSeconds, eta: legRoute ? { ...withVersion, legRoute } : withVersion });
+    await appendTripEvent(trx, { tripId: trip.trip_id, kind: "location", version: trip.version, occurredAt: now, location: fixView({ ...fix, accuracy: fix.good_accuracy ?? fix.accuracy }), etaSeconds: eta.etaSeconds, eta: legRoute ? { ...withVersion, legRoute } : withVersion });
     // v0.18.13 (contract.json#riderTripPush): "your driver is almost there", once per driver.
     if (target === "pickup" && leg !== null) await maybePushArriving(trx, trip, eta.etaSeconds, now);
   };
@@ -163,7 +166,7 @@ export function etaHandler(router: Router, traffic?: Router): TimerHandler {
     const target = etaTarget(trip);
     if (target === null) return null;
     const fix = await db.selectFrom("driver_locations").selectAll().where("driver_id", "=", trip.driver_id!).executeTakeFirst();
-    if (!fix || isStaleFix(fix, timer.firedAt)) return null;
+    if (!fix || !hasGoodPlace(fix) || isStaleFix(fix, timer.firedAt)) return null;
     const to = (target === "pickup" ? trip.pickup : trip.dropoff) as Place;
     // v0.18.163: live traffic on → the stored Google route (a call only after accept, off the route or far behind).
     const stops = (Array.isArray(trip.stops) ? (trip.stops as Place[]) : []).map((p) => ({ lat: p.lat, lng: p.lng }));
@@ -177,13 +180,13 @@ export function etaHandler(router: Router, traffic?: Router): TimerHandler {
 }
 
 /** The ETA for a read of the trip: the stored one while fresh, else the estimate from the driver's latest fix. */
-export function etaForRead(trip: TripRow, fix: Place & { received_at?: Date; measured_at?: Date }, now: Date): TripEta | null {
+export function etaForRead(trip: TripRow, fix: Place & { received_at?: Date; measured_at?: Date; heard_at?: Date | null; good_at?: Date | null }, now: Date): TripEta | null {
   const target = etaTarget(trip);
   if (target === null) return null;
   const stored = trip.eta as TripEta | null;
   if (isFreshEta(stored, now) && stored.target === target) return stored;
   // An old position gives no new estimate: the last ETA, marked stale (none when there never was one).
-  if (fix.received_at !== undefined && isStaleFix({ received_at: fix.received_at, measured_at: fix.measured_at }, now)) return stored && stored.target === target ? staleOf(stored, target, now) : null;
+  if (fix.received_at !== undefined && isStaleFix({ received_at: fix.received_at, measured_at: fix.measured_at, heard_at: fix.heard_at, good_at: fix.good_at }, now)) return stored && stored.target === target ? staleOf(stored, target, now) : null;
   return estimateEta(fix, (target === "pickup" ? trip.pickup : trip.dropoff) as Place, target, now);
 }
 

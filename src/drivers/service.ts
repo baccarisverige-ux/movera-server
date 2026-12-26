@@ -1,4 +1,5 @@
-import { sql } from "kysely";
+import { heardAtOf, isWide, resendAgeMs, WIDE_METERS } from "./sendAge.js";
+import { sql, type RawBuilder } from "kysely";
 import { adminBankHoldView, adminBankHoldViews } from "../payments/bankChange.js";
 import { resolveCarNames } from "../carCatalogue/service.js";
 import { refuseOldApp, type AppClient } from "../config/appUpdate.js";
@@ -115,7 +116,7 @@ export type DriverRow = {
   driving_since?: Date | null;
 };
 
-type Fix = { lat: number; lng: number; accuracy: number; heading?: number; speedMps?: number; moving?: boolean; measuredAt: string; resentAt?: string | undefined };
+type Fix = { lat: number; lng: number; accuracy: number; heading?: number; speedMps?: number; moving?: boolean; measuredAt: string; resentAt?: string | undefined; /** v0.18.267 (contract.json#sendAge). */ ageAtSendMs?: number };
 
 export async function loadDriver(ex: Executor, driverId: string, lock = false): Promise<DriverRow> {
   let query = ex.selectFrom("drivers").selectAll().where("driver_id", "=", driverId);
@@ -540,6 +541,41 @@ async function noteRepeatedPosition(trx: Trx, driverId: string, fixes: Fix[], ac
   await scheduleRideCheckScan(trx, active, now, { key: sameFixKey(stored), at: now.toISOString() });
 }
 
+type Placed = { fix: Fix; at: Date; heard: Date | null };
+/**
+ * LOC-9: is this batch's newest position newer than the newest one heard? With both ages known the server's clock alone
+ * decides (the phone's date can be minutes off); the same fix sent again counts (G5: it refreshes received_at). An app that
+ * sends no age: by the phone's date, as before.
+ */
+const newerHeard = ({ at, heard }: Placed) => heard === null
+  ? sql<boolean>`(driver_locations.measured_at <= ${at} OR (driver_locations.wide AND driver_locations.good_at IS NULL))`
+  : sql<boolean>`(driver_locations.measured_at = ${at} OR (CASE WHEN driver_locations.heard_at IS NOT NULL THEN driver_locations.heard_at <= ${heard} ELSE driver_locations.measured_at <= ${at} OR driver_locations.received_at < ${heard} END))`;
+/** LOC-5: the same question for the batch's newest good place against the stored one (none stored yet: yes). */
+const newerPlace = (good: Placed | undefined) => good === undefined ? sql<boolean>`false` : good.heard === null
+  ? sql<boolean>`(driver_locations.measured_at <= ${good.at} OR (driver_locations.wide AND driver_locations.good_at IS NULL))`
+  : sql<boolean>`(driver_locations.measured_at = ${good.at} OR (CASE WHEN driver_locations.heard_at IS NOT NULL THEN driver_locations.good_at IS NULL OR driver_locations.good_at <= ${good.heard} ELSE driver_locations.measured_at <= ${good.at} OR driver_locations.received_at < ${good.heard} END))`;
+
+/** What a batch changes in the stored row: the "heard" columns by newerHeard, the car's place by newerPlace. */
+function storedPlaceSet(latest: Placed, good: Placed | undefined) {
+  const heard = newerHeard(latest), place = newerPlace(good);
+  const pick = <T>(when: RawBuilder<boolean>, column: string) => sql<T>`CASE WHEN ${when} THEN ${sql.ref(`excluded.${column}`)} ELSE ${sql.ref(`driver_locations.${column}`)} END`;
+  // Only wide positions so far and still no good one: the row follows the newest one (it is no place for any reader).
+  const at = sql<boolean>`(${place} OR (${heard} AND driver_locations.wide AND driver_locations.good_at IS NULL))`;
+  return {
+    lat: pick<number>(at, "lat"), lng: pick<number>(at, "lng"), heading: pick<number | null>(at, "heading"), speed_mps: pick<number | null>(at, "speed_mps"), moving: pick<boolean>(at, "moving"),
+    measured_at: pick<Date>(at, "measured_at"), zone_id: pick<string | null>(at, "zone_id"), resent_at: pick<Date | null>(at, "resent_at"), stale_until: pick<Date | null>(at, "stale_until"),
+    accuracy: pick<number>(heard, "accuracy"), received_at: pick<Date>(heard, "received_at"), silent_after: pick<Date | null>(heard, "silent_after"), silent_push_due: pick<Date | null>(heard, "silent_push_due"), heard_at: pick<Date | null>(heard, "heard_at"), wide: pick<boolean>(heard, "wide"),
+    // The same place sent again keeps its first time. A row from before 0234 gets its own when a wide position follows it.
+    good_at: sql<Date | null>`CASE
+      WHEN ${place} AND driver_locations.measured_at = excluded.measured_at AND driver_locations.lat = excluded.lat AND driver_locations.lng = excluded.lng AND NOT (driver_locations.wide AND driver_locations.good_at IS NULL)
+        THEN least(excluded.good_at, coalesce(driver_locations.good_at, driver_locations.received_at))
+      WHEN ${place} THEN excluded.good_at
+      WHEN driver_locations.good_at IS NULL AND NOT driver_locations.wide AND driver_locations.accuracy > 0 AND driver_locations.accuracy <= ${WIDE_METERS} THEN least(driver_locations.measured_at, driver_locations.received_at)
+      ELSE driver_locations.good_at END`,
+    good_accuracy: sql<number | null>`CASE WHEN ${place} THEN excluded.good_accuracy WHEN driver_locations.good_at IS NULL AND NOT driver_locations.wide THEN driver_locations.accuracy ELSE driver_locations.good_accuracy END`,
+  };
+}
+
 async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: string | undefined, now: Date, facts: LocationFacts): Promise<{ accepted: number; position?: { lat: number; lng: number } }> {
   // v0.18.218 (contract.json#staleFix.server): a fix the phone sent again (resentAt) from a car that stands still is kept
   // while it was measured within the country's staleFixMaxMinutes (never less than the 10 minutes of before); every other
@@ -547,9 +583,13 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
   const staleMs = Math.max(MAX_FIX_AGE_MS, facts.stale_fix_minutes * 60_000);
   const fresh = fixes
     .map((fix) => ({ fix, at: new Date(fix.measuredAt) }))
-    .map(({ fix, at }) => ({ fix, at, staleUntil: staleUntilOf(fix, at, resentOf(fix, at, now), facts.stale_fix_minutes), resentAt: resentOf(fix, at, now) }))
-    .filter(({ at, staleUntil }) => !Number.isNaN(at.getTime()) && now.getTime() - at.getTime() <= (staleUntil === null ? MAX_FIX_AGE_MS : staleMs) && at.getTime() - now.getTime() <= MAX_FIX_AHEAD_MS)
-    .sort((a, b) => a.at.getTime() - b.at.getTime());
+    .map(({ fix, at }) => ({ fix, at, heard: heardAtOf(fix, now), staleUntil: staleUntilOf(fix, at, resentOf(fix, at, now), facts.stale_fix_minutes), resentAt: resentOf(fix, at, now) }))
+    // LOC-9 (contract.json#sendAge.server): a position with its age at sending is judged on the server's clock (its age),
+    // never by the phone's date, so a phone clock minutes off loses nothing; one without keeps the rules of before.
+    .filter(({ at, heard, staleUntil }) => !Number.isNaN(at.getTime()) && (heard !== null
+      ? now.getTime() - heard.getTime() <= (staleUntil === null ? MAX_FIX_AGE_MS : staleMs)
+      : now.getTime() - at.getTime() <= (staleUntil === null ? MAX_FIX_AGE_MS : staleMs) && at.getTime() - now.getTime() <= MAX_FIX_AHEAD_MS))
+    .sort((a, b) => (a.heard !== null && b.heard !== null ? a.heard.getTime() - b.heard.getTime() : a.at.getTime() - b.at.getTime()));
   if (fresh.length === 0) {
     await noteRepeatedPosition(trx, driverId, fixes, facts.active, now);
     return { accepted: 0 };
@@ -557,26 +597,39 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
   // S4 B1.23: the first fix stored after an outage marks it (before it is written).
   await noteFixAfterOutage(trx, now);
   const latest = fresh[fresh.length - 1]!;
-  const zone = await zoneAt(trx, latest.fix);
+  // LOC-5 (contract.json#sendAge.width / noWidth): a wide position is heard (received_at, silent_after, accuracy, heard_at,
+  // wide) but is never the car's place: the place columns hold the newest GOOD one. A wide one fills them only while there is
+  // no good one yet (lat / lng are NOT NULL), with good_at NULL: every reader then has no place (sendAge.ts hasGoodPlace).
+  const good = fresh.findLast(({ fix }) => !isWide(fix.accuracy));
+  const place = good ?? latest;
+  // When it was the car's place, on the server's clock: received - its age at sending. An app that sends no age: the age
+  // of a place it marks as sent again (one phone clock), and how much older it is than the batch's newest one.
+  const goodAt = good === undefined ? null : (good.heard ?? new Date(now.getTime() - resendAgeMs(latest.fix) - Math.max(0, latest.at.getTime() - good.at.getTime())));
+  const zone = await zoneAt(trx, place.fix);
   const values = {
     driver_id: driverId,
-    lat: latest.fix.lat,
-    lng: latest.fix.lng,
+    lat: place.fix.lat,
+    lng: place.fix.lng,
     accuracy: latest.fix.accuracy,
-    heading: latest.fix.heading ?? null,
-    speed_mps: latest.fix.speedMps ?? null,
-    moving: latest.fix.moving ?? false,
-    measured_at: latest.at,
+    heading: place.fix.heading ?? null,
+    speed_mps: place.fix.speedMps ?? null,
+    moving: place.fix.moving ?? false,
+    measured_at: place.at,
     received_at: now,
     zone_id: zone?.zoneId ?? null,
     // v0.18.218 (contract.json#staleFix): the re-send mark, and until when this point of a still car counts (fixAge.ts).
     // A newly measured fix (or an app that does not send resentAt) writes NULL in both: the 300 s rule of before.
-    resent_at: latest.resentAt,
-    stale_until: latest.staleUntil,
+    resent_at: place.resentAt,
+    stale_until: place.staleUntil,
     // v0.18.220 (contract.json#silentWhileOnline): from when he counts as silent if nothing more arrives, and when the
     // one "still online" push of that silence is due. Every stored position moves both forward (silent.ts).
     silent_after: new Date(now.getTime() + facts.silent.excludeSeconds * 1000),
     silent_push_due: new Date(now.getTime() + facts.silent.pushSeconds * 1000),
+    // LOC-9: when the newest position was heard on the server's clock (NULL = no age sent), and whether it is wide.
+    heard_at: latest.heard,
+    wide: isWide(latest.fix.accuracy),
+    good_at: goodAt,
+    good_accuracy: good?.fix.accuracy ?? null,
   };
   // Only a newer fix replaces the stored one (batches can arrive out of order on a bad connection).
   // G5 live re-test: the same fix sent again (a phone standing still re-sends its last OS fix with the OS's own
@@ -584,18 +637,21 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
   // Live 5+5 2026-11-08 (problem 4): the position it replaces comes back in the same statement (a WITH reads the row
   // as it was), so the ETA check below sees where the driver was; no row back = an older fix, nothing replaced.
   const replaced = await trx
-    .with("prev", (db) => db.selectFrom("driver_locations").select(["lat", "lng", "measured_at"]).where("driver_id", "=", driverId))
+    .with("prev", (db) => db.selectFrom("driver_locations").select(["lat", "lng", "measured_at", "wide", "good_at"]).where("driver_id", "=", driverId))
     .insertInto("driver_locations")
     .values(values)
-    .onConflict((c) => c.column("driver_id").doUpdateSet(values).where("driver_locations.measured_at", "<=", latest.at))
-    .returning([sql<number | null>`(SELECT lat FROM prev)`.as("prev_lat"), sql<number | null>`(SELECT lng FROM prev)`.as("prev_lng"), sql<Date | null>`(SELECT measured_at FROM prev)`.as("prev_at")])
+    .onConflict((c) => c.column("driver_id").doUpdateSet(storedPlaceSet(latest, good)).where(sql<boolean>`(${newerHeard(latest)} OR ${newerPlace(good)})`))
+    .returning(["driver_locations.lat", "driver_locations.lng", "driver_locations.measured_at"])
+    .returning([sql<number | null>`(SELECT lat FROM prev WHERE good_at IS NOT NULL OR NOT wide)`.as("prev_lat"), sql<number | null>`(SELECT lng FROM prev WHERE good_at IS NOT NULL OR NOT wide)`.as("prev_lng"), sql<Date | null>`(SELECT measured_at FROM prev WHERE good_at IS NOT NULL OR NOT wide)`.as("prev_at")])
     .executeTakeFirst();
-  // S7 B3.2 (owner W2 Q113 "Yes, skip repeats", 2026-11-15): a new fix = measured after the stored one (or the first).
+  /** The batch's good place, when it is now the stored one (undefined: a wide or an older batch). */
+  const placed = good !== undefined && replaced !== undefined && replaced.measured_at.getTime() === good.at.getTime() && Number(replaced.lat) === good.fix.lat && Number(replaced.lng) === good.fix.lng ? good : undefined;
+  // S7 B3.2 (owner W2 Q113 "Yes, skip repeats", 2026-11-15): a new fix = another than the stored one (or the first).
   // The same fix sent again still replaced the row above (received_at, G5) but is not new.
-  const isNew = replaced !== undefined && (replaced.prev_at === null || replaced.prev_at.getTime() < latest.at.getTime());
+  const isNew = placed !== undefined && (replaced!.prev_at === null || replaced!.prev_at.getTime() !== placed.at.getTime());
 
   // v0.18.36 §60 (fix job 9, contract.json#airportQueue): join, stay in or leave an airport queue.
-  await onDriverPosition(trx, driverId, latest.fix, now, { driver: facts, hasOpenEntry: facts.has_open_entry });
+  if (good) await onDriverPosition(trx, driverId, good.fix, now, { driver: facts, hasOpenEntry: facts.has_open_entry });
   // v0.18.110 BQ-V44 (contract.json#bonusCampaigns.counting.onlineHours, MF3): the batch's fixes count toward his
   // online_hours campaigns (one guarded write per campaign at most; a savepoint, so it never fails this post). Before the
   // trip row is written below (lock order: bonus_progress, then trip; a trip end never locks an online_hours row).
@@ -607,9 +663,9 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
     // Live 5+5 2026-11-08 (problem 4): at the pickup / drop-off (or after a jump) the ETA tick runs now, not up to 30 s
     // later; run 2: also each 50 m inside the arrive radius (at most one per 5 s). Before the trip row is written below
     // (lock order, trips/etaNow.ts etaOnPosition); the trip's earlier fixes are in trip_locations (written below).
-    if (replaced) {
+    if (placed && replaced) {
       const previous = replaced.prev_lat !== null && replaced.prev_lng !== null ? { lat: Number(replaced.prev_lat), lng: Number(replaced.prev_lng) } : null;
-      await etaOnPosition(trx, active, previous, latest.fix, now);
+      await etaOnPosition(trx, active, previous, placed.fix, now);
     }
     // Old-trip race (leading session 10:16): a late batch measured on his previous trip (sent after he accepted this one)
     // never goes into THIS trip's trace (the admin's trace, the ride check's stop window, the automatic arrival).
@@ -619,9 +675,10 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
     // when in doubt a fix is KEPT (a batch that waited without network cannot be told from a wrong clock); only a fix
     // clearly measured before the accept, against this batch's own newest fix, is left out. The batch's tripId is not used
     // (the app sends old and new fixes under one).
+    // LOC-9: a position that carries its age at sending is placed by that alone (received - ageAtSendMs).
     const accepted = active.accepted_at;
     const lag = now.getTime() - latest.at.getTime();
-    const ofTrip = accepted === null ? fresh : fresh.filter(({ at }) => at.getTime() + lag >= accepted.getTime());
+    const ofTrip = accepted === null ? fresh : fresh.filter(({ at, heard }) => (heard !== null ? heard.getTime() : at.getTime() + lag) >= accepted.getTime());
     if (ofTrip.length > 0) await trx
       .insertInto("trip_locations")
       .values(ofTrip.map(({ fix, at }) => ({ trip_id: active.trip_id, driver_id: driverId, measured_at: at, lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy, heading: fix.heading ?? null, speed_mps: fix.speedMps ?? null, moving: fix.moving ?? false })))
@@ -635,9 +692,10 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
       await scheduleRideCheckScan(trx, active, now);
       return { accepted: fresh.length };
     }
-    await maybeNearDropoff(trx, active, latest.fix, now);
+    // LOC-5: a wide position is not the car's place: no near drop-off, no arrival, no location event from it.
+    if (placed) await maybeNearDropoff(trx, active, placed.fix, now);
     // v0.18.93 (contract.json#autoArrive): the automatic arrival / the waiting clock, as a job right after (a timer row only).
-    await maybePickupGeofence(trx, active, latest.fix, now);
+    if (placed) await maybePickupGeofence(trx, active, placed.fix, now);
     // v0.18.9 (contract.json#onTrip.rideCheck): the server's ride check looks at the new fixes in a job right after.
     await scheduleRideCheckScan(trx, active, now);
     // Car lost (contract v0.7.0 §15): the position is back, so the silence check runs now and takes the alarm down.
@@ -650,10 +708,10 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
     // One location event per batch, with the newest fix; it never changes the projection version (§4).
     // S7 B3.2 (Q113): none for the same fix sent again (a phone standing still): no event, no NOTIFY, no rider reads,
     // and no trip row write at all. Everything above (trace, checks, timers) still ran for it.
-    if (isNew) await appendTripEvent(trx, { tripId: active.trip_id, kind: "location", version: active.version, occurredAt: now, location: { ...latest.fix, measuredAt: latest.at.toISOString() } });
+    if (placed && isNew) await appendTripEvent(trx, { tripId: active.trip_id, kind: "location", version: active.version, occurredAt: now, location: { ...placed.fix, measuredAt: placed.at.toISOString() } });
   }
-  // A row back = this batch's newest fix is now the stored position; none = an older fix, the stored one is read later.
-  return { accepted: fresh.length, ...(replaced ? { position: { lat: latest.fix.lat, lng: latest.fix.lng } } : {}) };
+  // Placed = this batch's newest good fix is now the stored position; else (older or wide) the stored one is read later.
+  return { accepted: fresh.length, ...(placed ? { position: { lat: placed.fix.lat, lng: placed.fix.lng } } : {}) };
 }
 
 /* ---------------------------------------------------------------- vehicles */

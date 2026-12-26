@@ -31,6 +31,7 @@ import { zoneAt } from "../config/zoneLookup.js";
 import { airportExtras } from "../pricing/airport.js";
 import { circleBooking } from "../quotes/pickupLock.js";
 import { fixView } from "../drivers/service.js";
+import { hasGoodPlace } from "../drivers/sendAge.js";
 import { contractAtLeast } from "../drivers/reminders.js";
 import { haversineKm, type Router } from "../maps/routing.js";
 import { movedLine, type MovedLine } from "./movedLine.js";
@@ -402,10 +403,11 @@ export async function withDriverPosition(ex: Executor, trip: TripRow, projection
   // Owner D (v0.18.19): no driver position for the rider while a driver only holds the booked ride.
   if (trip.kind === "scheduled" && trip.status === "accepted" && projection["driverAssigned"] === true) return projection;
   const fix = await ex.selectFrom("driver_locations").selectAll().where("driver_id", "=", trip.driver_id).executeTakeFirst();
-  if (fix === undefined) return projection;
+  // LOC-5: only wide positions ever heard: no place of the car to show.
+  if (fix === undefined || !hasGoodPlace(fix)) return projection;
   const over = TERMINAL.has(trip.status as TripStatus);
   if (over && (trip.ended_at === null || fix.measured_at.getTime() > trip.ended_at.getTime())) return projection;
-  const out: Record<string, unknown> = { ...projection, driverLocation: fixView(fix) };
+  const out: Record<string, unknown> = { ...projection, driverLocation: fixView({ ...fix, accuracy: fix.good_accuracy ?? fix.accuracy }) };
   // v0.18.33 (owner Q1 2026-11-05): a trip queued behind the driver's current one shows the TOTAL time to arrive: the
   // drive to the current drop-off and then on to this pickup (straight-line estimates, contract.json#dispatch.eta).
   if (trip.next_after_trip_id) {
