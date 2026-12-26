@@ -85,6 +85,9 @@ export async function adminMessagePerson(trx: Trx, who: Principal, actor: "rider
     const row = await trx.selectFrom("support_tickets").selectAll().where("ticket_id", "=", id).executeTakeFirstOrThrow();
     // His open Movera ticket keeps its own zone; the audit row names the ticket's zone.
     await audit(trx, { adminId: who.subjectId, action: "driver.message", targetType: "driver", targetId: personId, zoneId: row.zone_id, detail: { ticketId: id }, at: now });
+    // The answer follows the reader's zones, as GET /admin/tickets/{ticketId} does: of a conversation outside them only
+    // which one it is and its state, nothing anybody wrote (no messages, an empty subject, no feedback).
+    if (!(await desk.coversTicket(trx, who.zones, row.zone_id, row.country))) return ticketView({ ...row, subject: "", feedback_at: null } as never);
     const msgs = await trx.selectFrom("ticket_messages").leftJoin("admins", "admins.admin_id", "ticket_messages.admin_id")
       .select(["ticket_messages.message_id", "ticket_messages.sender", "ticket_messages.text", "ticket_messages.at", "admins.first_name as admin_first", "admins.name as admin_name"])
       .where("ticket_messages.ticket_id", "=", id).orderBy("ticket_messages.n").execute();
