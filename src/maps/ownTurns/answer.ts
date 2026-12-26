@@ -1,8 +1,6 @@
 import { sql } from "kysely";
-import { liveDocument } from "../../config/service.js";
 import type { Db } from "../../db/db.js";
 import type { TripRow } from "../../db/tripLog.js";
-import { rideCheckSettingsOf } from "../../trips/onTripSettings.js";
 import { alongRoute, encodePolyline } from "../polyline.js";
 import type { LegInfo, RoadLine } from "../roadLines.js";
 import { untilStop } from "../roadLines.js";
@@ -19,11 +17,18 @@ import { stepForDriver } from "./steps.js";
  * stay those of the answer before (the kept Google numbers of the leg, design point 5).
  *  - routedBy in EVERY answer (point 7): "google" (the line of before, every fall back), "own", "none" (no line);
  *  - one leg, one maker (point 8), kept in trips.turn_line once the address is set, also with the switch off;
- *  - the guard (point 9): our line farther from Google's kept line of the leg than Ride Check's offRouteKm = the
- *    answer of before, for good;
+ *  - the guard (point 9; the owner 2026-12-26 "Use our line only if close"): our line farther than
+ *    OWN_LINE_GUARD_METERS from Google's kept line of the leg = the answer of before, for good;
  *  - never a line of exactly two points with steps.
  */
 export type RoutedBy = "google" | "own" | "none";
+
+/**
+ * The guard distance: the rider map's own 200 m (contract.json#googleRoadLines.rider: a car more than 200 m from the
+ * kept Google line is not joined to it), so the rider never sees the car off his line because of our line. No new
+ * number; the ONE place of it on the server.
+ */
+export const OWN_LINE_GUARD_METERS = 200;
 type Json = Record<string, unknown>;
 export type OwnTurnsAnswer = { line: RoadLine; routedBy: RoutedBy; legs: Array<{ steps: Json[] }> };
 
@@ -70,9 +75,7 @@ export async function withOwnTurns(db: Db, server: OwnRouteServer, leg: LegInfo 
   if (google === null) return fallBack();
   const route = await server.route(asked);
   if (route === null) return fallBack();
-  const driver = await liveDocument(db, "driver_app_config", trip.zone_id);
-  const guardMeters = rideCheckSettingsOf(driver?.document).offRouteKm * 1000;
-  if (farthestFrom(route.points, google) > guardMeters) return fallBack();
+  if (farthestFrom(route.points, google) > OWN_LINE_GUARD_METERS) return fallBack();
   // Up to the asked stop: the legs before it and the line cut there; the whole leg is what is kept.
   const upTo = leg.askedStop === null ? route.legs.length : leg.askedStop + 1;
   const points = leg.askedStop === null ? route.points : untilStop({ ...line, points: route.points }, leg.via[leg.askedStop]!).points;

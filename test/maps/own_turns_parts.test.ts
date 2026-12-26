@@ -5,6 +5,7 @@ import { readEnv } from "../../src/env.js";
 import { insideTurnArea, TURN_AREAS } from "../../src/maps/ownTurns/areas.js";
 import { OwnRouteServer } from "../../src/maps/ownTurns/server.js";
 import { ownTurnsProblem } from "../../src/maps/ownTurns/settings.js";
+import { OWN_LINE_GUARD_METERS } from "../../src/maps/ownTurns/answer.js";
 import { stepForDriver } from "../../src/maps/ownTurns/steps.js";
 import { fakeRouteServer, type FakeRouteServer } from "../support/fakeRouteServer.js";
 
@@ -51,6 +52,13 @@ describe("the three areas", () => {
     const uppsala = { lat: 59.8586, lng: 17.6389 }, sfax = { lat: 34.74, lng: 10.76 }, chartres = { lat: 48.4439, lng: 1.489 }, beauvais = { lat: 49.4295, lng: 2.0807 };
     for (const list of [[stockholm, uppsala], [tunis, sfax], [paris, chartres], [paris, beauvais], [paris, stockholm], [tunis, paris]]) expect(insideTurnArea(list)).toBe(false);
     expect(insideTurnArea([])).toBe(false);
+  });
+});
+
+describe("the guard distance", () => {
+  it("is the rider map's own 200 m (contract.json#googleRoadLines.rider), one constant", () => {
+    expect(OWN_LINE_GUARD_METERS).toBe(200);
+    expect((contract as unknown as { googleRoadLines: { rider: string } }).googleRoadLines.rider).toContain(`more than ${OWN_LINE_GUARD_METERS} m from the line`);
   });
 });
 

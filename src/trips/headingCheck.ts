@@ -4,6 +4,8 @@ import type { Executor, Trx } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
 import { DISPATCH } from "../dispatch/engine.js";
 import { haversineKm } from "../maps/routing.js";
+import { ownLineOf } from "../maps/ownTurns/leg.js";
+import { alongRoute } from "../maps/polyline.js";
 import { noticeTexts } from "../notifications/noticeTexts.js";
 import { notify } from "../notifications/service.js";
 import { noticeLanguage, tripZoneId, type Lang } from "../notifications/noticeLanguage.js";
@@ -24,7 +26,8 @@ import { noticeLanguage, tripZoneId, type Lang } from "../notifications/noticeLa
  */
 export type HeadingSettings = { on: boolean; headingPct: number; notHeadingMinutes: number; reassign: boolean; notice: boolean; noticeEveryMin: number };
 /** noticeAt (v0.18.35): the last "not driving to the rider" notice, kept on the trip row so server copies never repeat it. */
-export type HeadingState = { heading: boolean; checkedAt: string; notHeadingSince?: string; freeAfter?: string; meters?: number; speedMps?: number; noticeAt?: string };
+/** along (contract.json#ownTurns.headingCheck): "own" when `meters` were measured along our kept line of the leg; absent = Google's line. */
+export type HeadingState = { heading: boolean; checkedAt: string; notHeadingSince?: string; freeAfter?: string; meters?: number; speedMps?: number; noticeAt?: string; along?: "own" };
 
 type Notice = { kind: string; deepLink: string; title: Record<string, string>; body: Record<string, string> };
 type Spec = { driverNotice: Notice; notHeadingNotice: Notice };
@@ -64,7 +67,7 @@ export function isFreeCancel(state: HeadingState | null, settings: HeadingSettin
 /** One check: the new state from the previous one and the driver's distance (road metres) to the pickup now. */
 export function nextHeading(
   previous: HeadingState | null,
-  input: { now: Date; settings: HeadingSettings; meters: number | null; speedMps: number | null; atPickup: boolean },
+  input: { now: Date; settings: HeadingSettings; meters: number | null; speedMps: number | null; atPickup: boolean; along?: "own" },
 ): HeadingState | null {
   const checkedAt = input.now.toISOString();
   const keep = (heading: boolean): HeadingState => {
@@ -75,6 +78,7 @@ export function nextHeading(
     ...(heading ? {} : { notHeadingSince: since, freeAfter: new Date(Date.parse(since) + input.settings.notHeadingMinutes * 60_000).toISOString() }),
     ...(input.meters !== null ? { meters: input.meters } : {}),
     ...(input.speedMps !== null ? { speedMps: input.speedMps } : previous?.speedMps !== undefined ? { speedMps: previous.speedMps } : {}),
+    ...(input.along !== undefined ? { along: input.along } : {}),
     };
   };
   // Checker 1: a tick without a position changes nothing — the previous state and its clock stay (none yet = none).
@@ -82,6 +86,9 @@ export function nextHeading(
   if (input.atPickup) return keep(true);
   // The first check sets the start line.
   if (!previous || previous.meters === undefined) return keep(true);
+  // contract.json#ownTurns.headingCheck: the metres were measured along another line (our line began, or fell back to
+  // Google's): a new start line, the answer and its clock as they were.
+  if (previous.along !== input.along) return keep(previous.heading);
   const seconds = Math.max(0, (input.now.getTime() - Date.parse(previous.checkedAt)) / 1000);
   const speed = previous.speedMps ?? input.speedMps ?? (DISPATCH.score.pickupKmh * 1000) / 3600;
   const possible = Math.min(previous.meters, speed * seconds);
@@ -127,10 +134,14 @@ export async function headingTick(
     return false;
   }
   const atPickup = input.fix ? haversineKm(input.fix, trip.pickup as Place) * 1000 <= AT_PICKUP_METERS : false;
-  const meters = input.leg ? input.leg.distanceMeters : null;
+  // contract.json#ownTurns.headingCheck (design point 15; the owner 2026-12-26 "Measure along the line he has"): on a
+  // leg on our line the metres left are measured along OUR kept line, with Google's speed as before; a leg on Google's
+  // line (also after our line fell back) exactly as before.
+  const own = input.fix && input.leg ? ownLineOf(trip, "pickup") : null;
+  const meters = input.leg ? (own !== null ? Math.round(alongRoute(own, input.fix!).remainingMeters) : input.leg.distanceMeters) : null;
   const speedMps = input.leg && input.leg.durationSeconds > 0 ? input.leg.distanceMeters / input.leg.durationSeconds : null;
   const previous = trip.heading_check as HeadingState | null;
-  let state = nextHeading(previous, { now: input.now, settings, meters, speedMps, atPickup });
+  let state = nextHeading(previous, { now: input.now, settings, meters, speedMps, atPickup, ...(own !== null ? { along: "own" as const } : {}) });
   if (state === null) return false;
   // The notice clock stays while he keeps not heading; heading again starts it over.
   if (state !== previous && !state.heading && previous && !previous.heading && previous.noticeAt) state = { ...state, noticeAt: previous.noticeAt };

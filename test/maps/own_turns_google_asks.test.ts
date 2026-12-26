@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { alongRoute, decodePolyline } from "../../src/maps/polyline.js";
-import { turnsWorld, type TurnsWorld } from "../support/ownTurns.js";
+import { ON, turnsWorld, type TurnsWorld } from "../support/ownTurns.js";
 import { FAR, MID } from "../support/roadLines171.js";
 
 /**
@@ -76,8 +76,14 @@ describe("off the line, asked of Google (own turns)", () => {
     }
   };
 
-  it("the ETA tick, on our line 400 m beside Google's: Google is not asked, the time still comes from Google's line", async () => {
-    t.fake.state.east = 400;
+  /** Our line 180 m beside Google's (inside the 200 m guard), and the zone's off-route distance 100 m. */
+  const near = async (own = true) => {
+    t.fake.state.east = 180;
+    await t.dispatch({ ...(own ? ON : {}), liveTraffic: { on: true, offRouteMeters: 100 } });
+  };
+
+  it("the ETA tick, on our line 180 m beside Google's (off-route 100 m): Google is not asked, the time still comes from Google's line", async () => {
+    await near();
     const { tripId } = await leg();
     const before = (await t.row(tripId)).eta_route as { polyline: string; meters: number; seconds: number };
     await drive(0);
@@ -90,22 +96,21 @@ describe("off the line, asked of Google (own turns)", () => {
   });
 
   it("the ETA tick, off our line and off Google's: Google is asked, as before", async () => {
-    t.fake.state.east = 400;
+    await near();
     await leg();
     await drive(300);
     expect(t.w.google.calls).toBe(1);
   });
 
-  it("the ETA tick, a leg on Google's line: 400 m beside it asks Google, as before", async () => {
-    t.fake.state.east = 400;
-    await t.dispatch({});
+  it("the ETA tick, a leg on Google's line: 180 m beside it (off-route 100 m) asks Google, as before", async () => {
+    await near(false);
     await leg();
     await drive(0);
     expect(t.w.google.calls).toBe(1);
   });
 
   it("the ETA tick, driving our line the wrong way asks Google, as before", async () => {
-    t.fake.state.east = 400;
+    await near();
     await leg();
     await t.w.moveTo(t.road(MID.lat));
     await t.w.advance(30);
