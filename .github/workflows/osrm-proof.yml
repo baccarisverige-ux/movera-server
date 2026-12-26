@@ -60,6 +60,7 @@ jobs:
           ID="$(docker run -d -p 127.0.0.1:5055:5000 proof-old)"; trap 'docker rm -f "$ID" > /dev/null' EXIT; sleep 10
           "$WORK/py/bin/python" osrm/test/choose.py http://127.0.0.1:5055 "$WORK/cut" "$WORK/routes.json"
           echo "LIST BEGINS"; cat "$WORK/routes.json"; echo "LIST ENDS"
+          cp "$WORK/routes.json" osrm/test/routes.json # for the checks of this run; I put it in the branch by hand
       - name: Prepare and measure, the newer OSRM image
         id: newer
         continue-on-error: true
@@ -96,6 +97,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE=1 "$WORK/py/bin/python" osrm/test/check.py osrm/test/routes.json "$WORK/cut" "$WORK/turns" "${both[@]}" | tee "$WORK/turns/counts.txt"
           echo "LISTS BEGIN"; cat "$WORK/turns/lists.txt"; echo "LISTS END"
           echo "HARD BEGIN"; cat "$WORK/turns/hard-places.md"; echo "HARD END"
+          echo "PACK BEGIN"; tar -C "$WORK/turns" -cJf - pictures answers | base64 -w 2000; echo "PACK END" # pictures and sample answers, open map data
       - uses: actions/upload-artifact@v4
         if: hashFiles('osrm/test/routes.json') != ''
         with:
