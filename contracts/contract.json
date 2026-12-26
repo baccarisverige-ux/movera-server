@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.263",
+  "version": "0.18.285",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -2329,6 +2329,14 @@
           "en": "This invitation can no longer be accepted: the driver joined another fleet after it was sent. The fleet's owner must invite the driver again.",
           "sv": "Den här inbjudan kan inte längre accepteras: föraren gick med i en annan flotta efter att den skickades. Flottans ägare måste bjuda in föraren igen.",
           "fr": "Cette invitation ne peut plus être acceptée : le chauffeur a rejoint une autre flotte après son envoi. Le propriétaire de la flotte doit inviter de nouveau le chauffeur."
+        }
+      },
+      "notLinked": {
+        "rule": "v0.18.266 (L-INVITE-NOT-LINKED-WORDS, ledger row 928; server #465, src/drivers/invitations.ts adminDecideInvitation): an invitation saved without a driver because the person could not join when it was sent (nobody was told, privacyInvite) and whose number has an account now: an admin's Accept is refused with 409 conflict, reason invitation_not_linked, and nothing changes. The owner never gets this answer (his answers stay the same for every number). The admin page shows acceptText in the admin's language. 'No account yet' (driver_not_signed_up) is said only for a number without an account.",
+        "acceptText": {
+          "en": "This invitation can no longer be accepted: it was sent when the driver could not join this fleet. The fleet's owner must invite the driver again.",
+          "sv": "Den här inbjudan kan inte längre accepteras: den skickades när föraren inte kunde gå med i den här flottan. Flottans ägare måste bjuda in föraren igen.",
+          "fr": "Cette invitation ne peut plus être acceptée : elle a été envoyée quand le chauffeur ne pouvait pas rejoindre cette flotte. Le propriétaire de la flotte doit inviter de nouveau le chauffeur."
         }
       }
     },
@@ -4708,7 +4716,10 @@
     "topRatedRowOn": true,
     "cleaningClaimsOn": false,
     "cleaningClaimsChargeOn": false,
-    "cleaningClaimAskHours": 24
+    "cleaningClaimAskHours": 24,
+    "bankPayouts": {
+      "on": false
+    }
   },
   "realtime": {
     "envelope": [
@@ -5079,7 +5090,8 @@
       ],
       "incidentAnswers": [
         "need_help",
-        "no_answer"
+        "no_answer",
+        "reported"
       ],
       "noAnswerSeconds": 120,
       "riderStatuses": [
@@ -5104,7 +5116,61 @@
       ],
       "completedWithinMinutes": 30,
       "idempotency": "checkId is the app's id of one check (unique per trip and side). The same checkId again is the same check: a shown report after it is known changes nothing; ok then need_help moves it to need_help; need_help then ok keeps need_help; a repeat answer returns the same receipt. The Idempotency-Key retry returns the stored answer.",
-      "oneIncidentPerTrip": "At most one open ride_check incident per trip, for both sides: a no-answer incident that later gets need_help (either side) becomes alarm true (incident_updated, the 2-minute escalation starts then); a need_help incident is joined by later checks. An answer that comes after the no-answer incident opened is kept as rideCheck.lateAnswer (incident_updated) and the incident stays for the admin to close."
+      "oneIncidentPerTrip": "At most one open ride_check incident per trip, for both sides: a no-answer incident that later gets need_help (either side) becomes alarm true (incident_updated, the 2-minute escalation starts then); a need_help incident is joined by later checks. An answer that comes after the no-answer incident opened is kept as rideCheck.lateAnswer (incident_updated) and the incident stays for the admin to close.",
+      "silentCaseReasons": [
+        "wrong_place",
+        "asked_to_leave",
+        "car_broke_down",
+        "something_else"
+      ],
+      "silentCaseNeedsNote": [
+        "something_else"
+      ],
+      "silentCase": "v0.18.285 (owner Q3, 2026-12-11; car_broke_down and own words added 2026-12-25): an answer that is not need_help, with a reasonCode in silentCaseReasons (one in silentCaseNeedsNote only when the person wrote a note), opens (or joins) the trip's ONE ride_check incident without the alarm (alarm false, never escalated by itself), raisedBy the side, rideCheck { checkId, trigger, by, answer: reported, reasonCode, answers?, note? }. Once per check: the same check sent again only brings its details up to date. A no-answer case that is still open becomes reported (rideCheck.lateAnswer stays when the same check answered late) and keeps its own alarm. A case with need_help, or one already reported by another check, is joined and keeps its own words; both checks are in GET /admin/ride-checks. need_help after it turns the same case into the alarm (oneIncidentPerTrip). Every other reasonCode is stored and shown to the admin, without a case.",
+      "details": {
+        "note": "v0.18.285 (only added): what the person answered on the card. RideCheckReport.details { reasonCode, answers?: [{ questionId, optionId }], note? }, optional on both ride-check calls, with any send of the check (at the alert and again at the close).",
+        "reasonCodes": {
+          "rider": [
+            "accident",
+            "someone_hurt",
+            "feel_unsafe",
+            "wrong_place",
+            "asked_to_leave",
+            "car_broke_down",
+            "asked_to_stop",
+            "asked_for_route",
+            "something_else"
+          ],
+          "driver": [
+            "accident",
+            "someone_hurt",
+            "feel_unsafe",
+            "car_problem",
+            "rider_asked_stop",
+            "traffic",
+            "rider_stop_here",
+            "rider_changed_destination",
+            "road_closed",
+            "rider_other_route",
+            "something_else"
+          ]
+        },
+        "unknownReason": "A reasonCode that is not in the lists is stored as sent (lower case, at most limits.reasonCode characters), never refused: a newer app must not lose an answer. A reader shows a code it does not know as it is.",
+        "answers": "questionId and optionId are the apps' own saved ids (anyone_hurt, car_safe_place, other_person_ok, who_needs_help, in_danger, can_continue; yes, no, not_sure, me, the_driver, someone_else), at most limits.id characters each, at most limits.answers of them.",
+        "limits": {
+          "reasonCode": 40,
+          "answers": 6,
+          "id": 40,
+          "note": 280
+        },
+        "neverRefused": "An answer is never lost because of its details: a part outside the limits is cut (note) or left out (reasonCode, one answer), and the report itself is taken as without it. The apps keep the limits.",
+        "stored": "On the check, by checkId. The same checkId again: the newest non-empty details win. With the same reasonCode, a part that is missing in the later send keeps what was stored; with another reasonCode the new details replace the old ones. A send without details changes none.",
+        "incident": "Incident.rideCheck carries reasonCode?, answers?, note? of its check for need_help and reported, and for a late ok on a no-answer case.",
+        "admin": "GET /admin/ride-checks rows (RideCheckRow) carry reasonCode?, answers?, note?.",
+        "privacy": "note is private free text: never in a log, a trace, an alert or a push; only for admins who may read incidents (incidents.read, their zones): the incident feed sends an escalated case to every signed-in admin without the note when the admin may not read the case. Removed from the check and from its case when the person's account is erased (accountDeletion.erase).",
+        "receipt": "RideCheckReceipt.detailsStored is true when details of this check are stored; absent when none are, and on an older server. An app says that the words arrived only when it is true.",
+        "bothOrdersSafe": "An older server ignores details; an older app sends none. The receipt only gains detailsStored. Nothing is removed or renamed."
+      }
     },
     "onlyDuringTrip": {
       "note": "v0.18.5 (owner 2026-10-30 \"Only during a trip (Recommended)\"): with no trip the shield shows only 'Call 112' (opens the phone's dialer, nothing sent to Movera) and Safety preferences; during a trip it shows SOS (112 + alert Movera), Share trip and Ride check. Same in the rider app; sv / fr / en. No demo words (\"others in preview\").",
@@ -5501,6 +5567,13 @@
         "A support message with no adminName and no supportName (an automatic message) shows 'Movera Support'.",
         "Any call answered 403 account_suspended leads to the blocked screen (rider: paused / blocked; driver: Suspended) once: no loop of calls, of screens or of new sign-ins."
       ]
+    },
+    "lastWords": {
+      "since": "0.18.268",
+      "rule": "v0.18.268 (support chat report SC-3, Rules plan/reports/support-chat/REPORT.md; session A 2026-12-24 12:07; Rule 0; X-Api-Version stays `0.5`; additive, optional): each item of the person's own ticket list, GET /support/tickets, carries SupportTicket.lastMessage: the ticket's newest message the person can see, in the same shape as one TicketMessage of GET /support/tickets/{ticketId} (messageId, from, text, at, and auto and supportName when that message has them). An automatic message (auto) counts as the newest like any other; the apps show it as they show it in the chat ('Movera Support', or '<supportName> · Movera Support'). A ticket without a message has no lastMessage. The apps can show the last words and who wrote them in the list without opening each chat.",
+      "readsNothing": "Reading the list marks nothing read: GET /support/tickets changes no SupportTicket.unread (personUnread), no person_read mark and no notices (moveraSend.readOnOpen stays on GET /support/tickets/{ticketId} only). Only opening the ticket, or writing on it, reads it, as before.",
+      "oldApps": "An app without the field ignores it and behaves as before; nothing is removed or renamed.",
+      "notAdmin": "Person views only: GET /admin/tickets is not changed by this line."
     }
   },
   "alertDesk": {
@@ -6089,6 +6162,20 @@
     "neverDeleted": "A zone is never deleted, only closed. There is no DELETE; trips, documents and history keep their zoneId.",
     "open": "POST /admin/zones/{zoneId}/open and /close (zones.edit) set open; an open zone takes new rides, a closed one does not (rides already booked go on). Both send expectedVersion and raise version.",
     "permissions": "GET /admin/zones: zones.read, the zones in the admin's scope (a Super admin: all). POST, PUT, open, close: zones.edit, one admin is enough (no second admin), written in the audit (zone.create, zone.update, zone.open, zone.close). An admin may change a zone in its scope; creating one needs the whole scope (*) or a zone of the same country in scope (403 forbidden zone_out_of_scope otherwise).",
+    "ownNames": {
+      "since": "0.18.283",
+      "note": "v0.18.283 (owner 2026-12-25: 'Yes, only the names'; Rule 0; X-Api-Version stays 0.5; additive; no migration; openapi part 2830): the admin panel names the zones and picks a country and zones for every role.",
+      "route": "GET /admin/zones/names",
+      "who": "Every signed-in admin, whatever the role; zones.read is not needed. GET /admin/zones, the settings, the prices and the outlines keep their permissions.",
+      "which": "The zones in the admin's scope, and only those of the scope's countries when it names some; open and closed, because old rides lie in closed zones. No other zone.",
+      "answer": "200 { zones: [{ zoneId, names: { sv, fr, en }, country }] }, in zoneId order, and no other field. Read only: nothing is written and nothing is audited.",
+      "fields": [
+        "zoneId",
+        "names",
+        "country"
+      ],
+      "panel": "The panel asks for it when GET /admin/zones answers 403. A record's local time and currency follow the country of its zone."
+    },
     "version": "Zone.version starts at 1 and goes up by one with every change; PUT, open and close send expectedVersion (409 version_mismatch with the current zone otherwise). country, currency and timeZone cannot change after creation (400 invalid_request zone_field_fixed).",
     "lookup": "The zone of a point: among zones whose bounds hold it, those whose polygon holds it; an open zone before a closed one, then a city (operating) zone before an airport, then the smallest bounds. An airport zone inside a city zone (ARN in Z001, CDG and ORY in FR-PC) does not take the ride; it adds the airport fees (contract.json#pricing.requestExtras.airport), whether open or not.",
     "notHere": "A quote or booking whose pickup lies in no OPEN zone is 403 forbidden, reason service_not_available (the server's existing code). The rider app then shows 'Movera isn't here yet' (sv 'Movera finns inte här än', fr 'Movera n’est pas encore ici') and cannot book; it may check GET /rider/zones first.",
@@ -7919,7 +8006,8 @@
       "adminList": {
         "endpoint": "GET /admin/ride-checks?zoneId=&tripId=&trigger=&answer=&origin=&from=&to=&cursor=&limit= (incidents.read; the admin's zones)",
         "row": "RideCheckRow { tripId, zoneId, side: rider | driver, checkId, origin: server | app, trigger, shownAt?, answer?: ok | need_help, answeredAt?, noAnswerAt?, incidentId?, position?, measured?: { value, unit: min | km | m } (server checks: minutes stopped, km off the route, metres from the drop-off when asked), answerSeconds? (the zone's noAnswerSeconds when asked), createdAt }, newest first; nextCursor. A served DriverAppConfig / RiderAppConfig rideCheck never carries the pre-v0.18.9 finishFarFromDropoffKm; endFarMeters is the one setting.",
-        "answerFilter": "answer = ok | need_help | no_answer | waiting (no answer yet, not timed out)."
+        "answerFilter": "answer = ok | need_help | no_answer | waiting (no answer yet, not timed out).",
+        "details": "v0.18.285 (safety.rideCheck.details): the row also carries reasonCode?, answers?: [{ questionId, optionId }], note? as the person answered."
       },
       "texts": {
         "title": {
@@ -10505,7 +10593,7 @@
     "serverSafety": "Rule 33: every call state lives in trip_calls (Postgres); start/answer/end lock the row (FOR UPDATE); the ring timeout and the length limit are database timers; signals go out as trip events (database sequence). No call state in one server copy's memory.",
     "push": {
       "note": "v0.18.56 §78 (G9 part 2, owner Q79–Q85 2026-11-10): incoming-call push (G9-2.2, web half; owner Q79).",
-      "when": "On call_ringing the server also sends a push to every push device of the callee that has no open trip stream (no SSE connection for that trip): kind call_ringing, data { tripId, callId }, deepLink movera://trips/{tripId}/call (rider) / movera-driver://trips/{tripId}/call (driver), not stored in GET /notifications, sent even with Rider.consents.rideUpdates false (a service message). The app opens on the incoming-call sheet while the call still rings; a call that is no longer ringing shows nothing. v0.18.252 (leading session 2026-12-23 01:29, L-RING-CLOCK-AHEAD; only added): data also carries occurredAt (when the call started ringing, server clock, UTC) and serverTime (when the push was made). The app judges whether the call may still ring from serverTime − occurredAt against ringSeconds, never from its own clock. Absent (an older server): as before. v0.18.253 (L-CALL-PUSH-LATE, L 2026-12-23; said plainly): serverTime and occurredAt are both set when the push is made, so their difference is near 0 however late the phone gets the push; they cannot show a late push, only a push the server itself made late (serverTime − occurredAt ≥ ringSeconds: show nothing). The server decides: the sheet shows Answer and Decline, and Answer is POST /calls/{callId}/answer; a call that no longer rings answers 409 invalid_transition, reason call_not_live, and the app closes the sheet without 'Call failed' and without a sound. The app never decides from its own clock.",
+      "when": "On call_ringing the server also sends a push to every push device of the callee that has no open trip stream (no SSE connection for that trip): kind call_ringing, data { tripId, callId }, deepLink movera://trips/{tripId}/call (rider) / movera-driver://trips/{tripId}/call (driver), not stored in GET /notifications, sent even with Rider.consents.rideUpdates false (a service message). The app opens on the incoming-call sheet while the call still rings; a call that is no longer ringing shows nothing. v0.18.252 (leading session 2026-12-23 01:29, L-RING-CLOCK-AHEAD; only added): data also carries occurredAt (when the call started ringing, server clock, UTC) and serverTime (when the push was made). The app judges whether the call may still ring from serverTime − occurredAt against ringSeconds, never from its own clock. Absent (an older server): as before. v0.18.253 (L-CALL-PUSH-LATE, L 2026-12-23; said plainly): serverTime and occurredAt are both set when the push is made, so their difference is near 0 however late the phone gets the push; they cannot show a late push, only a push the server itself made late (serverTime − occurredAt ≥ ringSeconds: show nothing). The server decides: the sheet shows Answer and Decline, and Answer is POST /calls/{callId}/answer; a call that no longer rings answers 409 invalid_transition, reason call_not_live, and the app closes the sheet without 'Call failed' and without a sound. The app never decides from its own clock. v0.18.284 (A 1, 2026-12-25; it replaces 'that has no open trip stream'): the push is sent to every push device of the callee, also when a trip stream is open: an open stream does not say that the app is on the screen (a driver app behind a map app or on a locked phone keeps it). An app that is on the screen shows the call sheet from the stream and does not show the push.",
       "web": "Web (rider and driver web apps): a web push; the service worker shows the notification below.",
       "iphone": "iPhone (apns tokens): owner Q79: a plain notification first (the text below); the real call screen (CallKit with a VoIP push) comes later (G13).",
       "texts": {
@@ -10700,7 +10788,8 @@
       "serverTime": "server clock when sent"
     },
     "hintOnly": "The event is a hint only: it carries no reservation data. The app re-reads GET /driver/reservations?scope=open and ?scope=accepted; that GET alone decides which rides the driver sees. The SSE id stays the config version already sent (same pattern as rider_trip_changed), so Last-Event-ID stays that version.",
-    "when": "Sent to every driver stream of the zone when a trip with scheduledAt in that zone changes (created, accepted, released, cancelled, rescheduled, started), and to the stream of the driver the trip names. A trip without scheduledAt (a now-ride) sends nothing. Sent only after the change commits; a rolled-back change sends nothing.",
+    "when": "Sent to every driver stream of the zone when a trip with scheduledAt in that zone changes (created, accepted, released, cancelled, rescheduled, started), and to the stream of the driver the trip names. A trip without scheduledAt (a now-ride) sends nothing. Sent only after the change commits; a rolled-back change sends nothing. v0.18.270: also when a booked ride is marked for the drivers' Home pop-up (popupMarked).",
+    "popupMarked": "v0.18.270 (BOOKED RIDE POP-UP HINT; N2's report, Rules claude/new-n2-report REPORT-N2 'Small server job'; session A 2026-12-24 12:41): when the server's pop-up timer marks a booked ride for the drivers' Home pop-up (the trip is still requested and the zone's homePopup is on; the reservation_popup push goes out and the ride's row in GET /driver/reservations?scope=open answers popup: true from then on), it also sends driver_reservations_changed for that trip, to the same streams as every other change above, after the change commits. Until now only the push went out, so an open app that missed the push learned it only at its next read. The event stays a hint only: the app re-reads the lists, and the row's popup alone decides whether the pop-up rises. No timer run (the ride was taken, cancelled or the setting is off) sends nothing.",
     "app": "The driver app re-reads at sign-in, on every stream reconnect and on this event, and debounces bursts (at most 1 re-read per 2 s). Demo rides are cleared at sign-in. v0.18.63: the server closes the stream when it cannot guarantee delivery (its LISTEN connection reconnects); hints are not replayed, so the re-read on reconnect is what catches up.",
     "rule33": "Each server copy LISTENs once on movera_trip_events and fans out to its own streams; no shared in-memory state; the GET reads the database, so any copy can answer."
   },
@@ -10852,7 +10941,7 @@
       "rolesToday": "riders.viewSensitive: support, safety, ops, super. drivers.viewSensitive: dispatcher, compliance, fleet, ops, super. viewer and finance have neither and are masked from v0.18.54 (they had full values before)."
     },
     "shapes": {
-      "phone": "country code + one '•' per hidden digit + the last 2 digits, e.g. +46•••••••12 for +46701234512 (the country code = the zone countries' codes +46, +33, +216 when the number starts with one, else the longest match of 1–3 digits after '+'; never fewer than one '•').",
+      "phone": "country code + one '•' per hidden digit + the last 2 digits, e.g. +46•••••••12 for +46701234512 (the country code = the zone countries' codes +46, +33, +216 when the number starts with one, else the longest match of 1–3 digits after '+'; never fewer than one '•'). v0.18.264 (Q91 (b)): tests and examples use only numbers of the reserved Swedish test range +46701740605 to +46701740699, e.g. +46•••••••74 for +46701740674.",
       "email": "the first character + '•••@' + the domain, e.g. a•••@example.com.",
       "dateOfBirth": "the year only, e.g. 1990 (a 4-character string; the full value is YYYY-MM-DD).",
       "flag": "sensitiveMasked: true on that Rider / Driver / Fleet object when at least one field was masked; absent when the values are full. The admin shows a Reveal button on it.",
@@ -13578,7 +13667,8 @@
       ],
       "rule": "CreateTripRequest and RescheduleCommand carrying any of these fields is 400 invalid_request invalid_body (the schema forbids them), so a forged price is never read."
     },
-    "rule": "With agreedQuoteId the server compares total_minor of the fresh quote (quoteId) with the agreed quote on minor units: fresh < agreed or equal → booked at the fresh total; fresh > agreed and priceAccepted is not true → 409 conflict reason price_changed_ask, nothing booked, the fresh quote stays unused; fresh > agreed with priceAccepted true → booked at the fresh total.",
+    "rule": "With agreedQuoteId the server compares total_minor of the fresh quote (quoteId) with the agreed quote on minor units: fresh < agreed or equal → booked at the fresh total; fresh > agreed and priceAccepted is not true → 409 conflict reason price_changed_ask, nothing booked, the fresh quote stays unused; fresh > agreed with priceAccepted true → booked at the fresh total. v0.18.266: the two amounts compared are what the rider pays on each quote (comparesWhatShePays).",
+    "comparesWhatShePays": "v0.18.266 (L-PRICE-RISE-BEFORE-DISCOUNT, ledger row 1002; server 803bbe75, server #477, src/quotes/priceChangeAsk.ts): the two numbers compared in rule are what the rider PAYS on each quote: total_minor less Movera's discount on that quote (its applied discount amountMinor; the quote's total stays the full price, promotions.everyMethod.rules.R4). Same rider, same full price, but the discount she saw is gone on the fresh quote: that is a rise, 409 price_changed_ask unless priceAccepted is true. Where rule names total_minor, this sentence decides. Without a discount on either quote nothing changes.",
     "agreedQuote": "The agreed quote is read by id WITHOUT the expiry or used checks (it has normally expired by booking time, which is why the app priced again); only the fresh quote must be valid. An agreed quote of another rider, or of another category / kind, is 400 invalid_request quote_mismatch. A MISSING agreed quote (deleted by quote cleanup, unknown id) counts as a rise: 409 price_changed_ask unless priceAccepted is true; never a silent booking on a price that cannot be compared.",
     "oldApps": "A request WITHOUT agreedQuoteId is booked exactly as before (fresh quote, no rise check) and never gets price_changed_ask. quote_mismatch keeps its meaning (route / extras do not match the quote).",
     "reasons": {
@@ -14694,7 +14784,7 @@
   },
   "busyCategory": {
     "since": "0.18.200",
-    "note": "Owner 2026-12-03 (Rules decisions/session-2026-12-01.md, mockups plan/screens-2026-12-03-busy/ V1): \"When categories not available write busy\", then \"Busy but still can book\" + \"V1 grey Busy pill\". On the rider 'Choose your ride' sheet a category with no free driver right now shows a small grey pill with the busy text exactly where the time line ('18:22 · 1 min') is. The row is NOT faded or disabled: it stays selectable and bookable, a booking searches as normal (dispatch unchanged); the selection never moves by itself; no popup, toast or snackbar. Rides booked for later never show busy. Fits the 2026-11-03 rule: never hide a category.",
+    "note": "Owner 2026-12-03 (Rules decisions/session-2026-12-01.md, mockups plan/screens-2026-12-03-busy/ V1): \"When categories not available write busy\", then \"Busy but still can book\" + \"V1 grey Busy pill\". On the rider 'Choose your ride' sheet a category with no free driver right now shows a small grey pill with the busy text exactly where the time line ('18:22 · 1 min') is. The row is NOT faded or disabled: it stays selectable and bookable, a booking searches as normal (dispatch unchanged); the selection never moves by itself; no popup, toast or snackbar. Rides booked for later never show busy. Fits the 2026-11-03 rule: never hide a category. v0.18.264 (row 413 ADMIN-BUSY-LABEL-TEXT; E on rider main 637af836): the rider app shows no grey pill and no word any more: a busy row shows a turning circle and 'min' in its time line. Only busyLabel.on changes what is seen (on: busy rows show that circle; off: no busy sign). busyLabel.text is only the screen-reader label of that circle. The admin's help text for the busy card says so; its words are the admin's.",
     "field": "Quote.availability (optional, additive): 'available' = at least one free driver of the category (same rule as pickupEtaSeconds: active, online, not on a trip, fresh location, in the zone); 'busy' = none right now; 'unknown' = the server cannot tell (reserved for a server that cannot look up drivers; the apps treat it like absent). A booked ride (pickupAt set) is always 'available' (never busy). Absent = an older server: the rider app behaves as before v0.18.200 (an empty time line when pickupEtaSeconds is null).",
     "enum": [
       "available",
@@ -15711,7 +15801,8 @@
         "R15": "The same-person check and the limits stay as they are for every method: a shared phone, account or device at boarding = no discount, she pays the full price; for a card method the hold is raised before the ride goes on, or R16 applies.",
         "R16": "The discount is never larger than Movera's fee on the ride as it ended (owner 2026-12-22). (a) At every paid end the discount is the smallest of: the booked percent and cap on the final ride part, Movera's commission on the final ride, the fare less the wallet part, and what was held in the promotion's budget. (b) When that is less than the discount she was shown, she pays the difference; no sentence in the app, no push, no extra receipt line. (c) Every number shown is the true one: the trip's and the receipt's discount line, the total and 'paid by', the promotion's paid and, in the car, the driver's credit entry are the discount really given; the part cut goes back to the promotion's budget. (d) Pay in the car: the driver's cash to collect is always the server's number, fare less wallet part less the discount as it stands then (the booked discount until boarding, the amount fixed at boarding after it, the final amount in the complete step); the rider's trip screen shows the same number at the same moments, as a number only. (e) Card methods: the hold was placed on (fare less wallet part less the SHOWN discount) + the zone's percent; at the end the card is charged fare less wallet part less the discount really given; what the holds cover is captured, the rest is charged on the same card at once as the normal rest charge, refused = a card debt; no new hold, no 402, no bank sheet for this difference. (f) The same when the driver's weekly credit cap cuts the discount: she pays the difference. (g) R1 to R15 and R17 stay.",
         "R17": "Promotions and vouchers stay OFF until this rule and the fixes of the promotions audit are live together."
-      }
+      },
+      "quoteNoDiscount": "v0.18.264 (Q91 (a), leading 2026-12-23 19:56; L-SEARCH-AGAIN-DISCOUNT): optional Quote.noDiscountReason, one value discount_not_with_method. The server sends it on a quote asked with a payment method that takes no discount (wallet, klarna, revolut_pay, link: every method outside the four of everyMethod) when the same quote with pay in the car would get a discount (appliedDiscount). It is never with appliedDiscount, and absent in every other case (no running promotion, the rider not in it, the budget used, the switch off, a method that takes a discount, or an older server). It says why there is no discount line; it is not an error, and the quote can be booked as it is. Booking a quote that had a discount with such a method stays 409 conflict discount_not_available (wiring). What the rider app shows for it: the words are the app's (to be named; not texts here)."
     }
   },
   "riderGroups": {
@@ -16184,6 +16275,20 @@
     "driverApp": "When the phone gives no newer position at the regular send, send the last one unchanged with resentAt = now (the phone's clock, UTC). Never change measuredAt. Stop adding resentAt as soon as a newly measured position is sent. Nothing is shown to the driver; no new text.",
     "riderApp": "No change: the nearby cars and the pickup time simply include these cars.",
     "cases": "fixtures/stale_fix.json"
+  },
+  "sendAge": {
+    "since": "0.18.267",
+    "note": "v0.18.267 (AGE AT SENDING; the boss's location decision 2026-12-24 11:42 UTC, Rules plan/reports/rider-location/BOSS-READING.md 'Decided on N5's seven findings' point 4; leading session 11:42; Rule 0; X-Api-Version stays `0.5`; additive, optional; openapi part 2680; follows v0.18.266; the quick reply stays on top of the line (02:51 rule)): every position the driver app sends may carry its age at sending, so the server can place it on its own clock without trusting the phone's date. The app holds nothing back and corrects no time; the server alone judges.",
+    "field": "GeoFix.ageAtSendMs (optional, whole milliseconds, 0 or more; driver app only): how long before the request left the phone this position was obtained from the phone's location service, counted with the phone's running clock (a stopwatch that does not jump when the phone's date is changed), not a date. measuredAt stays the position's own time as the phone gave it and never changes; lat, lng, accuracy, heading, speedMps, moving and resentAt keep their meaning. A position sent again (resentAt, contract.json#staleFix) counts its age from when the phone first gave it, so its ageAtSendMs is large.",
+    "where": "Every GeoFix the driver app sends to the server: the fixes of POST /driver/location, and the location in the bodies of POST /driver/availability, POST /trips/{tripId}/arrive, POST /driver/trips/{tripId}/stops/{i}/arrive and the SOS. Each position carries its own age (one batch can hold positions of different ages).",
+    "width": "GeoFix.accuracy (the width, metres) is always sent with every position, also when it is wide: the app never leaves a position out, never swaps it for an older 'better' one and never sends a width it did not get. What counts as wide is the server's ONE number, not the app's.",
+    "appHoldsNothingBack": "The driver app sends each position as the phone gave it, with its width and its age at sending. It keeps no clock difference to the server and corrects no time (no offset added to measuredAt or to any other time it sends).",
+    "server": "The server works out the position's time on its own clock as the time it received the request minus ageAtSendMs, and uses that wherever the age of a PLACE counts. It is the only judge of what a wide, old or late position may decide (each rule says so where it reads a position); a value it cannot believe is treated as no value (in doubt, the position is kept and no decision is made on it).",
+    "oldApps": "A driver app without ageAtSendMs (builds before it, e.g. 93 to 96): the server works out the phone's lag per batch from that batch alone (the request's received time against the batch's own times); nothing is remembered per driver; a batch that waited without network cannot be told from a wrong clock, so in doubt the position is kept and its age is not trusted for a decision.",
+    "notOut": "ageAtSendMs is never sent out by the server: not in TripProjection.driverLocation, realtime events, LiveDriver, the share page or any other view.",
+    "backwardCompatible": "Additive and optional: a body without ageAtSendMs is accepted exactly as before; nothing is removed or renamed; X-Api-Version stays 0.5. A negative or non-whole value is 400 invalid_request invalid_body (the schema).",
+    "clockInSleep": "v0.18.269 (L's point 1 on 0.18.267): the phone's running clock behind ageAtSendMs keeps counting while the phone sleeps (a clock since the phone started that includes its sleep time), not a stopwatch that stands still when the screen is off or the app is paused. A position kept 10 minutes in a sleeping phone is sent with about 600000, never with a few seconds; otherwise the server would trust an old place as new.",
+    "noWidth": "v0.18.269 (L's point 2 on 0.18.267): accuracy stays required. When the phone gives a position with no width, the app sends it with accuracy 0 (it never makes a width up). The server counts accuracy 0 as unknown, which is wide: never as a precise fix, so it passes no limit that asks for a small width (for example accuracy ≤ 50 m for the driven path and the long stop, or the arrive and auto-arrive limits)."
   },
   "oldPositionOffers": {
     "since": "0.18.219",
@@ -16947,6 +17052,24 @@
       "invoice": "The invoice of a card ride is made only once the card job has charged it: before that, and while a card_part_never_charged alert of the ride is not solved, the invoice call answers 409 invalid_transition, reason receipt_not_ready (\"The card payment is not finished yet\"). An invoice never says paid when nothing came in.",
       "apps": "No new field, reason or text for the apps: the rider app shows receipt_not_ready as it does today (try again later); the admin reads the alerts in its alert list."
     }
+  },
+  "bankPayouts": {
+    "since": "0.18.271",
+    "note": "v0.18.271 (DRIVER BANK PAYOUTS SWITCH; row L-PAYOUT-NO-SWITCH, CRITICAL before card payments are switched on; Rules plan/second-account/ANSWERS-D.md 12:54; Rule 0; X-Api-Version stays `0.5`; additive; technical only, no sentence for a person): one switch per zone in front of the card job's driver transfers (Stripe Connect, contract.json#cardPayments.payout). Until now every pending payout of a driver with an active payout account was transferred by the next card job run, with nothing to stop it per zone.",
+    "zoneSwitch": "DriverAppConfig.bankPayouts { on } of the payout's zone (payouts.zoneId), written by the admin's Dispatch publish of that zone (the same reason and audit as every Dispatch publish). missing (no value in the zone's document, an older document) = configDefaults.bankPayouts.on = false. The country standard's value is not used: every zone starts off.",
+    "off": "While a payout's zone has bankPayouts.on false (or missing), the card job plans and sends no Connect transfer for that payout. It stays pending: never marked paid, never failed, its amount and lines unchanged, no alert. The driver's other payouts in zones that are on are sent as before.",
+    "inFlight": "A transfer that may already be at Stripe (its outbox claim exists from before the switch went off) is still looked up and recorded, as for the company stop (cardPayments.companyPaidByHand): the switch stops new transfers, it never hides one that was sent.",
+    "balance": "The balance check before a run (the planned sum per currency against Stripe's available balance) leaves out the payouts the switch holds back, so they raise no low-balance alert.",
+    "on": "Turning a zone on: at the next run, every pending payout of that zone with an active payout account is transferred, the ones that waited while it was off included (the same rules as before: payout holds, bank hold, company stop and the balance check still apply).",
+    "driverView": "GET /driver/payout-account: DriverPayoutAccount.nextPayoutAt is null while the zone of his next payout is off (never a made-up date; heldBalance unchanged). No payoutPause reason and no new text for this switch.",
+    "notTouched": "Card capture, holds, card debts, refunds, fee refunds, Stripe's own payouts to the driver's bank (payoutSchedules), the payout runs that make payouts pending and an admin's payment by hand are not changed by this switch.",
+    "press": "Who may turn it on is the admin part's decision (the owner's RULE MONEY: only the owner presses); this contract line fixes only the switch, its default and what it stops.",
+    "oldServers": "A server before v0.18.271 has no switch (it transfers as before). A server with v0.18.271 holds every zone back until the zone's document says on true.",
+    "noWords": "The admin label, its help text and the confirm text are sentences for a person: they get their own contract version at the top of the line (the boss's rule of 2026-12-24 13:01), not this one.",
+    "whoMayChange": "v0.18.272 (BANK PAYOUTS SWITCH: SUPER ADMIN ONLY; L on 0.18.271, CRITICAL; session A 2026-12-24 13:12): the SERVER decides who may change a zone's DriverAppConfig.bankPayouts.on, not the admin page (a hidden button does not stop another admin's call). ONLY a Super admin (role super) changes it, either way (off to on and on to off). Every path that writes the zone's driver_app_config is checked against the value that is live now (missing counts as false): PUT /admin/config/driver_app_config (the draft), POST /admin/config/driver_app_config/publish, POST /admin/config/driver_app_config/restore and POST /admin/config/driver_app_config/use-standard (going back to the country standard makes the value missing, so off). A call from any other admin that would change the value is 403 forbidden, reason super_admin_only (the same refusal as SupportSettings.autoFreeMinutes), and nothing is saved or published (not the other fields either). A restore or use-standard that would change the value is refused for every admin, the Super admin too (they carry no second factor): 403 forbidden, reason super_admin_only from another admin, 409 conflict, reason bank_payouts_publish_only from a Super admin; nothing is restored. The value is changed only by a draft save and a publish. A call that leaves the value as it is saves as today, for every admin with the right permission. The Super admin is the owner's role today (the owner's account); if more Super admins ever exist, each of them may change it.",
+    "freshCode": "v0.18.272: a call that changes the value also carries the Super admin's fresh second factor, totpCode or recoveryCode (optional fields of the publish body and of the draft save), checked by adminTwoFactor.freshCode: missing or wrong = 403 forbidden, reason invalid_totp_code (counted as a failure); not enrolled = 403 forbidden, reason totp_not_enrolled; locked = 429 rate_limited, reason sign_in_locked. Nothing is saved on any refusal. So a stolen Super admin session alone cannot turn payouts on.",
+    "audit": "v0.18.272: every change of the value writes one audit row payout.bank_payouts_switch { adminId, zoneId, before, after, reason, at } in the same transaction as the save (reason = the publish note; required: a change without a reason of 3..300 characters is 400 invalid_request, reason reason_required). It holds never an amount and never a driver. The Dispatch publish's own audit row stays as today; a refused call writes no row.",
+    "otherFields": "v0.18.272: the rule looks only at bankPayouts.on; every other field of driver_app_config keeps today's permissions (settings.edit, settings.publish)."
   },
   "driverPayoutDetails": {
     "since": "0.18.225",
@@ -18944,5 +19067,10 @@
     "driverPayoutDetails.weekRead": "GET /driver/payouts/week?periodStart=<timestamp> (driver): his payout whose period starts at that moment (Payout.periodStart, compared as an instant), with breakdown and adjustments, the same view as one item of GET /driver/payouts. Optional currency=SEK|EUR|TND when he has payouts of that week in two currencies (else the newest one). None: 404 not_found reason payout_not_found. periodStart missing or not a timestamp: 400 invalid_request. Read only.",
     "cleaningClaims.money": "Owner decision 188: the driver gets ALL the cleaning money: the whole amount paid, no commission and no Movera part, with the driver's next payout. Movera can pay the driver by hand (for example when the customer does not pay); the server never does it by itself. When the claim is paid: ONE driver earnings entry of kind cleaning_fee (EarningsEntryKind) for the full amount, no commission; the charge follows the existing card path; their money review comes with the server step. There is no refund of a paid claim in 0.18.259. An app that does not know the kind cleaning_fee must not fail on it. v0.18.260 (owner Q77): the paid amount shows on the driver's payout as its own PayoutLine cleaning_fee (payouts.lines), the earnings history shows the entry of kind cleaning_fee; the words the apps show for both are the apps'.",
     "cleaningClaims.questions.payoutLine": "Which payout line shows the cleaning_fee entries (a new PayoutLine code, or an existing one)? H2's proposal (for a yes or no): a NEW PayoutLine code cleaning_fee, placed after movera_credit, = the sum of the payout's cleaning_fee earnings entries; an app that does not know the code must not fail on it. Not in the contract until the answer. v0.18.260: answered (owner Q77 'Takes 100%': the driver gets all): yes, PayoutLine cleaning_fee, after movera_credit, = the sum of the payout's cleaning_fee earnings entries; an app that does not know the code must not fail on it."
+  },
+  "textsBefore0_18_264": {
+    "note": "v0.18.264: the texts before v0.18.264 (Rule 21).",
+    "adminMasking.shapes.phone": "country code + one '•' per hidden digit + the last 2 digits, e.g. +46•••••••12 for +46701234512 (the country code = the zone countries' codes +46, +33, +216 when the number starts with one, else the longest match of 1–3 digits after '+'; never fewer than one '•').",
+    "busyCategory.note": "Owner 2026-12-03 (Rules decisions/session-2026-12-01.md, mockups plan/screens-2026-12-03-busy/ V1): \"When categories not available write busy\", then \"Busy but still can book\" + \"V1 grey Busy pill\". On the rider 'Choose your ride' sheet a category with no free driver right now shows a small grey pill with the busy text exactly where the time line ('18:22 · 1 min') is. The row is NOT faded or disabled: it stays selectable and bookable, a booking searches as normal (dispatch unchanged); the selection never moves by itself; no popup, toast or snackbar. Rides booked for later never show busy. Fits the 2026-11-03 rule: never hide a category."
   }
 }
