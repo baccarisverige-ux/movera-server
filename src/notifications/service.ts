@@ -3,7 +3,7 @@ import type { Executor } from "../db/db.js";
 import { badRequest, notFound } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { ownLanguage, TEXT_LANGUAGE } from "./noticeLanguage.js";
-import { DRIVER_HIDDEN_KINDS, noticeGroupOf, NOTICE_GROUPS, type NoticeGroup } from "./groups.js";
+import { DRIVER_HIDDEN_KINDS, noticeGroupOf, NOTICE_GROUPS, RIDER_HIDDEN_KINDS, type NoticeGroup } from "./groups.js";
 
 /**
  * In-app notifications (contract `Notification`, GET /notifications, POST /notifications/{id}/read): one row per
@@ -119,11 +119,10 @@ export async function notify(
 /** GET /notifications: the first page's size when the app names none (also GET /driver/home-badges, v0.18.145). */
 export const NOTIFICATION_PAGE = 50;
 
-/** v0.18.202: the bell rows a person sees (list and counts alike): bell true, minus the kinds the driver app hides. */
+/** v0.18.202: the bell rows a person sees (list and counts alike): bell true, minus the kinds hidden for a driver or a rider. */
 function bellRows(ex: Executor, who: { audience: Audience; subjectId: string }) {
-  let q = ex.selectFrom("notifications").where("audience", "=", who.audience).where("subject_id", "=", who.subjectId).where("bell", "=", true);
-  if (who.audience === "driver") q = q.where("kind", "not in", [...DRIVER_HIDDEN_KINDS]);
-  return q;
+  const hidden = who.audience === "driver" ? DRIVER_HIDDEN_KINDS : RIDER_HIDDEN_KINDS;
+  return ex.selectFrom("notifications").where("audience", "=", who.audience).where("subject_id", "=", who.subjectId).where("bell", "=", true).where("kind", "not in", [...hidden]);
 }
 
 /**
@@ -177,7 +176,7 @@ export async function unreadCount(ex: Executor, who: { audience: Audience; subje
 
 /**
  * v0.18.202 GET /notifications/unread-counts: { total, important, byGroup, ungrouped } of the unread bell rows, the same
- * rows as the list (bell true, hidden driver kinds left out). One grouped query on the unread index (migration 0156).
+ * rows as the list (bell true, hidden kinds left out). One grouped query on the unread index (migration 0156).
  */
 export async function unreadCounts(ex: Executor, who: { audience: Audience; subjectId: string }) {
   const rows = await bellRows(ex, who)

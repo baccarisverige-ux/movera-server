@@ -1,11 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { documentKeyFrom, sealFile } from "../../src/documents/files.js";
 import { newId } from "../../src/ids.js";
 import { bankApproved } from "../bank/bankReviewHelp.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { approveVehicleDocuments, insertDriver } from "../support/seed.js";
-import { call, testWorld } from "../support/world.js";
+import { call, openPaper, testWorld, WORLD_JWT_SECRET } from "../support/world.js";
 
 /**
  * Contract v0.18.0 (contract.json#driverOnboarding.adminActions): the group 2 admin items on live, for Sweden and
@@ -107,10 +108,11 @@ for (const c of COUNTRIES) {
       // v0.18.164 (documents.reviewNeedsFile): the bank document has its file, else approval is 400 no_file.
       const bankDoc = newId("doc");
       await database.db.insertInto("documents").values({ document_id: bankDoc, driver_id: w.ownerId, owner_kind: "driver", owner_id: w.ownerId, type: "bank_statement", status: "in_review", file_name: "rib.pdf", media_type: "application/pdf", file_size: 3, uploaded_at: clock.now, created_at: clock.now, updated_at: clock.now }).execute();
-      await database.db.insertInto("document_files").values({ document_id: bankDoc, key_id: "k-test", iv: Buffer.alloc(12), tag: Buffer.alloc(16), ciphertext: Buffer.from("rib") }).execute();
+      await database.db.insertInto("document_files").values({ document_id: bankDoc, ...sealFile(documentKeyFrom({ MOVERA_ENV: "development" }, WORLD_JWT_SECRET), Buffer.from("rib")) }).execute();
       const url = `/admin/drivers/${w.ownerId}/bank/review`;
       const noNote = await call(app, "POST", url, admin.headers, { decision: "rejected" });
       expect(noNote.json()).toMatchObject({ reason: "note_required" });
+      await openPaper(app, admin.headers, bankDoc);
       // v0.18.332 (driverBankDetails.review.step2): the document alone is not the bank; it is decided with the typed details.
       const alone = await call(app, "POST", url, admin.headers, { decision: "approved" });
       expect(alone.json()).toMatchObject({ code: "conflict", reason: "bank_details_missing" });

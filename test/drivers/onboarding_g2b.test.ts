@@ -8,7 +8,7 @@ import { categoryProblem, defaultSettings, type OnboardingSettings } from "../..
 import { newId } from "../../src/ids.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
-import { call, signIn, testWorld } from "../support/world.js";
+import { call, openPaper, signIn, testWorld } from "../support/world.js";
 
 /**
  * Contract v0.18.3 §28, owner decisions R2, R4, R5, R6, R8, R9 and R10 of 2026-10-30 (driver group 2 re-check after the
@@ -37,7 +37,10 @@ const notices = async (who: Who) => (await call(app, "GET", "/notifications?limi
 const noticeOf = async (who: Who, kind: string) => (await notices(who)).find((n) => n.kind === kind);
 const settingsOf = async (country: string) => (await call(app, "GET", `/admin/config/onboarding?country=${country}`, sup.headers)).json();
 const driverSettings = async (who: Who) => (await call(app, "GET", "/driver/onboarding/settings", H[who]!)).json();
-const review = (documentId: string, body: Record<string, unknown>) => call(app, "POST", `/admin/documents/${documentId}/review`, sup.headers, body);
+const review = async (documentId: string, body: Record<string, unknown>) => {
+  if (body["decision"] === "approved") await openPaper(app, sup.headers, documentId);
+  return call(app, "POST", `/admin/documents/${documentId}/review`, sup.headers, body);
+};
 const car = (extra: Record<string, unknown>) => ({ make: "Toyota", model: "Prius", color: "White", seats: 4, fuel: "hybrid", ...extra });
 
 function multipart(fields: Record<string, string>) {

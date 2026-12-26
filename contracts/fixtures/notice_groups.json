@@ -131,16 +131,6 @@
       "important": true
     },
     {
-      "kind": "bank_approved",
-      "group": "money",
-      "important": true
-    },
-    {
-      "kind": "bank_refused",
-      "group": "money",
-      "important": true
-    },
-    {
       "kind": "fleet_*",
       "group": "account",
       "important": false

@@ -11,7 +11,7 @@ import { newId } from "../../src/ids.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { insertTrip, recordVatAnswer, signup } from "../support/seed.js";
-import { call, signIn, testWorld } from "../support/world.js";
+import { call, openPaper, signIn, testWorld } from "../support/world.js";
 
 /**
  * Contract v0.18.5 §30, deep second audit of driver group 2 (Rules decisions/driver-g2.md): D1 renewal keeps the approved
@@ -59,7 +59,10 @@ async function upload(who: Who, fields: Record<string, string>, file: Buffer = J
   expect(res.statusCode, res.body).toBe(201);
   return res.json() as { documentId: string; status: string; renewalOf?: string; mediaType: string; expiresAt?: string };
 }
-const review = (documentId: string, body: Record<string, unknown>) => call(app, "POST", `/admin/documents/${documentId}/review`, sup.headers, body);
+const review = async (documentId: string, body: Record<string, unknown>) => {
+  if (body["decision"] === "approved") await openPaper(app, sup.headers, documentId);
+  return call(app, "POST", `/admin/documents/${documentId}/review`, sup.headers, body);
+};
 const notices = async (who: Who) => (await call(app, "GET", "/notifications?limit=50", H[who]!)).json().items as Array<{ kind: string; title: string; body: string; deepLink?: string; data?: Record<string, unknown> }>;
 const reminders = async (who: Who) => (await call(app, "GET", "/driver/reminders", H[who]!)).json().items as Array<Record<string, unknown>>;
 const days = (n: number) => new Date(clock.now.getTime() + n * 86_400_000).toISOString();
