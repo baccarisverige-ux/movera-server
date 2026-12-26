@@ -1,11 +1,11 @@
-# Movera API v0.18.328 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.332 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.328
+  version: 0.18.332
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.328 in this folder; this file must agree with them.
+    v0.18.332 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.328
+  version: 0.18.332
   source: contract.json
 paths:
   /auth/otp/request:
@@ -4304,6 +4304,18 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      description: 'v0.18.300 (contract.json#bankPayouts): a day is not shown for a bank payout that the switch holds back.
+        GET /driver/payouts: nextPayoutLocal, with nextPayoutAt and nextPayoutTimeZone (the same moment), is left out, never
+        null, for a driver with an active payout account whose next payout belongs to a zone that is off. Payout.payoutDueLocal
+        in the driver views is left out, never null, on an unpaid payout of such a driver when the payout''s zone is off.
+        A driver without an active payout account is paid by hand and keeps his day exactly as today, in every zone. GET /driver/payout-account:
+        nextPayoutAt is null, as driverView says. v0.18.332: a zone whose drivers type their bank is paid by hand too and
+        shows the day once the bank is approved (driverBankDetails.approvedBank.payoutDay). v0.18.332 (contract.json#driverBankDetails.approvedBank):
+        GET /driver/payout-account: nextPayoutAt is null, and GET /driver/payouts leaves out nextPayoutAt, nextPayoutLocal,
+        nextPayoutTimeZone and Payout.payoutDueLocal, while the driver''s bank is not approved or the pause runs. Approved
+        and no pause: the weekly day (payouts.schedule.nextPayout) is shown, also in a typed zone, where staff pay by hand
+        (the owner approved the picture driver-bank-14, 26 December 2026: "Prochain versement : 29 déc."); only a zone in
+        mode stripe whose bank payouts switch is off still holds it back (bankPayouts.payoutDay).'
   /driver/profile:
     get:
       operationId: getDriverProfile
@@ -7236,7 +7248,29 @@ paths:
         at the moment the driver left and starts no earlier than the moment the driver joined that company (when that time
         is known) (409 conflict, reason nothing_for_company, when nothing in the range is from before it); Mark as paid for
         a payout that reaches past that moment: 409 conflict, reason holds_own_money. v0.18.246: both reasons are answered
-        for money from before the joining too.'
+        for money from before the joining too. v0.18.300 (contract.json#bankPayouts): the owner (2026-12-25): "In admin can
+        be manual or automatic". Automatic = the payout''s zone is on and the card job sends it. By hand = POST /admin/payouts/{payoutId}/paid.
+        While the payout''s zone is off, a driver''s active payout account no longer refuses the payment by hand: without
+        this the payout could be paid neither way. While the zone is on it stays 409 conflict, reason paid_by_card_transfer.
+        Never twice: a payout whose transfer Stripe made, or may have made, stays 409 paid_by_card_transfer, also while the
+        zone is off (one that was claimed and that Stripe does not have: bankPayouts.notSentByHand), and a payout marked as
+        paid is never sent by the card job, also when the zone goes on later. Both take the same payout under one lock, so
+        at the same moment exactly one pays. Every other rule of the payment by hand is as before. (the owner, 2026-12-25):
+        a payout whose transfer was claimed but that Stripe does not have, while its zone is off, is paid by hand with a written
+        reason (reason, 5-500 characters, how it was paid), as a refused transfer is (cardPayments.transferRefused). At POST
+        /admin/payouts/{payoutId}/paid the server first asks Stripe for the transfer, at every such click, never beside a
+        run of the card job; so it does for a refused transfer in every zone. It is never closed blind. Stripe has it: it
+        is recorded and the call is 409 conflict, reason paid_by_card_transfer. Stripe does not answer: 409 conflict, reason
+        paid_by_card_transfer, nothing changes. The card job runs: 409 conflict, reason card_job_running. Stripe does not
+        have it: without a reason 400 invalid_request, reason reason_required, details ["not_sent"] (so the admin page does
+        not say that Stripe refused it); with one the payout is paid and the claim is closed in the same transaction (the
+        reason and the closed claim are in the audit), so the card job never sends it after, also when the zone goes on later.
+        A second call is refused as for every paid payout. While the zone is on nothing changes: 409 paid_by_card_transfer.
+        v0.18.332 (contract.json#driverBankDetails.approvedBank): POST /admin/payouts/{payoutId}/paid for a payout above 0:
+        409 conflict, reason bank_not_approved, when the bank of the one who is paid is not approved: the driver''s own, or
+        for a payout closed as paid to a company outside Movera the company owner''s. Nothing is written (a transfer Stripe
+        refused stays open too) and the driver is told nothing. confirmBankHold does not pass it. It comes after already_paid,
+        run_not_approved and the company stop.'
       tags:
       - Admin · Money
       x-actor:
@@ -10081,7 +10115,11 @@ paths:
         a security boundary: approval still needs documents.approve and is audited. A legal number (licence number, org number;
         a Swedish sole trader''s org number is his personal number, plate) is never in an error text or a log line. The audit
         (fleet.licence_number with source / documentId / reason, document.confirm with type / field) keeps the last 4 characters
-        only. Org numbers keep today''s visibility (admins see them; not widened, not narrowed).'
+        only. Org numbers keep today''s visibility (admins see them; not widened, not narrowed). v0.18.332 (contract.json#driverBankDetails.review.step1):
+        POST /admin/documents/{documentId}/review (documents.approve), also for a waiting renewal: for this type the decision
+        is clear or rejected. approved (an older admin page) counts as clear. Stored as an approved document, so activation
+        and going online read it as today, and nothing that is stored changes. A rejection needs the note, for staff only.
+        The type takes no end date: expiresAt or issuedAt sent for it is not stored.'
       tags:
       - Admin · People
       x-actor:
@@ -10561,55 +10599,87 @@ paths:
         that adds it. ConfigDraftUpdate.removeKeys (optional, array of dotted paths): each must be a kept key of that document,
         else 400 invalid_request, reason unknown_kept_key, details ["key:<path>"], nothing saved. A named key that the sent
         document carries is saved as sent (removeKeys only stops the keep). v0.18.130 (configDocs.keptKeys; driver_app_config:
-        realtime.oneStream, realtime.oneStreamFallback, longRide, offers.autoOffline.silentExcludeSeconds, offers.autoOffline.silentPushSeconds):
-        v0.18.130 (SCS guard re-check follow-up, owner Q-SCS-1 "Keep values, save rest (Rec.)"): the driver document keeps
-        realtime.oneStream (driverOneStream, v0.18.122) when a save leaves out realtime, so the one-live-connection switch
-        never falls back to off by a save from another screen. offers.autoOffline is not listed: every admin save of the driver
-        document starts from the server document and writes offers whole from the Dispatch page that owns it. Publish and
-        Restore are unchanged (Restore names a removed kept key in removeKeys, as for the other documents). v0.18.150 (driverOneStreamFallback):
-        the driver document also keeps realtime.oneStreamFallback (the two backup numbers under the switch) when a save leaves
-        it out, the same way. v0.18.139 (driverPayRequest): CountryRules.driverPayRequest { enabled (default false), dayOfMonth
-        (1-28, default 1), payLink (an https:// link, at most 500 characters, '''' = none), minAmount (Money in the country''s
-        currency, 0 or above, or null) } on the country standard only (Admin > Pricing > Tips & limits; a zone''s own value
-        is ignored). configDefaults.driverPayRequest: off, day 1, no link, no amount, in every country. Saving enabled true
-        needs minAmount in the country''s currency (else 400 invalid_request, reason pay_request_needs_amount); v0.18.141
-        DRAFT (owner 2026-11-20 "So we use stripe ... And for the driver to pay his monthly invoice"): Stripe replaces the
-        payment link, so payLink is no longer needed to switch it on (the reason pay_request_needs_link is no longer sent);
-        payLink stays as hidden legacy (Rule D: hidden, not removed): kept, checked when set, sent to the app (DriverPayMovera.payLink)
-        only while Stripe is not available (DriverPayMovera.stripe false); with neither Stripe nor a usable link, DriverPayMovera.enabled
-        is false (nothing to pay with); a dayOfMonth outside 1-28 or a payLink that is not https or is too long is 400 invalid_request,
-        reason pay_request_invalid. A kept key of country_rules (configDocs.keptKeys.country_rules): a whole-document save
-        that leaves it out keeps the stored value, and a Restore or Undo last publish keeps today''s live value, so no other
-        screen switches it off or changes the link by a save. A change applies at once (the next run of the job and the next
-        read of the screen). v0.18.136 (stripeFees): CountryRules.riderFeeStripe { enabled (default false) } on the country
-        standard only (Admin > Pricing > Tips & limits; a zone''s own value is ignored). configDefaults.riderFeeStripe: off
-        in every country. enabled not a boolean is 400 invalid_request, reason rider_fee_stripe_invalid. A kept key of country_rules
-        (configDocs.keptKeys.country_rules) and kept by Restore / Undo last publish (pricingHistory.restoreKeeps). v0.18.150
-        (driverOneStreamFallback.server): PUT /admin/config/driver_app_config: an oneStreamFallback that is not an object,
-        or a failuresInARow / retryOneAfterMinutes that is not a whole number or is out of range (1-10 / 1-60), is 400 invalid_request
-        with reason invalid_document, nothing saved. GET /driver/config always serves realtime.oneStreamFallback { failuresInARow,
-        retryOneAfterMinutes }: the document''s values, else the defaults (a document published before v0.18.150). GET /driver/stream
-        and the two old streams are unchanged. v0.18.154 (configDocs.keptKeys; rider_app_config and driver_app_config: appUpdate.minVersion,
-        appUpdate.storeUrls): v0.18.154 (P16c minimum app version; owner 2026-11-21 20:30 "Yes, build it now (Recommended)",
-        Rules plan/NUMBERS.md P16c; Rule 0; X-Api-Version stays 0.5; additive; no migration; follows v0.18.153): both app
-        documents keep appUpdate.minVersion and appUpdate.storeUrls (contract.json#appUpdate.keptKeys) when a save leaves
-        them out, so a save from another screen never turns the minimum off. v0.18.272 (contract.json#bankPayouts): v0.18.272
-        (BANK PAYOUTS SWITCH: SUPER ADMIN ONLY; L on 0.18.271, CRITICAL; session A 2026-12-24 13:12): the SERVER decides who
-        may change a zone''s DriverAppConfig.bankPayouts.on, not the admin page (a hidden button does not stop another admin''s
-        call). ONLY a Super admin (role super) changes it, either way (off to on and on to off). Every path that writes the
-        zone''s driver_app_config is checked against the value that is live now (missing counts as false): PUT /admin/config/driver_app_config
-        (the draft), POST /admin/config/driver_app_config/publish, POST /admin/config/driver_app_config/restore and POST /admin/config/driver_app_config/use-standard
-        (going back to the country standard makes the value missing, so off). A call from any other admin that would change
-        the value is 403 forbidden, reason super_admin_only (the same refusal as SupportSettings.autoFreeMinutes), and nothing
-        is saved or published (not the other fields either). A restore or use-standard that would change the value is refused
-        for every admin, the Super admin too (they carry no second factor): 403 forbidden, reason super_admin_only from another
-        admin, 409 conflict, reason bank_payouts_publish_only from a Super admin; nothing is restored. The value is changed
-        only by a draft save and a publish. A call that leaves the value as it is saves as today, for every admin with the
-        right permission. The Super admin is the owner''s role today (the owner''s account); if more Super admins ever exist,
-        each of them may change it. v0.18.272: every change of the value writes one audit row payout.bank_payouts_switch {
-        adminId, zoneId, before, after, reason, at } in the same transaction as the save (reason = the publish note; required:
-        a change without a reason of 3..300 characters is 400 invalid_request, reason reason_required). It holds never an
-        amount and never a driver. The Dispatch publish''s own audit row stays as today; a refused call writes no row.'
+        realtime.oneStream, realtime.oneStreamFallback, longRide, bankPayouts, bankDetails, offers.autoOffline.silentExcludeSeconds,
+        offers.autoOffline.silentPushSeconds): v0.18.130 (SCS guard re-check follow-up, owner Q-SCS-1 "Keep values, save rest
+        (Rec.)"): the driver document keeps realtime.oneStream (driverOneStream, v0.18.122) when a save leaves out realtime,
+        so the one-live-connection switch never falls back to off by a save from another screen. offers.autoOffline is not
+        listed: every admin save of the driver document starts from the server document and writes offers whole from the Dispatch
+        page that owns it. Publish and Restore are unchanged (Restore names a removed kept key in removeKeys, as for the other
+        documents). v0.18.150 (driverOneStreamFallback): the driver document also keeps realtime.oneStreamFallback (the two
+        backup numbers under the switch) when a save leaves it out, the same way. v0.18.300: the driver document also keeps
+        bankPayouts, whole (bankPayouts.kept): left out = kept, never = off. v0.18.281: the driver document also keeps bankDetails,
+        whole (driverBankDetails.modeSwitch): left out = kept, never = stripe. v0.18.139 (driverPayRequest): CountryRules.driverPayRequest
+        { enabled (default false), dayOfMonth (1-28, default 1), payLink (an https:// link, at most 500 characters, '''' =
+        none), minAmount (Money in the country''s currency, 0 or above, or null) } on the country standard only (Admin > Pricing
+        > Tips & limits; a zone''s own value is ignored). configDefaults.driverPayRequest: off, day 1, no link, no amount,
+        in every country. Saving enabled true needs minAmount in the country''s currency (else 400 invalid_request, reason
+        pay_request_needs_amount); v0.18.141 DRAFT (owner 2026-11-20 "So we use stripe ... And for the driver to pay his monthly
+        invoice"): Stripe replaces the payment link, so payLink is no longer needed to switch it on (the reason pay_request_needs_link
+        is no longer sent); payLink stays as hidden legacy (Rule D: hidden, not removed): kept, checked when set, sent to
+        the app (DriverPayMovera.payLink) only while Stripe is not available (DriverPayMovera.stripe false); with neither
+        Stripe nor a usable link, DriverPayMovera.enabled is false (nothing to pay with); a dayOfMonth outside 1-28 or a payLink
+        that is not https or is too long is 400 invalid_request, reason pay_request_invalid. A kept key of country_rules (configDocs.keptKeys.country_rules):
+        a whole-document save that leaves it out keeps the stored value, and a Restore or Undo last publish keeps today''s
+        live value, so no other screen switches it off or changes the link by a save. A change applies at once (the next run
+        of the job and the next read of the screen). v0.18.136 (stripeFees): CountryRules.riderFeeStripe { enabled (default
+        false) } on the country standard only (Admin > Pricing > Tips & limits; a zone''s own value is ignored). configDefaults.riderFeeStripe:
+        off in every country. enabled not a boolean is 400 invalid_request, reason rider_fee_stripe_invalid. A kept key of
+        country_rules (configDocs.keptKeys.country_rules) and kept by Restore / Undo last publish (pricingHistory.restoreKeeps).
+        v0.18.150 (driverOneStreamFallback.server): PUT /admin/config/driver_app_config: an oneStreamFallback that is not
+        an object, or a failuresInARow / retryOneAfterMinutes that is not a whole number or is out of range (1-10 / 1-60),
+        is 400 invalid_request with reason invalid_document, nothing saved. GET /driver/config always serves realtime.oneStreamFallback
+        { failuresInARow, retryOneAfterMinutes }: the document''s values, else the defaults (a document published before v0.18.150).
+        GET /driver/stream and the two old streams are unchanged. v0.18.154 (configDocs.keptKeys; rider_app_config and driver_app_config:
+        appUpdate.minVersion, appUpdate.storeUrls): v0.18.154 (P16c minimum app version; owner 2026-11-21 20:30 "Yes, build
+        it now (Recommended)", Rules plan/NUMBERS.md P16c; Rule 0; X-Api-Version stays 0.5; additive; no migration; follows
+        v0.18.153): both app documents keep appUpdate.minVersion and appUpdate.storeUrls (contract.json#appUpdate.keptKeys)
+        when a save leaves them out, so a save from another screen never turns the minimum off. v0.18.272 (contract.json#bankPayouts):
+        v0.18.272 (BANK PAYOUTS SWITCH: SUPER ADMIN ONLY; L on 0.18.271, CRITICAL; session A 2026-12-24 13:12): the SERVER
+        decides who may change a zone''s DriverAppConfig.bankPayouts.on, not the admin page (a hidden button does not stop
+        another admin''s call). ONLY a Super admin (role super) changes it, either way (off to on and on to off). Every path
+        that writes the zone''s driver_app_config is checked against the value that is live now (missing counts as false):
+        PUT /admin/config/driver_app_config (the draft), POST /admin/config/driver_app_config/publish, POST /admin/config/driver_app_config/restore
+        and POST /admin/config/driver_app_config/use-standard (going back to the country standard makes the value missing,
+        so off). A call from any other admin that would change the value is 403 forbidden, reason super_admin_only (the same
+        refusal as SupportSettings.autoFreeMinutes), and nothing is saved or published (not the other fields either). A restore
+        or use-standard that would change the value is refused for every admin, the Super admin too (they carry no second
+        factor): 403 forbidden, reason super_admin_only from another admin, 409 conflict, reason bank_payouts_publish_only
+        from a Super admin; nothing is restored. The value is changed only by a draft save and a publish. A call that leaves
+        the value as it is saves as today, for every admin with the right permission. The Super admin is the owner''s role
+        today (the owner''s account); if more Super admins ever exist, each of them may change it. v0.18.300: which value
+        a draft save is compared with, and where the code is asked: bankPayouts.draftSave and bankPayouts.changeAtPublish;
+        a call that leaves bankPayouts out never changes it (bankPayouts.kept). v0.18.272: every change of the value writes
+        one audit row payout.bank_payouts_switch { adminId, zoneId, before, after, reason, at } in the same transaction as
+        the save (reason = the publish note; required: a change without a reason of 3..300 characters is 400 invalid_request,
+        reason reason_required). It holds never an amount and never a driver. The Dispatch publish''s own audit row stays
+        as today; a refused call writes no row. v0.18.300: the row is written at the publish that makes the value live (bankPayouts.changeAtPublish);
+        a draft save writes only its own config.draft row. v0.18.281 (contract.json#driverBankDetails): Only a Super admin
+        changes a zone''s bankDetails.mode, either way, with a fresh second factor and a reason, audited bank_details.mode_switch
+        { adminId, zoneId, before, after, reason, at }: exactly the rule of bankPayouts.whoMayChange / freshCode / audit (0.18.272),
+        on the same write paths, with the same refusals (403 forbidden super_admin_only; restore / use-standard that would
+        change it: 409 conflict, reason bank_details_publish_only). bankDetails is a kept key of driver_app_config (configDocs.keptKeys):
+        left out of a save = kept, never = stripe. It follows bankPayouts'' rule as it stands: with 0.18.300 the code is asked
+        once, at the publish; a publish that changes both switches takes one code and writes one audit row each. v0.18.300
+        (contract.json#bankPayouts): CHANGES 0.18.272: the code is asked once, at the publish, not also at the draft save;
+        reason: a code works once and nothing is live before the publish. bankPayouts is a kept key of driver_app_config (configDocs.keptKeys.driver_app_config):
+        left out = kept, never = off, on every write path. PUT: a sent document without bankPayouts keeps the stored value
+        (the draft''s, else the live one) and ConfigDraft.keptKeys names it. Publish: a draft that carries no bankPayouts
+        (saved before the field was known) is published with the zone''s live value. Restore: a version without bankPayouts
+        is restored with the live value, so it is no change; a version that carries another value than the live one is refused
+        as whoMayChange says. use-standard: the zone then has no document of its own and so no value; while the live value
+        is on it is refused as whoMayChange says. removeKeys naming bankPayouts: when the live document has no value, the
+        draft has none either (the same as live, so a waiting change is undone); when it has one, on false is stored, so a
+        removed value is never taken for a kept one. Either way it is a change like any other (draftSave, changeAtPublish).
+        No admin page sends a default for a value it could not read. PUT /admin/config/driver_app_config compares the value
+        it would store with the stored value (the draft''s, else the live one; missing = false). A different value, either
+        way, is for a Super admin only: another admin gets 403 forbidden, reason super_admin_only, and nothing is saved. The
+        Super admin''s draft save needs no code and no reason: a draft changes nothing live. A save that keeps the stored
+        value goes through as today for every admin with settings.edit, also while a draft holds a changed value. (the owner,
+        2026-12-25): the switch is not turned on in a country standard: it is done per zone. PUT (the draft), publish and
+        restore of a country standard''s driver_app_config that would turn bankPayouts.on from off to on are 409 conflict,
+        reason bank_payouts_zone_only, for every role, before the code and the reason are asked; nothing is saved. A value
+        that is on there from an older server turns no zone on; it is turned off by a Super admin like any other change (draftSave,
+        changeAtPublish). The admin page of a country standard says that it is done per zone and shows no switch.'
       tags:
       - Admin · Config
       x-actor:
@@ -10701,11 +10771,49 @@ paths:
         factor): 403 forbidden, reason super_admin_only from another admin, 409 conflict, reason bank_payouts_publish_only
         from a Super admin; nothing is restored. The value is changed only by a draft save and a publish. A call that leaves
         the value as it is saves as today, for every admin with the right permission. The Super admin is the owner''s role
-        today (the owner''s account); if more Super admins ever exist, each of them may change it. v0.18.272: every change
-        of the value writes one audit row payout.bank_payouts_switch { adminId, zoneId, before, after, reason, at } in the
-        same transaction as the save (reason = the publish note; required: a change without a reason of 3..300 characters
-        is 400 invalid_request, reason reason_required). It holds never an amount and never a driver. The Dispatch publish''s
-        own audit row stays as today; a refused call writes no row.'
+        today (the owner''s account); if more Super admins ever exist, each of them may change it. v0.18.300: which value
+        a draft save is compared with, and where the code is asked: bankPayouts.draftSave and bankPayouts.changeAtPublish;
+        a call that leaves bankPayouts out never changes it (bankPayouts.kept). v0.18.272: every change of the value writes
+        one audit row payout.bank_payouts_switch { adminId, zoneId, before, after, reason, at } in the same transaction as
+        the save (reason = the publish note; required: a change without a reason of 3..300 characters is 400 invalid_request,
+        reason reason_required). It holds never an amount and never a driver. The Dispatch publish''s own audit row stays
+        as today; a refused call writes no row. v0.18.300: the row is written at the publish that makes the value live (bankPayouts.changeAtPublish);
+        a draft save writes only its own config.draft row. v0.18.281 (contract.json#driverBankDetails): Only a Super admin
+        changes a zone''s bankDetails.mode, either way, with a fresh second factor and a reason, audited bank_details.mode_switch
+        { adminId, zoneId, before, after, reason, at }: exactly the rule of bankPayouts.whoMayChange / freshCode / audit (0.18.272),
+        on the same write paths, with the same refusals (403 forbidden super_admin_only; restore / use-standard that would
+        change it: 409 conflict, reason bank_details_publish_only). bankDetails is a kept key of driver_app_config (configDocs.keptKeys):
+        left out of a save = kept, never = stripe. It follows bankPayouts'' rule as it stands: with 0.18.300 the code is asked
+        once, at the publish; a publish that changes both switches takes one code and writes one audit row each. v0.18.300
+        (contract.json#bankPayouts): CHANGES 0.18.272: the code is asked once, at the publish, not also at the draft save;
+        reason: a code works once and nothing is live before the publish. the fresh code and the reason are asked once, at
+        the publish. Why: a code works only once (adminTwoFactor.replay), so asking it at the draft save and at the publish
+        would need two codes for one change; and the value is live only at the publish. POST /admin/config/driver_app_config/publish
+        compares the draft''s value with the zone''s live value (missing = false). When they differ, all of this is required:
+        role super (else 403 forbidden, reason super_admin_only), a reason of 3..300 characters in note (else 400 invalid_request,
+        reason reason_required) and totpCode or recoveryCode, checked by adminTwoFactor.freshCode (missing, wrong or used
+        before = 403 forbidden, reason invalid_totp_code; not enrolled = 403 forbidden, reason totp_not_enrolled; locked =
+        429 rate_limited, reason sign_in_locked). On any refusal nothing is published, the other fields neither, and the live
+        value and the draft stay as they are. On success the audit row payout.bank_payouts_switch is written in the same transaction.
+        A publish that leaves the value as it is needs no code. while a zone''s draft holds a value that differs from the
+        live one, a publish of that zone''s driver_app_config by another admin is 403 forbidden, reason super_admin_only.
+        The admin page says why, and shows a Super admin the waiting change with two choices: publish it (reason and code),
+        or undo it (a draft save that stores the live value again, Super admin only, no code; when the live document has no
+        value, removeKeys names bankPayouts). The words get their own version, as noWords says. bankPayouts is a kept key
+        of driver_app_config (configDocs.keptKeys.driver_app_config): left out = kept, never = off, on every write path. PUT:
+        a sent document without bankPayouts keeps the stored value (the draft''s, else the live one) and ConfigDraft.keptKeys
+        names it. Publish: a draft that carries no bankPayouts (saved before the field was known) is published with the zone''s
+        live value. Restore: a version without bankPayouts is restored with the live value, so it is no change; a version
+        that carries another value than the live one is refused as whoMayChange says. use-standard: the zone then has no document
+        of its own and so no value; while the live value is on it is refused as whoMayChange says. removeKeys naming bankPayouts:
+        when the live document has no value, the draft has none either (the same as live, so a waiting change is undone);
+        when it has one, on false is stored, so a removed value is never taken for a kept one. Either way it is a change like
+        any other (draftSave, changeAtPublish). No admin page sends a default for a value it could not read. (the owner, 2026-12-25):
+        the switch is not turned on in a country standard: it is done per zone. PUT (the draft), publish and restore of a
+        country standard''s driver_app_config that would turn bankPayouts.on from off to on are 409 conflict, reason bank_payouts_zone_only,
+        for every role, before the code and the reason are asked; nothing is saved. A value that is on there from an older
+        server turns no zone on; it is turned off by a Super admin like any other change (draftSave, changeAtPublish). The
+        admin page of a country standard says that it is done per zone and shows no switch.'
       tags:
       - Admin · Config
       x-actor:
@@ -10793,10 +10901,29 @@ paths:
         409 conflict, reason bank_payouts_publish_only from a Super admin; nothing is restored. The value is changed only
         by a draft save and a publish. A call that leaves the value as it is saves as today, for every admin with the right
         permission. The Super admin is the owner''s role today (the owner''s account); if more Super admins ever exist, each
-        of them may change it. v0.18.272: every change of the value writes one audit row payout.bank_payouts_switch { adminId,
-        zoneId, before, after, reason, at } in the same transaction as the save (reason = the publish note; required: a change
-        without a reason of 3..300 characters is 400 invalid_request, reason reason_required). It holds never an amount and
-        never a driver. The Dispatch publish''s own audit row stays as today; a refused call writes no row.'
+        of them may change it. v0.18.300: which value a draft save is compared with, and where the code is asked: bankPayouts.draftSave
+        and bankPayouts.changeAtPublish; a call that leaves bankPayouts out never changes it (bankPayouts.kept). v0.18.272:
+        every change of the value writes one audit row payout.bank_payouts_switch { adminId, zoneId, before, after, reason,
+        at } in the same transaction as the save (reason = the publish note; required: a change without a reason of 3..300
+        characters is 400 invalid_request, reason reason_required). It holds never an amount and never a driver. The Dispatch
+        publish''s own audit row stays as today; a refused call writes no row. v0.18.300: the row is written at the publish
+        that makes the value live (bankPayouts.changeAtPublish); a draft save writes only its own config.draft row. v0.18.281
+        (contract.json#driverBankDetails): Only a Super admin changes a zone''s bankDetails.mode, either way, with a fresh
+        second factor and a reason, audited bank_details.mode_switch { adminId, zoneId, before, after, reason, at }: exactly
+        the rule of bankPayouts.whoMayChange / freshCode / audit (0.18.272), on the same write paths, with the same refusals
+        (403 forbidden super_admin_only; restore / use-standard that would change it: 409 conflict, reason bank_details_publish_only).
+        bankDetails is a kept key of driver_app_config (configDocs.keptKeys): left out of a save = kept, never = stripe. It
+        follows bankPayouts'' rule as it stands: with 0.18.300 the code is asked once, at the publish; a publish that changes
+        both switches takes one code and writes one audit row each. v0.18.300 (contract.json#bankPayouts): bankPayouts is
+        a kept key of driver_app_config (configDocs.keptKeys.driver_app_config): left out = kept, never = off, on every write
+        path. PUT: a sent document without bankPayouts keeps the stored value (the draft''s, else the live one) and ConfigDraft.keptKeys
+        names it. Publish: a draft that carries no bankPayouts (saved before the field was known) is published with the zone''s
+        live value. Restore: a version without bankPayouts is restored with the live value, so it is no change; a version
+        that carries another value than the live one is refused as whoMayChange says. use-standard: the zone then has no document
+        of its own and so no value; while the live value is on it is refused as whoMayChange says. removeKeys naming bankPayouts:
+        when the live document has no value, the draft has none either (the same as live, so a waiting change is undone);
+        when it has one, on false is stored, so a removed value is never taken for a kept one. Either way it is a change like
+        any other (draftSave, changeAtPublish). No admin page sends a default for a value it could not read.'
       tags:
       - Admin · Config
       x-actor:
@@ -13298,7 +13425,15 @@ paths:
         has no endpoint. POST /admin/drivers/{driverId}/bank/review { decision: approved | rejected, note? } (documents.approve)
         → Document: the review of the account''s bank details document (bank_statement: Kontobevis in Sweden, RIB in France),
         like POST /admin/documents/{documentId}/review (no expiry date: the type does not expire by default). No such document
-        uploaded: 404 not_found, reason bank_not_uploaded. Rejecting needs a note (400 invalid_request, reason note_required).'
+        uploaded: 404 not_found, reason bank_not_uploaded. Rejecting needs a note (400 invalid_request, reason note_required).
+        v0.18.332: step 2 of driverBankDetails.review replaces this: it decides the statement and the typed details together.
+        v0.18.332 (contract.json#driverBankDetails.review.step2): POST /admin/drivers/{driverId}/bank/review (documents.approve)
+        { decision: approved | rejected, note? (needed to reject), documentId, documentVersion, bankId } with the three values
+        the staff member saw (window) -> the statement''s Document with bankReview. Decided only from in_review with a clear
+        statement, once, under the driver''s row lock. Refusals, nothing written: 404 not_found bank_not_uploaded (no statement);
+        409 conflict bank_details_missing, bank_statement_not_clear, bank_changed (the bank or the file is another one now,
+        or the three values are not sent: an older admin page), bank_already_decided. A 409 carries details [state:<state>,
+        statement:<statement>] as they are now.'
       tags:
       - Admin · People
       x-actor:
@@ -13549,10 +13684,34 @@ paths:
         409 conflict, reason bank_payouts_publish_only from a Super admin; nothing is restored. The value is changed only
         by a draft save and a publish. A call that leaves the value as it is saves as today, for every admin with the right
         permission. The Super admin is the owner''s role today (the owner''s account); if more Super admins ever exist, each
-        of them may change it. v0.18.272: every change of the value writes one audit row payout.bank_payouts_switch { adminId,
-        zoneId, before, after, reason, at } in the same transaction as the save (reason = the publish note; required: a change
-        without a reason of 3..300 characters is 400 invalid_request, reason reason_required). It holds never an amount and
-        never a driver. The Dispatch publish''s own audit row stays as today; a refused call writes no row.'
+        of them may change it. v0.18.300: which value a draft save is compared with, and where the code is asked: bankPayouts.draftSave
+        and bankPayouts.changeAtPublish; a call that leaves bankPayouts out never changes it (bankPayouts.kept). v0.18.272:
+        every change of the value writes one audit row payout.bank_payouts_switch { adminId, zoneId, before, after, reason,
+        at } in the same transaction as the save (reason = the publish note; required: a change without a reason of 3..300
+        characters is 400 invalid_request, reason reason_required). It holds never an amount and never a driver. The Dispatch
+        publish''s own audit row stays as today; a refused call writes no row. v0.18.300: the row is written at the publish
+        that makes the value live (bankPayouts.changeAtPublish); a draft save writes only its own config.draft row. v0.18.281
+        (contract.json#driverBankDetails): Only a Super admin changes a zone''s bankDetails.mode, either way, with a fresh
+        second factor and a reason, audited bank_details.mode_switch { adminId, zoneId, before, after, reason, at }: exactly
+        the rule of bankPayouts.whoMayChange / freshCode / audit (0.18.272), on the same write paths, with the same refusals
+        (403 forbidden super_admin_only; restore / use-standard that would change it: 409 conflict, reason bank_details_publish_only).
+        bankDetails is a kept key of driver_app_config (configDocs.keptKeys): left out of a save = kept, never = stripe. It
+        follows bankPayouts'' rule as it stands: with 0.18.300 the code is asked once, at the publish; a publish that changes
+        both switches takes one code and writes one audit row each. v0.18.300 (contract.json#bankPayouts): bankPayouts is
+        a kept key of driver_app_config (configDocs.keptKeys.driver_app_config): left out = kept, never = off, on every write
+        path. PUT: a sent document without bankPayouts keeps the stored value (the draft''s, else the live one) and ConfigDraft.keptKeys
+        names it. Publish: a draft that carries no bankPayouts (saved before the field was known) is published with the zone''s
+        live value. Restore: a version without bankPayouts is restored with the live value, so it is no change; a version
+        that carries another value than the live one is refused as whoMayChange says. use-standard: the zone then has no document
+        of its own and so no value; while the live value is on it is refused as whoMayChange says. removeKeys naming bankPayouts:
+        when the live document has no value, the draft has none either (the same as live, so a waiting change is undone);
+        when it has one, on false is stored, so a removed value is never taken for a kept one. Either way it is a change like
+        any other (draftSave, changeAtPublish). No admin page sends a default for a value it could not read. (the owner, 2026-12-25):
+        the switch is not turned on in a country standard: it is done per zone. PUT (the draft), publish and restore of a
+        country standard''s driver_app_config that would turn bankPayouts.on from off to on are 409 conflict, reason bank_payouts_zone_only,
+        for every role, before the code and the reason are asked; nothing is saved. A value that is on there from an older
+        server turns no zone on; it is turned off by a Super admin like any other change (draftSave, changeAtPublish). The
+        admin page of a country standard says that it is done per zone and shows no switch.'
       tags:
       - Admin · Config
       x-actor:
@@ -20072,18 +20231,21 @@ paths:
         zone_out_of_scope) → 201 SupportTicket: the server opens a support ticket for that person (openedBy admin, topic help,
         the text as its first message from support, zoneId = the person''s first zone), which the person sees in the app''s
         Support inbox (GET /support/tickets) and answers there. Audited driver.message / rider.message { ticketId } (never
-        the text). v0.18.231 (owner 2026-12-22): a message to a RIDER writes one notice and a push at once: kind support_reply,
-        bell true, title driverNoticeGroups.moveraSend.defaultTitle (''Message from Movera'') in his language, body = the
-        text (a push shows the start of it), deepLink movera://support/{ticketId}, data { ticketId }. A service message, sent
-        even with Rider.consents.rideUpdates false. A message to a DRIVER: driverNoticeGroups.moveraSend, unchanged. v0.18.202
-        (contract.json#driverNoticeGroups.moveraSend): POST /admin/drivers/{driverId}/message { text, title? } now opens the
-        ticket with origin movera (openedBy admin, visible to the driver). If the driver already has an open or pending movera
-        ticket the message is added to it instead (one open Movera ticket per driver); a solved or closed one stays closed
-        and a new ticket is opened. Each message writes one notice kind movera_message (group messages, important true, bell
-        true, push after commit), title = title or the default ''Message from Movera'' text in his language, body = the text,
-        deepLink movera-driver://support/{ticketId}, data { ticketId }. POST /admin/riders/{riderId}/message is unchanged
-        (origin person rules do not apply to riders; rider tickets keep support_reply). v0.18.231: it now writes a notice
-        and a push, see chat.adminMessage.push. v0.18.260 (L-MOVERA-MSG-EMOJI; server live d2c24ddd, src/support/moveraMessage.ts):
+        the text). v0.18.301: zoneId of a NEW ticket = the first of the person''s zones that the writing admin covers (a Super
+        admin covers all: the person''s first zone), so the message lands in the writer''s own team; the same for each driver
+        of POST /admin/drivers/messages. A driver''s open or pending Movera ticket that the message is added to keeps its
+        own zone (driverNoticeGroups.moveraSend.single). v0.18.231 (owner 2026-12-22): a message to a RIDER writes one notice
+        and a push at once: kind support_reply, bell true, title driverNoticeGroups.moveraSend.defaultTitle (''Message from
+        Movera'') in his language, body = the text (a push shows the start of it), deepLink movera://support/{ticketId}, data
+        { ticketId }. A service message, sent even with Rider.consents.rideUpdates false. A message to a DRIVER: driverNoticeGroups.moveraSend,
+        unchanged. v0.18.202 (contract.json#driverNoticeGroups.moveraSend): POST /admin/drivers/{driverId}/message { text,
+        title? } now opens the ticket with origin movera (openedBy admin, visible to the driver). If the driver already has
+        an open or pending movera ticket the message is added to it instead (one open Movera ticket per driver); a solved
+        or closed one stays closed and a new ticket is opened. Each message writes one notice kind movera_message (group messages,
+        important true, bell true, push after commit), title = title or the default ''Message from Movera'' text in his language,
+        body = the text, deepLink movera-driver://support/{ticketId}, data { ticketId }. POST /admin/riders/{riderId}/message
+        is unchanged (origin person rules do not apply to riders; rider tickets keep support_reply). v0.18.231: it now writes
+        a notice and a push, see chat.adminMessage.push. v0.18.260 (L-MOVERA-MSG-EMOJI; server live d2c24ddd, src/support/moveraMessage.ts):
         the notice body is the text when it has at most 300 characters as people see them (an emoji, a flag or a letter with
         its accent counts as one); a longer text is cut to its first 299 such characters plus ''…'', never inside an emoji.
         The push shows that body (auth.devices.sending); the whole text stays in the ticket, which the driver opens from the
@@ -20139,14 +20301,18 @@ paths:
         zone_out_of_scope) → 201 SupportTicket: the server opens a support ticket for that person (openedBy admin, topic help,
         the text as its first message from support, zoneId = the person''s first zone), which the person sees in the app''s
         Support inbox (GET /support/tickets) and answers there. Audited driver.message / rider.message { ticketId } (never
-        the text). v0.18.231 (owner 2026-12-22): a message to a RIDER writes one notice and a push at once: kind support_reply,
-        bell true, title driverNoticeGroups.moveraSend.defaultTitle (''Message from Movera'') in his language, body = the
-        text (a push shows the start of it), deepLink movera://support/{ticketId}, data { ticketId }. A service message, sent
-        even with Rider.consents.rideUpdates false. A message to a DRIVER: driverNoticeGroups.moveraSend, unchanged. (contract.json#chat.adminMessage.push)
-        v0.18.231 (owner 2026-12-22): a message to a RIDER writes one notice and a push at once: kind support_reply, bell
-        true, title driverNoticeGroups.moveraSend.defaultTitle (''Message from Movera'') in his language, body = the text
-        (a push shows the start of it), deepLink movera://support/{ticketId}, data { ticketId }. A service message, sent even
-        with Rider.consents.rideUpdates false. A message to a DRIVER: driverNoticeGroups.moveraSend, unchanged.'
+        the text). v0.18.301: zoneId of a NEW ticket = the first of the person''s zones that the writing admin covers (a Super
+        admin covers all: the person''s first zone), so the message lands in the writer''s own team; the same for each driver
+        of POST /admin/drivers/messages. A driver''s open or pending Movera ticket that the message is added to keeps its
+        own zone (driverNoticeGroups.moveraSend.single). v0.18.231 (owner 2026-12-22): a message to a RIDER writes one notice
+        and a push at once: kind support_reply, bell true, title driverNoticeGroups.moveraSend.defaultTitle (''Message from
+        Movera'') in his language, body = the text (a push shows the start of it), deepLink movera://support/{ticketId}, data
+        { ticketId }. A service message, sent even with Rider.consents.rideUpdates false. A message to a DRIVER: driverNoticeGroups.moveraSend,
+        unchanged. (contract.json#chat.adminMessage.push) v0.18.231 (owner 2026-12-22): a message to a RIDER writes one notice
+        and a push at once: kind support_reply, bell true, title driverNoticeGroups.moveraSend.defaultTitle (''Message from
+        Movera'') in his language, body = the text (a push shows the start of it), deepLink movera://support/{ticketId}, data
+        { ticketId }. A service message, sent even with Rider.consents.rideUpdates false. A message to a DRIVER: driverNoticeGroups.moveraSend,
+        unchanged.'
       tags:
       - Admin · Support
       x-actor:
@@ -27592,8 +27758,13 @@ paths:
         GET /driver/payout-account → DriverPayoutAccount.bankHold { until, newLast4 } while a bank hold runs (absent otherwise;
         an older app ignores it). The driver app shows on My bank and in the wallet: driverAppTexts.paused with the date and
         time in his time zone. v0.18.271 (contract.json#bankPayouts): GET /driver/payout-account: DriverPayoutAccount.nextPayoutAt
-        is null while the zone of his next payout is off (never a made-up date; heldBalance unchanged). No payoutPause reason
-        and no new text for this switch.'
+        is null while the zone of his next payout is off (never a made-up date). No payoutPause reason and no new text for
+        this switch. v0.18.300: heldBalance is the sum the switch holds back: bankPayouts.waitingSum. v0.18.332 (contract.json#driverBankDetails.approvedBank):
+        GET /driver/payout-account: nextPayoutAt is null, and GET /driver/payouts leaves out nextPayoutAt, nextPayoutLocal,
+        nextPayoutTimeZone and Payout.payoutDueLocal, while the driver''s bank is not approved or the pause runs. Approved
+        and no pause: the weekly day (payouts.schedule.nextPayout) is shown, also in a typed zone, where staff pay by hand
+        (the owner approved the picture driver-bank-14, 26 December 2026: "Prochain versement : 29 déc."); only a zone in
+        mode stripe whose bank payouts switch is off still holds it back (bankPayouts.payoutDay).'
       tags:
       - Driver · Money
       x-actor:
@@ -28461,7 +28632,19 @@ paths:
         his payout whose period starts at that moment (Payout.periodStart, compared as an instant), with breakdown and adjustments,
         the same view as one item of GET /driver/payouts. Optional currency=SEK|EUR|TND when he has payouts of that week in
         two currencies (else the newest one). None: 404 not_found reason payout_not_found. periodStart missing or not a timestamp:
-        400 invalid_request. Read only. v0.18.263: optional payee (weekReadPayee).'
+        400 invalid_request. Read only. v0.18.263: optional payee (weekReadPayee). v0.18.300 (contract.json#bankPayouts):
+        a day is not shown for a bank payout that the switch holds back. GET /driver/payouts: nextPayoutLocal, with nextPayoutAt
+        and nextPayoutTimeZone (the same moment), is left out, never null, for a driver with an active payout account whose
+        next payout belongs to a zone that is off. Payout.payoutDueLocal in the driver views is left out, never null, on an
+        unpaid payout of such a driver when the payout''s zone is off. A driver without an active payout account is paid by
+        hand and keeps his day exactly as today, in every zone. GET /driver/payout-account: nextPayoutAt is null, as driverView
+        says. v0.18.332: a zone whose drivers type their bank is paid by hand too and shows the day once the bank is approved
+        (driverBankDetails.approvedBank.payoutDay). v0.18.332 (contract.json#driverBankDetails.approvedBank): GET /driver/payout-account:
+        nextPayoutAt is null, and GET /driver/payouts leaves out nextPayoutAt, nextPayoutLocal, nextPayoutTimeZone and Payout.payoutDueLocal,
+        while the driver''s bank is not approved or the pause runs. Approved and no pause: the weekly day (payouts.schedule.nextPayout)
+        is shown, also in a typed zone, where staff pay by hand (the owner approved the picture driver-bank-14, 26 December
+        2026: "Prochain versement : 29 déc."); only a zone in mode stripe whose bank payouts switch is off still holds it
+        back (bankPayouts.payoutDay).'
       tags:
       - Driver · Money
       x-actor:
@@ -28854,7 +29037,18 @@ paths:
         oldLast4?, bankName?, notices[] { channel sms | email | app, status sent | failed | pending | none } } (admin view
         only, absent = none running), shown apart from payoutHold, with Release early: POST /admin/drivers/{driverId}/bank-hold/release
         { reason } (finance.edit, Idempotency-Key, reason 3..300 else 400 reason_required, 409 conflict reason bank_hold_not_found
-        when none runs; audited payout.bank_hold_release). The release pays him at the next run.'
+        when none runs; audited payout.bank_hold_release). The release pays him at the next run. v0.18.301: only a Super admin
+        with a fresh second factor ends a pause early: { reason, totpCode | recoveryCode } (whoMayShorten, freshCode). v0.18.301
+        (contract.json#payoutHold.bankChange): v0.18.301 (BANK CHANGE PAUSE: SUPER ADMIN ONLY; the rule of bankPayouts.whoMayChange):
+        the SERVER decides who may weaken the pause, not the admin page. ONLY a Super admin (role super) may (1) make the
+        pause shorter than the hours stored now, 0 included (never saved = defaults.hours): PUT /admin/payments/bank-change-hold;
+        (2) end one driver''s running pause early: POST /admin/drivers/{driverId}/bank-hold/release. A call from any other
+        admin is 403 forbidden, reason super_admin_only, and nothing is saved or released. The permissions of the two calls
+        (settings.publish, finance.edit) and the driver''s zone are still needed too. The same hours, or a longer pause, saves
+        as before for every admin with settings.publish. Mark as paid (markPaidByHand) is not changed. An older admin page
+        sends no code: the server refuses it (freshCode), it is never let through. v0.18.301: each change writes one row,
+        in the same transaction, as before: payout.bank_hold_setting { before, after, reason } or payout.bank_hold_release
+        { reason, until }, with the admin and the time; never the code.'
       tags:
       - Admin · Money
       x-actor:
@@ -28900,7 +29094,9 @@ paths:
       description: 'v0.18.226 (contract.json#payoutHold.bankChange): GET /admin/payments/bank-change-hold (finance.read) →
         { hours, updatedAt, updatedBy? }; PUT (settings.publish) { hours, reason } (hours integer 0..168, 0 = off: no pause
         and no notice; reason 3..300; audited payout.bank_hold_setting with before / after). A change applies to the next
-        bank change; a pause already running keeps its end.'
+        bank change; a pause already running keeps its end. v0.18.301: a PUT that makes the pause shorter than it is now,
+        0 included, is a Super admin''s with a fresh second factor: { hours, reason, totpCode | recoveryCode } (whoMayShorten,
+        freshCode); the same hours or longer as before.'
       tags:
       - Admin · Money
       x-actor:
@@ -28940,7 +29136,18 @@ paths:
       description: 'v0.18.226 (contract.json#payoutHold.bankChange): GET /admin/payments/bank-change-hold (finance.read) →
         { hours, updatedAt, updatedBy? }; PUT (settings.publish) { hours, reason } (hours integer 0..168, 0 = off: no pause
         and no notice; reason 3..300; audited payout.bank_hold_setting with before / after). A change applies to the next
-        bank change; a pause already running keeps its end.'
+        bank change; a pause already running keeps its end. v0.18.301: a PUT that makes the pause shorter than it is now,
+        0 included, is a Super admin''s with a fresh second factor: { hours, reason, totpCode | recoveryCode } (whoMayShorten,
+        freshCode); the same hours or longer as before. v0.18.301 (contract.json#payoutHold.bankChange): v0.18.301 (BANK CHANGE
+        PAUSE: SUPER ADMIN ONLY; the rule of bankPayouts.whoMayChange): the SERVER decides who may weaken the pause, not the
+        admin page. ONLY a Super admin (role super) may (1) make the pause shorter than the hours stored now, 0 included (never
+        saved = defaults.hours): PUT /admin/payments/bank-change-hold; (2) end one driver''s running pause early: POST /admin/drivers/{driverId}/bank-hold/release.
+        A call from any other admin is 403 forbidden, reason super_admin_only, and nothing is saved or released. The permissions
+        of the two calls (settings.publish, finance.edit) and the driver''s zone are still needed too. The same hours, or
+        a longer pause, saves as before for every admin with settings.publish. Mark as paid (markPaidByHand) is not changed.
+        An older admin page sends no code: the server refuses it (freshCode), it is never let through. v0.18.301: each change
+        writes one row, in the same transaction, as before: payout.bank_hold_setting { before, after, reason } or payout.bank_hold_release
+        { reason, until }, with the admin and the time; never the code.'
       tags:
       - Admin · Money
       x-actor:
@@ -32532,6 +32739,248 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /driver/bank-details:
+    get:
+      operationId: getDriverBankDetails
+      summary: Own bank details, masked
+      description: 'v0.18.281 (contract.json#driverBankDetails): GET /driver/bank-details (the driver''s own) -> DriverBankDetails
+        { status none | saved, kind? se | iban, country?, last4?, bankName?, changedAt?, holdUntil? }. Masked always: never
+        a full number, never the clearing number, never the holder''s name (ownerOpen.q3). DriverAppConfig.bankDetails { mode:
+        stripe | typed } per zone (the payout''s zone, as bankPayouts). stripe = today (the Stripe Connect button). typed
+        = the driver types his bank in the app (this section). Missing = configDefaults.bankDetails.mode (stripe). In typed
+        mode the app shows the typed form and not the Stripe button, and the card job sends no Connect transfer for that zone
+        (beforeTyped.oneWayOnly).'
+      tags:
+      - Driver · Money
+      x-actor:
+      - driver
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DriverBankDetails'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      operationId: putDriverBankDetails
+      summary: Add or change own bank details
+      description: 'v0.18.281 (contract.json#driverBankDetails): PUT /driver/bank-details (Idempotency-Key) with DriverBankDetailsUpdate
+        { holderName, kind se | iban, se?: { clearingNumber, accountNumber } | iban?: { iban, bic? } } -> the masked DriverBankDetails.
+        One call for the first add and every change. Only in a zone whose mode is typed, else 409 conflict, reason bank_details_mode_stripe.
+        Every check runs before anything is stored; a refusal stores nothing. A save needs a sign-in in the last 10 minutes
+        (the rule of the phone and e-mail change), else 403 reauth_required: the app asks for the SMS code again, then repeats
+        the save. L 1 (stolen phone): a phone or e-mail change of the account in the last recentChangeHours (defaults 72;
+        ownerOpen.q12) refuses a save with 409 conflict, reason recent_contact_change, nothing stored; the admins and the
+        old contact are told (beforeTyped.recentChangeAlert). The first e-mail of an account (none before) is no change. A
+        driver of a company (fleet) who is not its owner: 409 conflict, reason company_driver_no_bank. The company is paid
+        as today (Driver.payoutTo). So today only the company''s owner saves for a company, compared with the owner''s own
+        name (ownerOpen.q18 A). The way back (the owner, 26 December 2026: "if driver swich to his own company or remove fleet
+        from his account it come back bank can add details"): from the moment the driver leaves, is taken out or starts a
+        company of their own, PUT /driver/bank-details is open again and the review is the same. A bank from before the company
+        comes back as it is: the same bank and the same statement file keep their decision, anything changed is checked again.
+        Swedish details (kind se) and an IBAN whose country is in countries (defaults SE, FR; ownerOpen.q4). Another IBAN
+        country: 400 invalid_request, reason iban_country_not_supported. A driver whose zones are only cash-only countries
+        (Tunisia): 409 conflict, reason bank_country_not_supported (ownerOpen.q9). Before storing: holderName trimmed 2..120
+        (else reason holder_missing); IBAN upper case without spaces, its length for its country and the mod-97 check digits
+        (else invalid_iban); BIC format when given (else invalid_bic); Swedish clearing number 4-5 digits and in the banks''
+        clearing table, account number of the length that bank uses (the table of the driver app''s bank_account.dart; else
+        invalid_clearing / invalid_account). All 400 invalid_request with that reason. L 4, the owner 2026-12-25 (a different
+        name is refused until it is fixed; whose name: a driver of a company = the company owner''s, no company = the driver''s
+        own): the holder''s name is compared with that person''s first_name and last_name in Movera before anything is stored.
+        Another name: 400 invalid_request, reason holder_name_differs, nothing stored; details [whose:own | whose:company,
+        first:<first name>, last:<last name>] of the name that is needed, never what was typed (whose:company is never sent
+        today: only the owner of a company adds its account, compared with their own name). The same person when EVERY word
+        of the last name and ANY ONE of the first names are among the holder''s words, in any order; more words do not matter.
+        Small letters, accents away, dots dropped, every other sign (hyphen, apostrophe, comma, bracket) a space; ø = o, ł
+        = l, ß = ss, æ = ae, and ä / ö / ø / ü also as ae / oe / oe / ue; the particles de, van, der, af, von, ben, el, al,
+        la, le may be missing or joined to the next word; the parts of one name may be written as one word (Jean-Luc / Jeanluc,
+        O''Neill / ONeill). Refused: an initial for a first name, another spelling, one of two last names, another alphabet,
+        an empty first or last name in Movera, a company''s name (ownerOpen.q18 B). It stops a mistake, it proves nothing:
+        no bank confirms the name. DriverBankDetailsAdmin.nameDiffers and BankDetailsReveal.nameDiffers are true when the
+        name in Movera was changed after the save and no longer fits; nameDiffers is absent while the stored name cannot be
+        read (no key). The bank hold of payoutHold.bankChange (its hours setting, its Release early, its payable rule) starts
+        on every saved CHANGE, and on the FIRST add when the driver has a pending payout above 0 or a balance Movera owes
+        him (L 1). A first add with no money waiting starts no hold (ownerOpen.q6). A typed change is a second source of the
+        same hold, beside the Stripe external-account event. Every save (first add and change), and every phone or e-mail
+        change, notifies the driver as payoutHold.bankChange.notices (app, SMS, verified e-mail; the new last 4 only) AND
+        the OLD phone and the OLD verified e-mail when one was changed in the last recentChangeHours (L 1). The admin row
+        shows each channel''s state. Texts: ownerOpen.q10. As built until those texts exist: the three notices of payoutHold.bankChange
+        go out when a save starts a pause; a first add without a pause sends none (its text speaks of a pause). This version
+        stores and shows only: it moves no money, marks nothing paid, plans no transfer and touches no payout''s status. Paying
+        (by hand from Movera''s bank) and marking paid stay the existing steps (ownerOpen.q1, q14). v0.18.332: still true
+        of these calls; when a payout may leave says approvedBank, who approves says review. Reasons only, no words in this
+        version: 403 reauth_required; 403 forbidden super_admin_only, invalid_totp_code, totp_not_enrolled; 409 conflict recent_contact_change,
+        company_driver_no_bank, bank_country_not_supported, bank_details_mode_stripe, bank_details_publish_only; 400 invalid_request
+        holder_missing, holder_name_differs, invalid_iban, iban_country_not_supported, invalid_bic, invalid_clearing, invalid_account;
+        429 rate_limited reveal_limit, sign_in_locked; 503 unavailable bank_storage_unavailable. the stored idempotency row''s
+        hash of a save''s body is a KEYED hash, HMAC-SHA-256 with a server key from the environment (not the encryption key;
+        rotated with it), never a plain hash (an account number is too short for one). The same rule for any other stored
+        hash of a bank number. a save refused with recent_contact_change (nothing stored) also sends an alert to the admins
+        on the existing alert channel (the driver, the time, the contact that changed; never a digit) and a notice to the
+        OLD phone and the OLD verified e-mail of the contact that changed (texts: ownerOpen.q10), and writes audit bank_details.save_refused
+        { driverId, reason, at }. At most one alert and one notice per driver per hour.'
+      tags:
+      - Driver · Money
+      x-actor:
+      - driver
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DriverBankDetailsUpdate'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DriverBankDetails'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/drivers/{driverId}/bank-details:
+    get:
+      operationId: adminGetDriverBankDetails
+      summary: A driver's bank details, masked, with history
+      description: 'v0.18.281 (contract.json#driverBankDetails): GET /admin/drivers/{driverId}/bank-details (finance.read,
+        the admin''s zones) -> DriverBankDetailsAdmin: the masked DriverBankDetails plus holdUntil, nameDiffers, history[]
+        { changedAt, kind, last4, bankName } (masked) and notices[] { channel, status }. Never a full number. The payouts
+        list and every export carry only the masked fields.'
+      tags:
+      - Admin · Money
+      x-actor:
+      - admin
+      x-permission: finance.read
+      parameters:
+      - $ref: '#/components/parameters/DriverId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DriverBankDetailsAdmin'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/drivers/{driverId}/bank-details/reveal:
+    post:
+      operationId: adminRevealDriverBankDetails
+      summary: Reveal a driver's full bank number once (Super admin, fresh code)
+      description: 'v0.18.281 (contract.json#driverBankDetails): POST /admin/drivers/{driverId}/bank-details/reveal (Idempotency-Key)
+        with { reason 3..300, totpCode | recoveryCode } -> BankDetailsReveal { kind, holderName, se? | iban?, revealedAt,
+        changedAt?, holdUntil?, manualHold?, nameDiffers } (beforeTyped.revealShowsHold): the ONE call that gives the full
+        number. Super admin only (ownerOpen.q7); another admin: 403 forbidden, reason super_admin_only, nothing answered.
+        Every call needs the caller''s fresh second factor through adminTwoFactor.freshCode (missing or wrong: 403 invalid_totp_code,
+        counted; not enrolled: 403 totp_not_enrolled; locked: 429 sign_in_locked) (L 2). The answer carries Cache-Control:
+        no-store and is never in a list, export, URL or log; the admin page masks it again after 60 seconds. Every reveal
+        writes audit bank_details.reveal { adminId, driverId, reason, at }, never the number. At most revealPerHour reveals
+        per admin in a rolling hour (defaults 10; ownerOpen.q13), then 429 rate_limited, reason reveal_limit. From the revealAlertCount-th
+        reveal in an hour by one admin (defaults 5) an alert goes to the Super admins on the existing alert channel and audit
+        bank_details.reveal_alert is written. the one who pays by hand reads the reveal answer, so BankDetailsReveal also
+        carries holdUntil (the end of a running bank hold, payoutHold.bankChange; absent = none), manualHold (true while the
+        admin''s manual payoutHold is set) and nameDiffers (driverBankDetails.holderName). Example: the bank was changed at
+        10:00; at 11:00 the owner reveals it to pay 4 200.00 and the answer shows holdUntil (the pause running) and the change
+        time (changedAt). The admin page shows both beside the number before the number.'
+      tags:
+      - Admin · Money
+      x-actor:
+      - admin
+      x-permission: finance.edit
+      parameters:
+      - $ref: '#/components/parameters/DriverId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BankDetailsRevealCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BankDetailsReveal'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
   /admin/zones/names:
     get:
       operationId: adminListZoneNames
@@ -32561,6 +33010,109 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ZoneNameList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/drivers/{driverId}/bank-details/review:
+    get:
+      operationId: adminGetBankReview
+      summary: The bank statement and the typed bank details, to compare
+      description: 'v0.18.332 (contract.json#driverBankDetails.review.window): GET /admin/drivers/{driverId}/bank-details/review
+        (documents.approve, the admin''s zones; Cache-Control: no-store) -> BankReviewWindow { state, statement { documentId,
+        status, version, uploadedAt } | null, bank { bankId, kind, holderName, se | iban, bankName?, changedAt } | null, decision?
+        { decision, at, by, note? } }: the full details, for the eye. The statement is the newest file (a waiting renewal
+        has its own documentId; its file opens as every document). Each call writes audit bank_details.view, never a number.
+        No code is asked and the right is documents.approve (owner''s answer open, one line). The server''s key missing: 503
+        unavailable, reason bank_storage_unavailable. reveal (Super admin, a code) stays, and its answer carries state.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: documents.approve
+      parameters:
+      - $ref: '#/components/parameters/DriverId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BankReviewWindow'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/bank-reviews:
+    get:
+      operationId: adminListBankReviews
+      summary: 'Banks to check: the list and its counts'
+      description: 'v0.18.332 (contract.json#driverBankDetails.review.list): GET /admin/bank-reviews?filter=&zoneId=&cursor=&limit=
+        (documents.approve, the admin''s zones as the drivers list) -> BankReviewPage { items [{ driverId, name, country,
+        state, statement, waitingSince?, last4? }], counts { waiting, approved, notApproved, rejected, all }, nextCursor }:
+        the tab Banks inside Drivers; its number is counts.waiting. Who: every driver who is paid himself: a company''s owner,
+        or one outside every company who typed a bank, sent a statement or has a payout above 0 that waits (only a statement:
+        state none, so under not_approved and all, never waiting); never a member of another person''s company, never an erased
+        account. filter: waiting = in_review; approved; rejected = refused; not_approved = everyone without an approved bank
+        (waiting, rejected and those with a part missing); all (default waiting). waitingSince = the later of the save and
+        the statement''s upload, while in_review. The longest waiting first. No audit row (the window writes it).'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: documents.approve
+      parameters:
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      - name: filter
+        in: query
+        schema:
+          type: string
+          enum:
+          - waiting
+          - approved
+          - not_approved
+          - rejected
+          - all
+          default: waiting
+      - $ref: '#/components/parameters/ListZoneId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BankReviewPage'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -35514,6 +36066,10 @@ components:
             the approved one as it was and the renewal shows rejected. A new upload while a renewal exists replaces that renewal
             (one per document). A type that was never approved (in review, rejected) is still replaced as before. The file
             endpoints take the renewal''s documentId too. SE and FR alike.'
+        bankReview:
+          allOf:
+          - $ref: '#/components/schemas/AdminBankReview'
+          description: Admin view only. v0.18.332 (contract.json#driverBankDetails.review.adminViews).
     Driver:
       type: object
       required:
@@ -35639,7 +36195,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/DocumentType'
-          description: 'v0.5.3: the person''s documents this account must have approved (contract.json#driverOnboarding.documents.required[country].driver).'
+          description: 'v0.5.3: the person''s documents this account must have approved (contract.json#driverOnboarding.documents.required[country].driver).
+            v0.18.332: in the driver''s own answer, for a driver without a company who types a bank, bank_statement is the
+            last entry; it is not needed for the activation (contract.json#driverBankDetails.review.statementFile).'
         requiredFleetDocuments:
           type: array
           items:
@@ -35812,6 +36370,10 @@ components:
           - $ref: '#/components/schemas/AdminStripePayouts'
           description: 'v0.18.226 (contract.json#payoutHold.bankChange): admin view only; absent = Stripe pays out on the
             account''s usual schedule.'
+        bankReview:
+          allOf:
+          - $ref: '#/components/schemas/AdminBankReview'
+          description: Admin view only. v0.18.332 (contract.json#driverBankDetails.review.adminViews).
     DriverScheduledRides:
       type: object
       description: 'Owner decision 2 (v0.4.2): an admin''s reservations on/off for this one driver (CONTRACT.md §6.1). Missing
@@ -36826,7 +37388,8 @@ components:
         reason (the admin''s note) when there is one. A document goes to the account it belongs to (a car document to the
         car''s fleet owner); a car to its fleet owner (a car without fleet: its driver). The driver app also re-reads documents
         and reminders when a screen comes back and every 60 s while open (no server change). Push to a closed phone follows
-        the push decision (R7, not part of 0.18.3). v0.18.5 (G2-D4): v0.18.5 (owner G2-D4 "Notice to the other (Recommended)"):
+        the push decision (R7, not part of 0.18.3). v0.18.332: for the type bank_statement no note reaches the driver, and
+        clear sends no notice (driverBankDetails.review). v0.18.5 (G2-D4): v0.18.5 (owner G2-D4 "Notice to the other (Recommended)"):
         when an owner removes a driver, the driver gets a bell notice (and push); when a driver leaves, the owner gets one.
         Kind fleet_membership, in the person''s language. SE and FR. data { fleetId, driverId, change: removed | left }. v0.18.5
         (G9): The server writes no stored notification (GET /notifications) for a chat message, so no bell line carries a
@@ -38649,7 +39212,8 @@ components:
           description: 'v0.18.225 (contract.json#driverPayoutDetails): Driver view, unpaid payout only (pending; pending_approval
             is shown to him as pending): when it is paid at the latest, as the wall clock of his payout time zone ''YYYY-MM-DDTHH:MM''
             (no offset), the same moment as GET /driver/payouts nextPayoutLocal (payouts.schedule.nextPayout). Absent while
-            his payouts are paused, and on a paid payout (paidAt is there).'
+            his payouts are paused, and on a paid payout (paidAt is there). v0.18.300: also absent while the payout waits
+            for its zone''s bank payouts switch (bankPayouts.payoutDay).'
         payee:
           allOf:
           - $ref: '#/components/schemas/PayoutPayee'
@@ -38666,6 +39230,10 @@ components:
             /driver/payouts): the company payouts with payee kind company and memberLines (each member''s name, amount and
             rides), as well as his own payouts (payee kind driver). An owner is never a member of his own company: his own
             rides stay in his own payouts.'
+        bankReview:
+          allOf:
+          - $ref: '#/components/schemas/AdminBankReview'
+          description: Admin view only. v0.18.332 (contract.json#driverBankDetails.review.adminViews).
       description: 'v0.18.13: v0.18.13 (audit M1): one payout is in ONE currency: the unpaid entries of a driver''s period
         are paid per currency (a driver with kr and € entries gets two payouts); amounts of different currencies are never
         added.'
@@ -42737,17 +43305,18 @@ components:
           description: 'v0.18.271 (contract.json#bankPayouts): DriverAppConfig.bankPayouts { on } of the payout''s zone (payouts.zoneId),
             written by the admin''s Dispatch publish of that zone (the same reason and audit as every Dispatch publish). missing
             (no value in the zone''s document, an older document) = configDefaults.bankPayouts.on = false. The country standard''s
-            value is not used: every zone starts off. While a payout''s zone has bankPayouts.on false (or missing), the card
-            job plans and sends no Connect transfer for that payout. It stays pending: never marked paid, never failed, its
-            amount and lines unchanged, no alert. The driver''s other payouts in zones that are on are sent as before. A transfer
-            that may already be at Stripe (its outbox claim exists from before the switch went off) is still looked up and
-            recorded, as for the company stop (cardPayments.companyPaidByHand): the switch stops new transfers, it never hides
-            one that was sent. Turning a zone on: at the next run, every pending payout of that zone with an active payout
-            account is transferred, the ones that waited while it was off included (the same rules as before: payout holds,
-            bank hold, company stop and the balance check still apply). Who may turn it on is the admin part''s decision (the
-            owner''s RULE MONEY: only the owner presses); this contract line fixes only the switch, its default and what it
-            stops. v0.18.272 (contract.json#bankPayouts): v0.18.272 (BANK PAYOUTS SWITCH: SUPER ADMIN ONLY; L on 0.18.271,
-            CRITICAL; session A 2026-12-24 13:12): the SERVER decides who may change a zone''s DriverAppConfig.bankPayouts.on,
+            value is not used: every zone starts off. v0.18.300: a payout without a zone: bankPayouts.noZone; the country
+            standard cannot be turned on: bankPayouts.standardRefused. While a payout''s zone has bankPayouts.on false (or
+            missing), the card job plans and sends no Connect transfer for that payout. It stays pending: never marked paid,
+            never failed, its amount and lines unchanged, no alert. The driver''s other payouts in zones that are on are sent
+            as before. A transfer that may already be at Stripe (its outbox claim exists from before the switch went off)
+            is still looked up and recorded, as for the company stop (cardPayments.companyPaidByHand): the switch stops new
+            transfers, it never hides one that was sent. Turning a zone on: at the next run, every pending payout of that
+            zone with an active payout account is transferred, the ones that waited while it was off included (the same rules
+            as before: payout holds, bank hold, company stop and the balance check still apply). Who may turn it on is the
+            admin part''s decision (the owner''s RULE MONEY: only the owner presses); this contract line fixes only the switch,
+            its default and what it stops. v0.18.272 (contract.json#bankPayouts): v0.18.272 (BANK PAYOUTS SWITCH: SUPER ADMIN
+            ONLY; L on 0.18.271, CRITICAL; session A 2026-12-24 13:12): the SERVER decides who may change a zone''s DriverAppConfig.bankPayouts.on,
             not the admin page (a hidden button does not stop another admin''s call). ONLY a Super admin (role super) changes
             it, either way (off to on and on to off). Every path that writes the zone''s driver_app_config is checked against
             the value that is live now (missing counts as false): PUT /admin/config/driver_app_config (the draft), POST /admin/config/driver_app_config/publish,
@@ -42759,12 +43328,60 @@ components:
             another admin, 409 conflict, reason bank_payouts_publish_only from a Super admin; nothing is restored. The value
             is changed only by a draft save and a publish. A call that leaves the value as it is saves as today, for every
             admin with the right permission. The Super admin is the owner''s role today (the owner''s account); if more Super
-            admins ever exist, each of them may change it.'
+            admins ever exist, each of them may change it. v0.18.300: which value a draft save is compared with, and where
+            the code is asked: bankPayouts.draftSave and bankPayouts.changeAtPublish; a call that leaves bankPayouts out never
+            changes it (bankPayouts.kept). v0.18.300 (contract.json#bankPayouts): bankPayouts is a kept key of driver_app_config
+            (configDocs.keptKeys.driver_app_config): left out = kept, never = off, on every write path. PUT: a sent document
+            without bankPayouts keeps the stored value (the draft''s, else the live one) and ConfigDraft.keptKeys names it.
+            Publish: a draft that carries no bankPayouts (saved before the field was known) is published with the zone''s
+            live value. Restore: a version without bankPayouts is restored with the live value, so it is no change; a version
+            that carries another value than the live one is refused as whoMayChange says. use-standard: the zone then has
+            no document of its own and so no value; while the live value is on it is refused as whoMayChange says. removeKeys
+            naming bankPayouts: when the live document has no value, the draft has none either (the same as live, so a waiting
+            change is undone); when it has one, on false is stored, so a removed value is never taken for a kept one. Either
+            way it is a change like any other (draftSave, changeAtPublish). No admin page sends a default for a value it could
+            not read. a write that copies another document into a zone (a zone that gets its first own driver_app_config from
+            the country standard, or a publish of another document that rewrites the app documents) never carries bankPayouts
+            over: the zone keeps its own live value, and a zone that had none has none, so off. The country standard''s value
+            turns no zone on (zoneSwitch). (the owner, 2026-12-25): a payout without a zone (payouts.zoneId null) follows
+            the first zone of its driver at the moment of the run, for everything the switch decides: the transfer, the release
+            of a held share, the payment by hand, the payout day and heldBalance. A payout with a zone keeps its own zone,
+            wherever the driver is now. A driver with no zone at all: the payout waits. Staff see it as pending in the payouts
+            list (GET /admin/payouts); staff limited to some zones do not see a payout without a zone, as today: staff of
+            every zone do.'
           properties:
             'on':
               type: boolean
               description: Driver payouts by Connect transfer are sent for this zone. Default OFF.
               default: false
+          additionalProperties: false
+        bankDetails:
+          type: object
+          description: 'v0.18.281 (contract.json#driverBankDetails): DriverAppConfig.bankDetails { mode: stripe | typed }
+            per zone (the payout''s zone, as bankPayouts). stripe = today (the Stripe Connect button). typed = the driver
+            types his bank in the app (this section). Missing = configDefaults.bankDetails.mode (stripe). In typed mode the
+            app shows the typed form and not the Stripe button, and the card job sends no Connect transfer for that zone (beforeTyped.oneWayOnly).
+            Only a Super admin changes a zone''s bankDetails.mode, either way, with a fresh second factor and a reason, audited
+            bank_details.mode_switch { adminId, zoneId, before, after, reason, at }: exactly the rule of bankPayouts.whoMayChange
+            / freshCode / audit (0.18.272), on the same write paths, with the same refusals (403 forbidden super_admin_only;
+            restore / use-standard that would change it: 409 conflict, reason bank_details_publish_only). bankDetails is a
+            kept key of driver_app_config (configDocs.keptKeys): left out of a save = kept, never = stripe. It follows bankPayouts''
+            rule as it stands: with 0.18.300 the code is asked once, at the publish; a publish that changes both switches
+            takes one code and writes one audit row each. one way only per zone. In a zone whose bankDetails.mode is typed,
+            the card job plans and sends no Connect transfer for any driver of that zone''s payouts, also for a driver with
+            an active Stripe account and also when bankPayouts.on is true: those payouts stay pending for the by-hand payment
+            (bankPayouts.off''s meaning). In mode stripe the typed details are never read by any money path. A zone switched
+            from typed to stripe: pending payouts are sent by Stripe only if bankPayouts.on (as 0.18.271) and none was marked
+            paid by hand (a payout marked paid is never sent). Red test by name: a typed zone + a driver with an active Stripe
+            account + a pending payout + bankPayouts.on true: the card job plans no transfer.'
+          properties:
+            mode:
+              type: string
+              enum:
+              - stripe
+              - typed
+              description: stripe = the Stripe Connect button (today); typed = the driver types his bank in the app.
+              default: stripe
           additionalProperties: false
     CategoryPricingWaiting:
       type: object
@@ -47720,6 +48337,8 @@ components:
           enum:
           - approved
           - rejected
+          - clear
+          description: 'v0.18.332: clear only for the type bank_statement (contract.json#driverBankDetails.review.step1).'
         expiresAt:
           $ref: '#/components/schemas/Timestamp'
         note:
@@ -47984,6 +48603,8 @@ components:
             enum:
             - appUpdate.minVersion
             - appUpdate.storeUrls
+            - bankDetails
+            - bankPayouts
             - calls.adminCallRoles
             - calls.phoneProvider
             - driverOwesLimit
@@ -48003,7 +48624,7 @@ components:
             - riderFeeStripe
             - searchStopAfterMin
             - smsSignInOtherCountries
-          maxItems: 21
+          maxItems: 23
           description: 'v0.18.123 (configDocs.keptKeys.removeKeys): ConfigDraftUpdate.removeKeys (optional, array of dotted
             paths): each must be a kept key of that document, else 400 invalid_request, reason unknown_kept_key, details ["key:<path>"],
             nothing saved. A named key that the sent document carries is saved as sent (removeKeys only stops the keep).'
@@ -48016,7 +48637,9 @@ components:
             fresh second factor, totpCode or recoveryCode (optional fields of the publish body and of the draft save), checked
             by adminTwoFactor.freshCode: missing or wrong = 403 forbidden, reason invalid_totp_code (counted as a failure);
             not enrolled = 403 forbidden, reason totp_not_enrolled; locked = 429 rate_limited, reason sign_in_locked. Nothing
-            is saved on any refusal. So a stolen Super admin session alone cannot turn payouts on.'
+            is saved on any refusal. So a stolen Super admin session alone cannot turn payouts on. v0.18.300: the code is
+            asked once, at the publish (bankPayouts.changeAtPublish); the draft save needs none. The two optional fields of
+            the draft save stay in the schema and are not read.'
         recoveryCode:
           type: string
           minLength: 10
@@ -48049,7 +48672,9 @@ components:
             fresh second factor, totpCode or recoveryCode (optional fields of the publish body and of the draft save), checked
             by adminTwoFactor.freshCode: missing or wrong = 403 forbidden, reason invalid_totp_code (counted as a failure);
             not enrolled = 403 forbidden, reason totp_not_enrolled; locked = 429 rate_limited, reason sign_in_locked. Nothing
-            is saved on any refusal. So a stolen Super admin session alone cannot turn payouts on.'
+            is saved on any refusal. So a stolen Super admin session alone cannot turn payouts on. v0.18.300: the code is
+            asked once, at the publish (bankPayouts.changeAtPublish); the draft save needs none. The two optional fields of
+            the draft save stay in the schema and are not read.'
         recoveryCode:
           type: string
           minLength: 10
@@ -49693,7 +50318,15 @@ components:
       description: 'POST /admin/drivers/{driverId}/bank/review { decision: approved | rejected, note? } (documents.approve)
         → Document: the review of the account''s bank details document (bank_statement: Kontobevis in Sweden, RIB in France),
         like POST /admin/documents/{documentId}/review (no expiry date: the type does not expire by default). No such document
-        uploaded: 404 not_found, reason bank_not_uploaded. Rejecting needs a note (400 invalid_request, reason note_required).'
+        uploaded: 404 not_found, reason bank_not_uploaded. Rejecting needs a note (400 invalid_request, reason note_required).
+        v0.18.332: step 2 of driverBankDetails.review replaces this: it decides the statement and the typed details together.
+        v0.18.332 (contract.json#driverBankDetails.review.step2): POST /admin/drivers/{driverId}/bank/review (documents.approve)
+        { decision: approved | rejected, note? (needed to reject), documentId, documentVersion, bankId } with the three values
+        the staff member saw (window) -> the statement''s Document with bankReview. Decided only from in_review with a clear
+        statement, once, under the driver''s row lock. Refusals, nothing written: 404 not_found bank_not_uploaded (no statement);
+        409 conflict bank_details_missing, bank_statement_not_clear, bank_changed (the bank or the file is another one now,
+        or the three values are not sent: an older admin page), bank_already_decided. A 409 carries details [state:<state>,
+        statement:<statement>] as they are now.'
       required:
       - decision
       properties:
@@ -49705,6 +50338,18 @@ components:
         note:
           type: string
           maxLength: 1000
+        documentId:
+          allOf:
+          - $ref: '#/components/schemas/Id'
+          description: BankReviewWindow.statement.documentId as it was seen.
+        documentVersion:
+          type: integer
+          minimum: 1
+          description: BankReviewWindow.statement.version as it was seen.
+        bankId:
+          allOf:
+          - $ref: '#/components/schemas/Id'
+          description: BankReviewWindow.bank.bankId as it was seen.
     StopVisit:
       type: object
       description: 'v0.7.1: one extra stop the driver arrived at (contract.json#stopWaits); stop_waiting runs from arrivedAt
@@ -55380,7 +56025,10 @@ components:
         zone_out_of_scope) → 201 SupportTicket: the server opens a support ticket for that person (openedBy admin, topic help,
         the text as its first message from support, zoneId = the person''s first zone), which the person sees in the app''s
         Support inbox (GET /support/tickets) and answers there. Audited driver.message / rider.message { ticketId } (never
-        the text).'
+        the text). v0.18.301: zoneId of a NEW ticket = the first of the person''s zones that the writing admin covers (a Super
+        admin covers all: the person''s first zone), so the message lands in the writer''s own team; the same for each driver
+        of POST /admin/drivers/messages. A driver''s open or pending Movera ticket that the message is added to keeps its
+        own zone (driverNoticeGroups.moveraSend.single).'
       required:
       - text
       properties:
@@ -55790,7 +56438,8 @@ components:
               next period). Left out (absent, never null) when his payouts are paused (payoutHold: no scheduled payout is
               made while held; the app is not told the reason) or the server cannot work it out; the app then shows its old
               ''payout date is not available'' line. payoutMode manual does not change it: the run is still made at that moment
-              and waits for the admin''s approval (shown as pending).'
+              and waits for the admin''s approval (shown as pending). v0.18.300: also left out when his next payout waits
+              for the zone''s bank payouts switch (bankPayouts.payoutDay).'
           nextPayoutLocal:
             type: string
             pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$
@@ -63182,7 +63831,15 @@ components:
           allOf:
           - $ref: '#/components/schemas/Money'
           description: 'Card-ride money kept for the driver until his account is active (paid in full in the first weekly
-            payout after). v0.18.245: also the waiting sum while payouts are paused with an active account (0 before).'
+            payout after). v0.18.245: also the waiting sum while payouts are paused with an active account (0 before). v0.18.300
+            (contract.json#bankPayouts): also what the switch holds back for a driver with an active payout account. (the
+            owner, 2026-12-25): the driver sees the sum that waits, not 0. GET /driver/payout-account: for a driver with an
+            active payout account whose payouts are not paused, heldBalance is what the switch holds back: the sum the card
+            job would send of the pending payouts in a zone that is off, each by its own zone (noZone): the same planned amount
+            as the transfer (cardPayments.payout), after what the driver owes and without a ride share that is held. The earnings
+            of the running period, in no payout, are not in it: the switch holds back payouts. It is 0 while every such zone
+            is on, as before. For every other driver (no active payout account, payouts paused, a company''s driver) heldBalance
+            is as before. An app shows heldBalance above 0 also for an active account.'
         nextPayoutAt:
           oneOf:
           - $ref: '#/components/schemas/Timestamp'
@@ -64711,7 +65368,8 @@ components:
         oldLast4?, bankName?, notices[] { channel sms | email | app, status sent | failed | pending | none } } (admin view
         only, absent = none running), shown apart from payoutHold, with Release early: POST /admin/drivers/{driverId}/bank-hold/release
         { reason } (finance.edit, Idempotency-Key, reason 3..300 else 400 reason_required, 409 conflict reason bank_hold_not_found
-        when none runs; audited payout.bank_hold_release). The release pays him at the next run.'
+        when none runs; audited payout.bank_hold_release). The release pays him at the next run. v0.18.301: only a Super admin
+        with a fresh second factor ends a pause early: { reason, totpCode | recoveryCode } (whoMayShorten, freshCode).'
       required:
       - since
       - until
@@ -64777,7 +65435,8 @@ components:
         oldLast4?, bankName?, notices[] { channel sms | email | app, status sent | failed | pending | none } } (admin view
         only, absent = none running), shown apart from payoutHold, with Release early: POST /admin/drivers/{driverId}/bank-hold/release
         { reason } (finance.edit, Idempotency-Key, reason 3..300 else 400 reason_required, 409 conflict reason bank_hold_not_found
-        when none runs; audited payout.bank_hold_release). The release pays him at the next run.'
+        when none runs; audited payout.bank_hold_release). The release pays him at the next run. v0.18.301: only a Super admin
+        with a fresh second factor ends a pause early: { reason, totpCode | recoveryCode } (whoMayShorten, freshCode).'
       required:
       - reason
       properties:
@@ -64786,13 +65445,32 @@ components:
           minLength: 3
           maxLength: 300
           description: 3..300 characters (trimmed).
+        totpCode:
+          type: string
+          pattern: ^[0-9]{6}$
+          writeOnly: true
+          description: 'v0.18.301 (contract.json#payoutHold.bankChange): The Super admin''s fresh authenticator code. v0.18.301:
+            the two calls of whoMayShorten also carry the Super admin''s fresh second factor, totpCode or recoveryCode (optional
+            fields of both bodies), checked by adminTwoFactor.freshCode: missing or wrong = 403 forbidden, reason invalid_totp_code
+            (counted as a failure); not enrolled = 403 forbidden, reason totp_not_enrolled; locked = 429 rate_limited, reason
+            sign_in_locked. Nothing is saved or released on any refusal. The reason (3 to 300 characters) stays required:
+            400 reason_required. No pause running stays 409 bank_hold_not_found.'
+        recoveryCode:
+          type: string
+          minLength: 10
+          maxLength: 20
+          writeOnly: true
+          description: 'v0.18.301 (contract.json#payoutHold.bankChange): Instead of totpCode: one of the Super admin''s recovery
+            codes.'
       additionalProperties: false
     AdminBankChangeHoldSetting:
       type: object
       description: 'v0.18.226 (contract.json#payoutHold.bankChange): GET /admin/payments/bank-change-hold (finance.read) →
         { hours, updatedAt, updatedBy? }; PUT (settings.publish) { hours, reason } (hours integer 0..168, 0 = off: no pause
         and no notice; reason 3..300; audited payout.bank_hold_setting with before / after). A change applies to the next
-        bank change; a pause already running keeps its end.'
+        bank change; a pause already running keeps its end. v0.18.301: a PUT that makes the pause shorter than it is now,
+        0 included, is a Super admin''s with a fresh second factor: { hours, reason, totpCode | recoveryCode } (whoMayShorten,
+        freshCode); the same hours or longer as before.'
       required:
       - hours
       - updatedAt
@@ -64813,7 +65491,9 @@ components:
       description: 'v0.18.226 (contract.json#payoutHold.bankChange): GET /admin/payments/bank-change-hold (finance.read) →
         { hours, updatedAt, updatedBy? }; PUT (settings.publish) { hours, reason } (hours integer 0..168, 0 = off: no pause
         and no notice; reason 3..300; audited payout.bank_hold_setting with before / after). A change applies to the next
-        bank change; a pause already running keeps its end.'
+        bank change; a pause already running keeps its end. v0.18.301: a PUT that makes the pause shorter than it is now,
+        0 included, is a Super admin''s with a fresh second factor: { hours, reason, totpCode | recoveryCode } (whoMayShorten,
+        freshCode); the same hours or longer as before.'
       required:
       - hours
       - reason
@@ -64826,6 +65506,23 @@ components:
           type: string
           minLength: 3
           maxLength: 300
+        totpCode:
+          type: string
+          pattern: ^[0-9]{6}$
+          writeOnly: true
+          description: 'v0.18.301 (contract.json#payoutHold.bankChange): The Super admin''s fresh authenticator code. v0.18.301:
+            the two calls of whoMayShorten also carry the Super admin''s fresh second factor, totpCode or recoveryCode (optional
+            fields of both bodies), checked by adminTwoFactor.freshCode: missing or wrong = 403 forbidden, reason invalid_totp_code
+            (counted as a failure); not enrolled = 403 forbidden, reason totp_not_enrolled; locked = 429 rate_limited, reason
+            sign_in_locked. Nothing is saved or released on any refusal. The reason (3 to 300 characters) stays required:
+            400 reason_required. No pause running stays 409 bank_hold_not_found.'
+        recoveryCode:
+          type: string
+          minLength: 10
+          maxLength: 20
+          writeOnly: true
+          description: 'v0.18.301 (contract.json#payoutHold.bankChange): Instead of totpCode: one of the Super admin''s recovery
+            codes.'
       additionalProperties: false
     AdminTotpEnrolStart:
       type: object
@@ -68106,6 +68803,363 @@ components:
             text: never in a log, a trace, an alert or a push; only for admins who may read incidents (incidents.read, their
             zones): the incident feed sends an escalated case to every signed-in admin without the note when the admin may
             not read the case. Removed from the check and from its case when the person''s account is erased (accountDeletion.erase).'
+    SwedishBankAccountNumbers:
+      type: object
+      description: 'v0.18.281 (contract.json#driverBankDetails): The shapes of SwedishBankAccount without the holder. Before
+        storing: holderName trimmed 2..120 (else reason holder_missing); IBAN upper case without spaces, its length for its
+        country and the mod-97 check digits (else invalid_iban); BIC format when given (else invalid_bic); Swedish clearing
+        number 4-5 digits and in the banks'' clearing table, account number of the length that bank uses (the table of the
+        driver app''s bank_account.dart; else invalid_clearing / invalid_account). All 400 invalid_request with that reason.'
+      required:
+      - clearingNumber
+      - accountNumber
+      properties:
+        clearingNumber:
+          type: string
+          pattern: ^\d{4,5}$
+          writeOnly: true
+        accountNumber:
+          type: string
+          pattern: ^\d{6,12}$
+          writeOnly: true
+      additionalProperties: false
+    IbanBankAccountNumbers:
+      type: object
+      description: 'v0.18.281 (contract.json#driverBankDetails): The shapes of IbanBankAccount without the holder. Before
+        storing: holderName trimmed 2..120 (else reason holder_missing); IBAN upper case without spaces, its length for its
+        country and the mod-97 check digits (else invalid_iban); BIC format when given (else invalid_bic); Swedish clearing
+        number 4-5 digits and in the banks'' clearing table, account number of the length that bank uses (the table of the
+        driver app''s bank_account.dart; else invalid_clearing / invalid_account). All 400 invalid_request with that reason.'
+      required:
+      - iban
+      properties:
+        iban:
+          type: string
+          description: Spaces allowed; stored upper case without spaces.
+          writeOnly: true
+        bic:
+          type: string
+          pattern: ^[A-Z0-9]{8}([A-Z0-9]{3})?$
+      additionalProperties: false
+    DriverBankDetails:
+      type: object
+      description: 'v0.18.281 (contract.json#driverBankDetails): GET /driver/bank-details (the driver''s own) -> DriverBankDetails
+        { status none | saved, kind? se | iban, country?, last4?, bankName?, changedAt?, holdUntil? }. Masked always: never
+        a full number, never the clearing number, never the holder''s name (ownerOpen.q3).'
+      required:
+      - status
+      properties:
+        status:
+          type: string
+          enum:
+          - none
+          - saved
+          description: none = nothing saved; saved = details stored.
+        kind:
+          type: string
+          enum:
+          - se
+          - iban
+          description: se = Swedish clearing + account; iban = IBAN (+ BIC).
+        country:
+          type: string
+          pattern: ^[A-Z]{2}$
+          description: ISO country of the account (SE for kind se).
+        last4:
+          type: string
+          pattern: ^[0-9A-Z]{4}$
+          description: Last 4 digits of the account number or IBAN.
+        bankName:
+          type: string
+          maxLength: 120
+          description: The bank's name, from the clearing number or the IBAN's bank code.
+        changedAt:
+          $ref: '#/components/schemas/Timestamp'
+        holdUntil:
+          $ref: '#/components/schemas/Timestamp'
+        state:
+          type: string
+          enum:
+          - none
+          - statement_missing
+          - in_review
+          - refused
+          - approved
+          description: none = no details typed. statement_missing = details typed, no statement sent. in_review = both are
+            there and nobody has decided, also while the statement is clear. refused = the newest statement was rejected (step
+            1) or this bank was rejected (step 2). approved = this bank and this statement were approved together. A new statement
+            file, new numbers or another holder name end an approval at once, in the same transaction. A bank saved again
+            unchanged changes nothing (refused stays refused).
+        waitingPayouts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Money'
+          minItems: 1
+          description: 'v0.18.332 (contract.json#driverBankDetails.review.waitingPayouts): DriverBankDetails.waitingPayouts:
+            the top of My bank ("En attente pour vous"): the sum of the finished weeks GET /driver/payouts lists as pending
+            (a run waiting for approval too), of those that are the driver''s (whose weeks, below), a week below 0 taken off
+            with what was paid on it since; never below 0. The running week is not in it (the owner: "the total of the weeks
+            he worked before the bank is approved"; picture driver-bank-14). One Money per currency, the currency of the driver''s
+            country first, always at least one. Whose weeks: for a driver who is not inside another person''s company now
+            (left it, or has their own), only the weeks that will be paid to this driver (approvedBank.whoIsPaid); a week
+            an old company is paid is not in it. For a company''s owner: their own weeks, not the members'' (those are in
+            each member''s list). For a driver inside a company: every waiting week of the list. A week below 0 is the driver''s
+            own debt and is always taken off (companyPay.companyPayout). In the list each week that waits says whose it is:
+            Payout.payee, sent in GET /driver/payouts and /driver/payouts/week while the week is not paid (a week of 0 or
+            less: driver). So the waiting list on My bank of a driver not inside a company leaves out payee.kind company,
+            and the rows and the number are the same weeks.'
+      additionalProperties: false
+    DriverBankDetailsUpdate:
+      type: object
+      description: 'v0.18.281 (contract.json#driverBankDetails): Exactly one of se (kind se) or iban (kind iban). PUT /driver/bank-details
+        (Idempotency-Key) with DriverBankDetailsUpdate { holderName, kind se | iban, se?: { clearingNumber, accountNumber
+        } | iban?: { iban, bic? } } -> the masked DriverBankDetails. One call for the first add and every change. Only in
+        a zone whose mode is typed, else 409 conflict, reason bank_details_mode_stripe. Every check runs before anything is
+        stored; a refusal stores nothing. No full number and no clearing number anywhere outside the encrypted row and the
+        one reveal answer, also for a GOOD save (L 5): the request body of these paths is never logged; the stored idempotency
+        row keeps a keyed hash of the body (beforeTyped.keyedHash) and the masked answer only; the audit rows keep kind, last4,
+        bankName and changedAt only; the notices carry the new last 4 only; the crash reporter scrubs these paths'' bodies;
+        the slow-query log prints no parameters for these tables; a refusal''s error body names the reason, never the value.'
+      required:
+      - holderName
+      - kind
+      properties:
+        holderName:
+          type: string
+          minLength: 2
+          maxLength: 120
+          description: The account holder's name.
+        kind:
+          type: string
+          enum:
+          - se
+          - iban
+          description: se = Swedish clearing + account; iban = IBAN (+ BIC).
+        se:
+          $ref: '#/components/schemas/SwedishBankAccountNumbers'
+        iban:
+          $ref: '#/components/schemas/IbanBankAccountNumbers'
+      additionalProperties: false
+    DriverBankDetailsAdmin:
+      type: object
+      description: 'v0.18.281 (contract.json#driverBankDetails): GET /admin/drivers/{driverId}/bank-details (finance.read,
+        the admin''s zones) -> DriverBankDetailsAdmin: the masked DriverBankDetails plus holdUntil, nameDiffers, history[]
+        { changedAt, kind, last4, bankName } (masked) and notices[] { channel, status }. Never a full number. The payouts
+        list and every export carry only the masked fields.'
+      required:
+      - status
+      properties:
+        status:
+          type: string
+          enum:
+          - none
+          - saved
+          description: none = nothing saved; saved = details stored.
+        kind:
+          type: string
+          enum:
+          - se
+          - iban
+          description: se = Swedish clearing + account; iban = IBAN (+ BIC).
+        country:
+          type: string
+          pattern: ^[A-Z]{2}$
+          description: ISO country of the account (SE for kind se).
+        last4:
+          type: string
+          pattern: ^[0-9A-Z]{4}$
+          description: Last 4 digits of the account number or IBAN.
+        bankName:
+          type: string
+          maxLength: 120
+          description: The bank's name, from the clearing number or the IBAN's bank code.
+        changedAt:
+          $ref: '#/components/schemas/Timestamp'
+        holdUntil:
+          $ref: '#/components/schemas/Timestamp'
+        nameDiffers:
+          type: boolean
+          description: 'L 4, the owner 2026-12-25 (a different name is refused until it is fixed; whose name: a driver of
+            a company = the company owner''s, no company = the driver''s own): the holder''s name is compared with that person''s
+            first_name and last_name in Movera before anything is stored. Another name: 400 invalid_request, reason holder_name_differs,
+            nothing stored; details [whose:own | whose:company, first:<first name>, last:<last name>] of the name that is
+            needed, never what was typed (whose:company is never sent today: only the owner of a company adds its account,
+            compared with their own name). The same person when EVERY word of the last name and ANY ONE of the first names
+            are among the holder''s words, in any order; more words do not matter. Small letters, accents away, dots dropped,
+            every other sign (hyphen, apostrophe, comma, bracket) a space; ø = o, ł = l, ß = ss, æ = ae, and ä / ö / ø / ü
+            also as ae / oe / oe / ue; the particles de, van, der, af, von, ben, el, al, la, le may be missing or joined to
+            the next word; the parts of one name may be written as one word (Jean-Luc / Jeanluc, O''Neill / ONeill). Refused:
+            an initial for a first name, another spelling, one of two last names, another alphabet, an empty first or last
+            name in Movera, a company''s name (ownerOpen.q18 B). It stops a mistake, it proves nothing: no bank confirms the
+            name. DriverBankDetailsAdmin.nameDiffers and BankDetailsReveal.nameDiffers are true when the name in Movera was
+            changed after the save and no longer fits; nameDiffers is absent while the stored name cannot be read (no key).'
+        history:
+          type: array
+          items:
+            type: object
+            required:
+            - changedAt
+            - kind
+            - last4
+            properties:
+              changedAt:
+                $ref: '#/components/schemas/Timestamp'
+              kind:
+                type: string
+                enum:
+                - se
+                - iban
+                description: se = Swedish clearing + account; iban = IBAN (+ BIC).
+              last4:
+                type: string
+                pattern: ^[0-9A-Z]{4}$
+              bankName:
+                type: string
+                maxLength: 120
+            additionalProperties: false
+        notices:
+          type: array
+          items:
+            type: object
+            required:
+            - channel
+            - status
+            properties:
+              channel:
+                type: string
+                enum:
+                - sms
+                - email
+                - app
+                - sms_old
+                - email_old
+              status:
+                type: string
+                enum:
+                - sent
+                - failed
+                - pending
+                - none
+            additionalProperties: false
+        state:
+          type: string
+          enum:
+          - none
+          - statement_missing
+          - in_review
+          - refused
+          - approved
+          description: none = no details typed. statement_missing = details typed, no statement sent. in_review = both are
+            there and nobody has decided, also while the statement is clear. refused = the newest statement was rejected (step
+            1) or this bank was rejected (step 2). approved = this bank and this statement were approved together. A new statement
+            file, new numbers or another holder name end an approval at once, in the same transaction. A bank saved again
+            unchanged changes nothing (refused stays refused).
+      additionalProperties: false
+    BankDetailsRevealCommand:
+      type: object
+      description: 'v0.18.281 (contract.json#driverBankDetails): POST /admin/drivers/{driverId}/bank-details/reveal (Idempotency-Key)
+        with { reason 3..300, totpCode | recoveryCode } -> BankDetailsReveal { kind, holderName, se? | iban?, revealedAt,
+        changedAt?, holdUntil?, manualHold?, nameDiffers } (beforeTyped.revealShowsHold): the ONE call that gives the full
+        number. Super admin only (ownerOpen.q7); another admin: 403 forbidden, reason super_admin_only, nothing answered.
+        Every call needs the caller''s fresh second factor through adminTwoFactor.freshCode (missing or wrong: 403 invalid_totp_code,
+        counted; not enrolled: 403 totp_not_enrolled; locked: 429 sign_in_locked) (L 2). The answer carries Cache-Control:
+        no-store and is never in a list, export, URL or log; the admin page masks it again after 60 seconds. Every reveal
+        writes audit bank_details.reveal { adminId, driverId, reason, at }, never the number.'
+      required:
+      - reason
+      properties:
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 300
+        totpCode:
+          type: string
+          pattern: ^[0-9]{6}$
+          writeOnly: true
+          description: The caller's fresh authenticator code.
+        recoveryCode:
+          type: string
+          minLength: 10
+          maxLength: 20
+          writeOnly: true
+          description: 'Instead of totpCode: one of the caller''s recovery codes.'
+      additionalProperties: false
+    BankDetailsReveal:
+      type: object
+      description: 'v0.18.281 (contract.json#driverBankDetails): The full number, once, Cache-Control: no-store. POST /admin/drivers/{driverId}/bank-details/reveal
+        (Idempotency-Key) with { reason 3..300, totpCode | recoveryCode } -> BankDetailsReveal { kind, holderName, se? | iban?,
+        revealedAt, changedAt?, holdUntil?, manualHold?, nameDiffers } (beforeTyped.revealShowsHold): the ONE call that gives
+        the full number. Super admin only (ownerOpen.q7); another admin: 403 forbidden, reason super_admin_only, nothing answered.
+        Every call needs the caller''s fresh second factor through adminTwoFactor.freshCode (missing or wrong: 403 invalid_totp_code,
+        counted; not enrolled: 403 totp_not_enrolled; locked: 429 sign_in_locked) (L 2). The answer carries Cache-Control:
+        no-store and is never in a list, export, URL or log; the admin page masks it again after 60 seconds. Every reveal
+        writes audit bank_details.reveal { adminId, driverId, reason, at }, never the number. the one who pays by hand reads
+        the reveal answer, so BankDetailsReveal also carries holdUntil (the end of a running bank hold, payoutHold.bankChange;
+        absent = none), manualHold (true while the admin''s manual payoutHold is set) and nameDiffers (driverBankDetails.holderName).
+        Example: the bank was changed at 10:00; at 11:00 the owner reveals it to pay 4 200.00 and the answer shows holdUntil
+        (the pause running) and the change time (changedAt). The admin page shows both beside the number before the number.'
+      required:
+      - kind
+      - holderName
+      - revealedAt
+      - nameDiffers
+      properties:
+        kind:
+          type: string
+          enum:
+          - se
+          - iban
+          description: se = Swedish clearing + account; iban = IBAN (+ BIC).
+        holderName:
+          type: string
+          maxLength: 120
+        se:
+          type: object
+          required:
+          - clearingNumber
+          - accountNumber
+          properties:
+            clearingNumber:
+              type: string
+            accountNumber:
+              type: string
+          additionalProperties: false
+        iban:
+          type: object
+          required:
+          - iban
+          properties:
+            iban:
+              type: string
+            bic:
+              type: string
+          additionalProperties: false
+        revealedAt:
+          $ref: '#/components/schemas/Timestamp'
+        changedAt:
+          $ref: '#/components/schemas/Timestamp'
+        holdUntil:
+          $ref: '#/components/schemas/Timestamp'
+        manualHold:
+          type: boolean
+          description: The admin's manual payout hold is set.
+        nameDiffers:
+          type: boolean
+          description: The holder's name differs from the driver's verified name.
+        state:
+          type: string
+          enum:
+          - none
+          - statement_missing
+          - in_review
+          - refused
+          - approved
+          description: none = no details typed. statement_missing = details typed, no statement sent. in_review = both are
+            there and nobody has decided, also while the statement is clear. refused = the newest statement was rejected (step
+            1) or this bank was rejected (step 2). approved = this bank and this statement were approved together. A new statement
+            file, new numbers or another holder name end an approval at once, in the same transaction. A bank saved again
+            unchanged changes nothing (refused stays refused).
+      additionalProperties: false
     ZoneNameEntry:
       type: object
       description: 'v0.18.283 (contract.json#zones.ownNames): 200 { zones: [{ zoneId, names: { sv, fr, en }, country }] },
@@ -68153,3 +69207,256 @@ components:
           type: string
           minLength: 1
           description: The plate of that same car.
+    AdminBankReview:
+      type: object
+      description: 'v0.18.332 (contract.json#driverBankDetails.review.adminViews): AdminBankReview { state, statement: none
+        | in_review | clear | rejected | approved, last4? } (staff only, never a full number) as bankReview on Driver (admin
+        view), on Payout (admin view: of the one who is PAID, approvedBank.whoIsPaid) and on the statement''s Document. Document.status
+        keeps its five values, so an older admin page still reads it.'
+      required:
+      - state
+      - statement
+      properties:
+        state:
+          type: string
+          enum:
+          - none
+          - statement_missing
+          - in_review
+          - refused
+          - approved
+          description: none = no details typed. statement_missing = details typed, no statement sent. in_review = both are
+            there and nobody has decided, also while the statement is clear. refused = the newest statement was rejected (step
+            1) or this bank was rejected (step 2). approved = this bank and this statement were approved together. A new statement
+            file, new numbers or another holder name end an approval at once, in the same transaction. A bank saved again
+            unchanged changes nothing (refused stays refused).
+        statement:
+          type: string
+          enum:
+          - none
+          - in_review
+          - clear
+          - rejected
+          - approved
+          description: 'The newest statement file: none = not sent; clear = step 1 done, not approved; approved = approved
+            together with the bank.'
+        last4:
+          type: string
+          pattern: ^[0-9A-Z]{4}$
+          description: Last 4 characters of the account number or IBAN; absent = no details typed.
+      additionalProperties: false
+    BankReviewWindow:
+      type: object
+      description: 'v0.18.332 (contract.json#driverBankDetails.review.window): GET /admin/drivers/{driverId}/bank-details/review
+        (documents.approve, the admin''s zones; Cache-Control: no-store) -> BankReviewWindow { state, statement { documentId,
+        status, version, uploadedAt } | null, bank { bankId, kind, holderName, se | iban, bankName?, changedAt } | null, decision?
+        { decision, at, by, note? } }: the full details, for the eye. The statement is the newest file (a waiting renewal
+        has its own documentId; its file opens as every document). Each call writes audit bank_details.view, never a number.
+        No code is asked and the right is documents.approve (owner''s answer open, one line). The server''s key missing: 503
+        unavailable, reason bank_storage_unavailable. reveal (Super admin, a code) stays, and its answer carries state.'
+      required:
+      - state
+      - statement
+      - bank
+      properties:
+        state:
+          type: string
+          enum:
+          - none
+          - statement_missing
+          - in_review
+          - refused
+          - approved
+          description: none = no details typed. statement_missing = details typed, no statement sent. in_review = both are
+            there and nobody has decided, also while the statement is clear. refused = the newest statement was rejected (step
+            1) or this bank was rejected (step 2). approved = this bank and this statement were approved together. A new statement
+            file, new numbers or another holder name end an approval at once, in the same transaction. A bank saved again
+            unchanged changes nothing (refused stays refused).
+        statement:
+          oneOf:
+          - type: object
+            required:
+            - documentId
+            - status
+            - version
+            properties:
+              documentId:
+                $ref: '#/components/schemas/Id'
+              status:
+                type: string
+                enum:
+                - in_review
+                - clear
+                - rejected
+                - approved
+              version:
+                type: integer
+                minimum: 1
+              uploadedAt:
+                $ref: '#/components/schemas/Timestamp'
+            additionalProperties: false
+          - type: 'null'
+        bank:
+          oneOf:
+          - type: object
+            required:
+            - bankId
+            - kind
+            - holderName
+            - changedAt
+            properties:
+              bankId:
+                $ref: '#/components/schemas/Id'
+              kind:
+                type: string
+                enum:
+                - se
+                - iban
+              holderName:
+                type: string
+                maxLength: 120
+              se:
+                type: object
+                required:
+                - clearingNumber
+                - accountNumber
+                properties:
+                  clearingNumber:
+                    type: string
+                  accountNumber:
+                    type: string
+                additionalProperties: false
+              iban:
+                type: object
+                required:
+                - iban
+                properties:
+                  iban:
+                    type: string
+                  bic:
+                    type: string
+                additionalProperties: false
+              bankName:
+                type: string
+                maxLength: 120
+              changedAt:
+                $ref: '#/components/schemas/Timestamp'
+            additionalProperties: false
+          - type: 'null'
+        decision:
+          type: object
+          description: The last decision on exactly this bank and this statement; absent = none.
+          required:
+          - decision
+          - at
+          properties:
+            decision:
+              type: string
+              enum:
+              - approved
+              - rejected
+            at:
+              $ref: '#/components/schemas/Timestamp'
+            by:
+              type: string
+              description: The staff member's name.
+            note:
+              type: string
+              maxLength: 1000
+              description: For staff only.
+          additionalProperties: false
+      additionalProperties: false
+    BankReviewPage:
+      type: object
+      description: 'v0.18.332 (contract.json#driverBankDetails.review.list): GET /admin/bank-reviews?filter=&zoneId=&cursor=&limit=
+        (documents.approve, the admin''s zones as the drivers list) -> BankReviewPage { items [{ driverId, name, country,
+        state, statement, waitingSince?, last4? }], counts { waiting, approved, notApproved, rejected, all }, nextCursor }:
+        the tab Banks inside Drivers; its number is counts.waiting. Who: every driver who is paid himself: a company''s owner,
+        or one outside every company who typed a bank, sent a statement or has a payout above 0 that waits (only a statement:
+        state none, so under not_approved and all, never waiting); never a member of another person''s company, never an erased
+        account. filter: waiting = in_review; approved; rejected = refused; not_approved = everyone without an approved bank
+        (waiting, rejected and those with a part missing); all (default waiting). waitingSince = the later of the save and
+        the statement''s upload, while in_review. The longest waiting first. No audit row (the window writes it).'
+      required:
+      - items
+      - counts
+      - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required:
+            - driverId
+            - name
+            - state
+            - statement
+            properties:
+              driverId:
+                $ref: '#/components/schemas/Id'
+              name:
+                type: string
+              country:
+                type: string
+                pattern: ^[A-Z]{2}$
+              state:
+                type: string
+                enum:
+                - none
+                - statement_missing
+                - in_review
+                - refused
+                - approved
+                description: none = no details typed. statement_missing = details typed, no statement sent. in_review = both
+                  are there and nobody has decided, also while the statement is clear. refused = the newest statement was
+                  rejected (step 1) or this bank was rejected (step 2). approved = this bank and this statement were approved
+                  together. A new statement file, new numbers or another holder name end an approval at once, in the same
+                  transaction. A bank saved again unchanged changes nothing (refused stays refused).
+              statement:
+                type: string
+                enum:
+                - none
+                - in_review
+                - clear
+                - rejected
+                - approved
+                description: 'The newest statement file: none = not sent; clear = step 1 done, not approved; approved = approved
+                  together with the bank.'
+              waitingSince:
+                $ref: '#/components/schemas/Timestamp'
+              last4:
+                type: string
+                pattern: ^[0-9A-Z]{4}$
+                description: Last 4 characters of the account number or IBAN; absent = no details typed.
+            additionalProperties: false
+        counts:
+          type: object
+          description: The same on every page, whatever the filter.
+          required:
+          - waiting
+          - approved
+          - notApproved
+          - rejected
+          - all
+          properties:
+            waiting:
+              type: integer
+              minimum: 0
+            approved:
+              type: integer
+              minimum: 0
+            notApproved:
+              type: integer
+              minimum: 0
+            rejected:
+              type: integer
+              minimum: 0
+            all:
+              type: integer
+              minimum: 0
+          additionalProperties: false
+        nextCursor:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
