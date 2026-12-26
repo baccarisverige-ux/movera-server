@@ -97,6 +97,36 @@ expect("a turn point beside the line is seen", run(put(3, "location", list(spot(
        and run(put(3, "location", list(spot(40, 260)))).n["all turn points within 5 m of the line"] == 0)
 expect("no arrive at the end is seen", run(lambda s: s.pop()).n["depart first, arrive last"] == 0)
 expect("grades", [grade(a) for a in (0, 30, -90, 150, -179)] == [0, 1, -2, 3, 4])
+
+
+# A fork and a ramp that joins, made by hand: the word names the branch, or the side to move over to.
+def small(points, ways, steps):
+    global AT, WAYS
+    keep = AT, WAYS
+    AT, WAYS = {n: spot(*p) for n, p in points.items()}, ways
+    r, a = load(), answer([step(k, n, name, 100, **more) for k, n, name, more in steps])
+    AT, WAYS = keep
+    c = Check(r, "test", "TEST")
+    c.route("r", a)
+    return c
+
+
+FORK = {1: (0, -150), 2: (0, 0), 3: (20, 150), 4: (-20, 150)}
+FORK_WAYS = [([1, 2], {"highway": "motorway", "name": "A"}), ([2, 3], {"highway": "motorway", "name": "R"}), ([2, 4], {"highway": "motorway", "name": "L"})]
+for word, good in (("slight right", "the branch on that side"), ("slight left", "THE OTHER BRANCH")):
+    c = small(FORK, FORK_WAYS, [("depart", [1, 2], "A", {}), ("fork", [2, 3], "R", {"modifier": word}), ("arrive", [3, 3], "R", {})])
+    expect(f"the right branch, said {word}: {good}", c.n[good] == 1)
+JOIN = {1: (80, -150), 2: (0, 0), 3: (0, 150), 4: (0, -150)}  # the ramp comes from the right, the motorway from straight behind
+JOIN_WAYS = [([1, 2], {"highway": "motorway_link"}), ([4, 2, 3], {"highway": "motorway", "name": "M"})]
+for word, good in (("slight left", "moves over to the right side"), ("slight right", "MOVES OVER TO THE OTHER SIDE")):
+    c = small(JOIN, JOIN_WAYS, [("depart", [1, 2], "", {}), ("merge", [2, 3], "M", {"modifier": word}), ("arrive", [3, 3], "M", {})])
+    expect(f"a ramp from the right, said {word}: {good}", c.n[good] == 1)
+WIDE = {1: (0, -150), 2: (0, 0), 3: (0, 25), 4: (-150, 25), 5: (0, 150), 6: (150, 0)}  # the first lane, the bend 25 m later
+WIDE_WAYS = [([1, 2, 3, 5], {"highway": "primary", "name": "S"}), ([6, 2], {"highway": "primary", "name": "W"}), ([3, 4], {"highway": "primary", "name": "W"})]
+c = small(WIDE, WIDE_WAYS, [("depart", [1, 2], "S", {}), ("turn", [2, 3, 4], "W", {"modifier": "left"}), ("arrive", [4, 4], "W", {})])
+expect("a turn over a wide road is one turn", c.by_type["turn"]["agree"] == 1 and c.n["turns on the line that no step says"] == 0)
+c = small(WIDE, WIDE_WAYS, [("depart", [1, 2], "S", {}), ("turn", [2, 3, 4], "W", {"modifier": "right"}), ("arrive", [4, 4], "W", {})])
+expect("but not with the word for the other side", c.by_type["turn"]["agree"] + c.by_type["turn"]["one grade"] == 0 and c.n["turns on the line that no step says"] == 1)
 other = copy.deepcopy(STEPS)
 other[3]["maneuver"]["modifier"] = "right"
 with open(os.devnull, "w") as nothing:

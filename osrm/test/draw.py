@@ -58,7 +58,7 @@ def picture(h, route, roads):
     xs, ys = [p[0] for p in line], [p[1] for p in line]
     centre = ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2)
     half = max(metres((min(xs), centre[1]), (max(xs), centre[1])), metres((centre[0], min(ys)), (centre[0], max(ys)))) / 2 * 1.12 + 20
-    near = {"roundabout": 170, "one-way centre": 250, "motorway junction": 600, "tunnel": 700}.get(h["kind"], 500)
+    near = {"roundabout": 170, "one-way centre": 250, "motorway junction": 600, "tunnel": 700, "case": 90}.get(h["kind"], 500)
     title = escape(f"{h['id']}  {h['kind']}: {h['name']}")
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {2 * SIZE + 30} {SIZE + 90}" font-family="DejaVu Sans, Noto Sans Arabic, sans-serif"><rect width="100%" height="100%" fill="#fff"/>'
             f'<text x="5" y="24" font-size="18" font-weight="bold">{title}</text><text x="5" y="48" font-size="13">The whole route</text><text x="{SIZE + 25}" y="48" font-size="13">The place itself</text>'

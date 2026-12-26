@@ -97,7 +97,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE=1 "$WORK/py/bin/python" osrm/test/check.py osrm/test/routes.json "$WORK/cut" "$WORK/turns" "${both[@]}" | tee "$WORK/turns/counts.txt"
           echo "LISTS BEGIN"; cat "$WORK/turns/lists.txt"; echo "LISTS END"
           echo "HARD BEGIN"; cat "$WORK/turns/hard-places.md"; echo "HARD END"
-          echo "PACK BEGIN"; tar -C "$WORK/turns" -cJf - pictures answers | base64 -w 2000; echo "PACK END" # pictures and sample answers, open map data
+          echo "PACK BEGIN"; tar -C "$WORK/turns" -cJf - pictures answers cases | base64 -w 2000; echo "PACK END" # pictures and sample answers, open map data
       - uses: actions/upload-artifact@v4
         if: hashFiles('osrm/test/routes.json') != ''
         with:

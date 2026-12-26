@@ -17,7 +17,8 @@ AREAS = {"IDF": "ile-de-france", "STO": "stockholm-county", "TUN": "tunis-three"
 GRADES = {"uturn": 4, "sharp left": -3, "left": -2, "slight left": -1, "straight": 0, "slight right": 1, "right": 2, "sharp right": 3}
 ENTER = ("roundabout", "rotary", "roundabout turn")
 LEAVE = ("exit roundabout", "exit rotary")
-BRANCH = ("fork", "off ramp", "on ramp", "merge")
+BRANCH = ("fork", "off ramp")  # the word names the branch, not a bend
+WIDE = 60  # metres: a turn over a wide road is said at its first lane and driven a little later
 ARABIC = re.compile("[\u0600-\u06ff\u0750-\u077f\ufb50-\ufdff\ufe70-\ufeff]")
 OTHER_SCRIPT = re.compile("[\u0370-\u1cff\u2e80-\ud7ff\uf900-\ufaff]")
 REACH = 20  # metres of line looked at before and after a turn
@@ -97,6 +98,7 @@ class Check:
         self.n = Counter()
         self.by_type = defaultdict(Counter)
         self.lists = defaultdict(list)
+        self.cases, self.circles_told = {}, set()
         self.longest, self.worst_sum, self.worst_off = [], (0, ""), (0, "")
         self.streets, self.french = set(), set()
 
@@ -154,52 +156,88 @@ class Check:
         n["line points"] += len(line)
         n["line points found on the map"] += sum(1 for x in nodes if x)
         said = set(index)
-        told_circles = set()
+        told_circles, finished = set(), set()  # finished: line points that belong to a turn already said
         for k, s in enumerate(steps):
             n["steps"] += 1
-            self.name(rid, s, nodes[index[k]:(index[k + 1] if k + 1 < len(steps) else index[k]) + 1])
+            upto = k + 2 if s["maneuver"]["type"] in ("roundabout", "rotary") else k + 1  # a circle is named after the road behind it
+            self.name(rid, s, nodes[index[k]:(index[upto] if upto < len(steps) else len(line)) + 1])
             if k + 1 < len(steps):
                 self.longest.append((s["distance"], rid, words(s), words(steps[k + 1])))
             kind = s["maneuver"]["type"]
             if kind in ENTER:
                 self.circle(rid, s, line, nodes, index[k], told_circles)
             if kind not in ("depart", "arrive"):
-                self.direction(rid, s, line, nodes, index[k])
-        self.silent(rid, line, nodes, said, told_circles, steps, index)
+                last = self.direction(rid, s, line, nodes, index[k], index[k + 1] if k + 1 < len(index) else len(line) - 1)
+                finished.update(range(index[k], last + 1))
+        self.silent(rid, line, nodes, said, told_circles, steps, index, finished)
 
-    def direction(self, rid, s, line, nodes, i):
+    def direction(self, rid, s, line, nodes, i, following):
+        """Compares the word with the line. Returns the last line point that belongs to this turn."""
         kind, word = s["maneuver"]["type"], s["maneuver"].get("modifier")
         self.n["turns"] += 1
+
+        def count(verdict):
+            self.by_type[kind][verdict] += 1
+            self.n[verdict] += 1
+
         if word not in GRADES:
-            self.by_type[kind]["no direction word"] += 1
-            self.n["no direction word"] += 1
-            return
+            count("no direction word")
+            return i
+        said = GRADES[word]
         end = i
         if kind == "roundabout turn":  # the word is about the whole passage
             while end + 1 < len(line) and nodes[end] and nodes[end + 1] and is_circle(self.edge_tags(nodes[end], nodes[end + 1])):
                 end += 1
-        before, after = along(line, i, -1), along(line, end, 1)
+        reach = 4 if kind in ("roundabout", "rotary") + LEAVE else REACH  # a small circle: the way in or out itself
+        before, after = along(line, i, -1, reach if kind in LEAVE else REACH), along(line, end, 1, reach if kind in ("roundabout", "rotary") else REACH)
         if metres(before, line[i]) < 1 or metres(after, line[end]) < 1:
-            self.by_type[kind]["too little line"] += 1
-            self.n["too little line"] += 1
-            return
-        angle = turn(heading(before, line[i]), heading(line[end], after))
-        verdict = apart(GRADES[word], grade(angle))
-        self.by_type[kind][verdict] += 1
-        self.n[verdict] += 1
+            count("too little line")
+            return i
+        came = heading(before, line[i])
+        angle = turn(came, heading(line[end], after))
+        others = []
+        if nodes[i] and 0 < i < len(line) - 1:
+            others = [turn(came, heading(self.r.at[nodes[i]], self.r.at[m])) for m, _ in self.ways_on(nodes, i) if m != nodes[i + 1]]
+        taken = turn(came, heading(line[i], line[i + 1])) if i + 1 < len(line) else 0
+        if kind in BRANCH and others and said:
+            ok = all((taken > o) if said > 0 else (taken < o) for o in others)
+            between = min(others) < taken < max(others)
+            count("the branch on that side" if ok else "a branch in the middle" if between else "THE OTHER BRANCH")
+            if not ok and not between:
+                self.case("the other branch", rid, s, line, i, f"said {word}, taken {taken:+.0f}, other ways {', '.join(f'{o:+.0f}' for o in others)}")
+            return i
+        if kind == "merge" and said and nodes[i] and i:
+            joined = [turn(came, heading(self.r.at[m], self.r.at[nodes[i]])) for m, arms in ((m, self.r.arms[m]) for m, _, _ in self.r.arms[nodes[i]] if m not in (nodes[i - 1], nodes[i + 1]))
+                      if any(x == nodes[i] and open_ for x, _, open_ in arms)]
+            if joined:  # the traffic joined drives more to the right than I do: it comes from my left
+                side = 1 if all(j < 0 for j in joined) else -1 if all(j > 0 for j in joined) else 0
+                count("moves over to the right side" if side * said > 0 else "roads join from both sides" if not side else "MOVES OVER TO THE OTHER SIDE")
+                if side * said < 0:
+                    self.case("merge to the other side", rid, s, line, i, f"said {word}, the road joined turns {', '.join(f'{j:+.0f}' for j in joined)} from me")
+                return i
+        verdict = apart(said, grade(angle))
+        last = i
+        if verdict not in ("agree", "one grade") and kind not in ("roundabout", "rotary", "roundabout turn") + LEAVE:
+            far, j = 0, i  # the whole crossing as one turn, up to the next word
+            while j + 1 < len(line) and j < following and far + metres(line[j], line[j + 1]) <= WIDE:
+                far += metres(line[j], line[j + 1])
+                j += 1
+            whole = [(k, turn(came, heading(line[k], along(line, k, 1)))) for k in range(i + 1, j + 1) if metres(line[k], along(line, k, 1)) >= 1]
+            fits = [(k, x) for k, x in whole if apart(said, grade(x)) in ("agree", "one grade")]
+            if fits:
+                last, x = fits[0]
+                count("agree" if apart(said, grade(x)) == "agree" else "one grade")
+                self.n["of these, the bend comes a little after the word (wide road)"] += 1
+                return last
+        count(verdict)
         if verdict in ("opposite side", "more than one grade"):
-            note = ""
-            if nodes[i] and 0 < i < len(line) - 1:
-                came = heading(line[i - 1], line[i])
-                taken = turn(came, heading(line[i], line[i + 1]))
-                others = [turn(came, heading(self.r.at[nodes[i]], self.r.at[m])) for m, _ in self.ways_on(nodes, i) if m != nodes[i + 1]]
-                right_word = GRADES[word] > 0
-                branch = bool(others) and all((taken > o) if right_word else (taken < o) for o in others) and GRADES[word] != 0
-                note = f"; other ways on at {', '.join(f'{o:+.0f}' for o in others) or 'none'}, taken {taken:+.0f}"
-                if verdict == "opposite side" and branch:
-                    self.n["opposite side, but it is the branch on that side"] += 1
-                    note += "; IT IS THE BRANCH ON THAT SIDE"
-            self.lists[verdict].append(f"{rid}: {kind}, said {word}, the line goes {grade_word(grade(angle))} ({angle:+.0f}), {self.place(line[i], s)}{note}")
+            self.case(verdict, rid, s, line, i, f"said {word}, the line goes {grade_word(grade(angle))} ({angle:+.0f}), other ways on at {', '.join(f'{o:+.0f}' for o in others) or 'none'}")
+        return last
+
+    def case(self, title, rid, s, line, i, text):
+        """One doubtful place: a row in the lists, and once per place a picture."""
+        self.lists[title].append(f"{rid}: {s['maneuver']['type'] if s else ''}, {text}, {self.place(line[i], s)}")
+        self.cases.setdefault((title, round(line[i][0], 4), round(line[i][1], 4)), (rid, line[i]))
 
     def edge_tags(self, a, b):
         w = self.r.edge(a, b)
@@ -247,10 +285,22 @@ class Check:
             n["exit " + why] += 1
             self.lists["roundabout exits that differ"].append(
                 f"{rid}: said {said}, on the map {counts[0]} (without service roads {counts[1]}, with private ones {counts[2]}): {why}, {self.place(line[i], s)}")
+            if why == "differs":
+                here = (round(line[i][0], 4), round(line[i][1], 4))
+                if here not in self.circles_told:
+                    self.circles_told.add(here)
+                    roads = []
+                    for j in range(i, end + 1):
+                        for m, w, open_ in self.r.arms.get(nodes[j], ()):
+                            if not is_circle(self.r.tags(w)):
+                                t = self.r.tags(w)
+                                roads.append(f"point {j - i}: {'way out' if open_ else 'no way out'} {t.get('highway')} {t.get('name') or t.get('ref') or ''} access={t.get('access') or t.get('motor_vehicle') or '-'}{' (taken)' if j == end and m == nodes[end + 1] else ''}")
+                    self.lists["the roads at a circle whose exit differs"].append(f"{rid}: said {said}, counted {counts[0]}, {self.place(line[i], s)}\n    " + "\n    ".join(roads))
+                self.cases.setdefault(("exit differs",) + here, (rid, line[i]))
         if said != counts[1]:
             n["exit differs from the count without service roads"] += 1
 
-    def silent(self, rid, line, nodes, said, told, steps, index):
+    def silent(self, rid, line, nodes, said, told, steps, index, finished):
         """Places where the line leaves the straighter road at a crossing, or drives a roundabout, and no step says so."""
         i = 1
         while i < len(line) - 1:
@@ -262,16 +312,19 @@ class Check:
                         end += 1
                     self.n["roundabouts driven without a roundabout step"] += 1
                     near = [words(s) for s, x in zip(steps, index) if i - 1 <= x <= end + 1]
-                    self.lists["roundabouts driven without a roundabout step"].append(f"{rid}: {self.place(line[i])}, said there: {' | '.join(near) or 'nothing'}")
+                    whole = turn(heading(along(line, i, -1), line[i]), heading(line[end], along(line, end, 1)))
+                    self.n["of these circles, the line goes on within 45 degrees"] += abs(whole) <= 45
+                    self.case("roundabouts driven without a roundabout step", rid, None, line, i, f"{end - i} points of the circle, all in all {whole:+.0f}; said there: {' | '.join(near) or 'nothing'}")
                     i = end + 1
                     continue
-                if i not in said and not any(metres(line[i], line[j]) <= 15 for j in said if abs(j - i) <= 5):
+                if i not in said and i not in finished and not any(metres(line[i], line[j]) <= 15 for j in said if abs(j - i) <= 5):
                     came = heading(along(line, i, -1), line[i])
                     mine = turn(came, heading(line[i], along(line, i, 1)))
                     others = [(abs(turn(came, heading(self.r.at[here], self.r.at[m]))), self.r.tags(w)) for m, w in self.ways_on(nodes, i) if m != nxt]
                     if abs(mine) > 45 and any(a < abs(mine) - 20 and t.get("highway") != "service" for a, t in others):
                         self.n["turns on the line that no step says"] += 1
-                        self.lists["turns on the line that no step says"].append(f"{rid}: the line goes {mine:+.0f}, a straighter road is there, {self.place(line[i])}")
+                        k = max(k for k, x in enumerate(index) if x < i)
+                        self.case("turns on the line that no step says", rid, None, line, i, f"the line goes {mine:+.0f}, a straighter road is there; {metres(line[index[k]], line[i]):.0f} m after \"{words(steps[k])}\"")
             i += 1
 
     def name(self, rid, s, nodes):
@@ -314,10 +367,11 @@ class Check:
             p(f"  {key}: {n[key]}")
         p(f"  turn point farthest from the line: {self.worst_off[0]:.1f} m ({self.worst_off[1]}); sum of steps against route: at most {self.worst_sum[0]:.1f} m apart ({self.worst_sum[1]})")
         p("  DIRECTION " + ", ".join(f"{k} {n[k]}" for k in ("agree", "one grade", "more than one grade", "opposite side", "no direction word", "too little line")))
-        p(f"    of the opposite ones, the word is right about the branch: {n['opposite side, but it is the branch on that side']}")
+        p("    " + ", ".join(f"{k} {n[k]}" for k in ("of these, the bend comes a little after the word (wide road)", "the branch on that side", "a branch in the middle", "THE OTHER BRANCH",
+                                                    "moves over to the right side", "roads join from both sides", "MOVES OVER TO THE OTHER SIDE")))
         for kind, c in sorted(self.by_type.items(), key=lambda x: -sum(x[1].values())):
             p(f"    {kind}: " + ", ".join(f"{k} {v}" for k, v in c.most_common()))
-        p("  ROUNDABOUTS " + ", ".join(f"{k} {v}" for k, v in n.items() if k.startswith(("roundabouts", "exit "))))
+        p("  ROUNDABOUTS " + ", ".join(f"{k} {v}" for k, v in n.items() if k.startswith(("roundabouts", "exit ", "of these circles"))))
         p(f"  NOT SAID turns on the line that no step says: {n['turns on the line that no step says']}")
         p("  NAMES " + ", ".join(f"{k} {n[k]}" for k in ("steps with a road", "with name", "no name, only a number", "no name and no number", "no name said, but the map has one there", "name looked up",
                                                          "name is the map's name there", "name with Arabic letters", "name with Arabic and Latin letters", "Arabic name, the map has a French one", "name in another script")))
@@ -384,7 +438,7 @@ def main():
         label, path = part.split("=", 1)
         with open(path, encoding="utf-8") as f:
             kept[label] = json.load(f)
-    for d in ("pictures", "answers"):
+    for d in ("pictures", "answers", "cases"):
         os.makedirs(f"{target}/{d}", exist_ok=True)
     main_label = list(kept)[-1]
     with open(f"{target}/lists.txt", "w", encoding="utf-8") as lists, open(f"{target}/hard-places.md", "w", encoding="utf-8") as hard:
@@ -396,6 +450,12 @@ def main():
                     if r["area"] == area:
                         c.route(r["id"], answers[r["id"]])
                 c.print(sys.stdout)
+                if label == main_label:
+                    for number, ((title, *_), (rid, spot)) in enumerate(sorted(c.cases.items()), 1):
+                        if title != "more than one grade":
+                            case = {"id": f"{area}-case-{number:03d}", "kind": "case", "name": f"{title} ({rid}, {spot[1]:.6f},{spot[0]:.6f})", "at": spot}
+                            with open(f"{target}/cases/{case['id']}.svg", "w", encoding="utf-8") as f:
+                                f.write(picture(case, answers[rid]["routes"][0], roads))
                 for title, rows in c.lists.items():
                     print(f"\n## {area}, {label}: {title} ({len(rows)})\n" + "\n".join(rows), file=lists)
             for h in data["hard"]:
