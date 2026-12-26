@@ -11,7 +11,7 @@ import { loadFleet, ownedFleet, coversFleet, type Admin, type FleetRow } from ".
 import { ONBOARDING, normalizeFleetCode, sameEmail, sameName } from "./onboardingRules.js";
 import { driverView, loadDriver, type DriverRow } from "./service.js";
 import { DRIVER_ASSIGNED } from "../rules/transitions.js";
-import { personCountry, pickNoticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
+import { type Lang, personCountry, pickNoticeLanguage, textLanguage } from "../notifications/noticeLanguage.js";
 
 /**
  * Joining a fleet is a two-sided invitation (contract v0.5.3 §14, contract.json#driverOnboarding.fleetInvitations;
@@ -51,7 +51,7 @@ const PHONE = /^\+[1-9][0-9]{6,14}$/;
 /* ---------------------------------------------------------------- words */
 
 // v0.18.66 §87: the one notice-language rule (his language, else his country's, TN fr, else en).
-const language = (row: { language: string | null; country: string | null } | undefined): Lang => pickNoticeLanguage(row?.language, row?.country);
+const language = (row: { app_language?: string | null; language: string | null; country: string | null } | undefined): Lang => pickNoticeLanguage(row && textLanguage(row), row?.country);
 
 const TEXT: Record<string, Record<Lang, (a: string, b?: string) => string>> = {
   invited_title: { sv: () => "Inbjudan till åkeri", fr: () => "Invitation d’une flotte", en: () => "Fleet invitation" },

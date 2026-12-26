@@ -19,7 +19,7 @@ import { coversFleet, loadFleet, ownedFleet, type Admin, type FleetRow } from ".
 import { cancelFleetInvitations, closeOtherInvitations, fleetInvitationViews, requestJoin, type InviteDeps } from "./invitations.js";
 import { driverNameIn, noticeTexts } from "../notifications/noticeTexts.js";
 import { notify } from "../notifications/service.js";
-import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
+import { pickNoticeLanguage, textLanguage } from "../notifications/noticeLanguage.js";
 import { onboardingSettings, onboardingSettingsOf, signUpFieldsOf, type OnboardingSettings } from "./onboardingSettings.js";
 import { holdLeavingMember } from "../payments/companyStop.js";
 import { addressMissing, isoDay, vatUnknown } from "./sellerDetails.js";
@@ -490,7 +490,7 @@ const MEMBERSHIP = (ONBOARDING as unknown as { fleetLeaveNotices: { kind: string
 async function noticeMembership(trx: Trx, fleet: FleetRow, driver: DriverRow, change: "removed" | "left", now: Date): Promise<void> {
   const to = change === "removed" ? driver : await loadDriver(trx, fleet.owner_driver_id);
   // v0.18.66 §87: the one notice-language rule (his language, else his country's, TN fr, else en).
-  const lang = pickNoticeLanguage(to.language, to.country);
+  const lang = pickNoticeLanguage(textLanguage(to), to.country);
   const { texts, ...text } = noticeTexts(lang, (l) => {
     const values: Record<string, string> = { fleet: fleet.name, driver: driverNameIn(l, driver) };
     const fill = (t: string) => t.replace(/\{(\w+)\}/g, (_, k: string) => values[k] ?? "");

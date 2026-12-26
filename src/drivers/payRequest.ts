@@ -113,7 +113,7 @@ export async function askCountry(ex: Executor, country: string, now: Date): Prom
   const local = localMonthDay(now, home.timeZone);
   if (local.day !== setting.dayOfMonth || local.hour < PAY_REQUEST_FROM_HOUR) return false;
   const rows = await sql<{ driver_id: string; owed: string; language: string | null }>`
-    SELECT d.driver_id, (-n.net)::text AS owed, d.language
+    SELECT d.driver_id, (-n.net)::text AS owed, coalesce(d.app_language, d.language) AS language
       FROM (${NET_PER_DRIVER}) n JOIN drivers d ON d.driver_id = n.driver_id
      WHERE d.country = ${country} AND n.currency = ${home.currency} AND -n.net > ${setting.minAmount.amountMinor}
        AND NOT EXISTS (SELECT 1 FROM driver_pay_requests r WHERE r.driver_id = d.driver_id AND r.month = ${local.month})

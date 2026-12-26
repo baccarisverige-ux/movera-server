@@ -3,7 +3,7 @@ import { contract } from "../contract/contract.js";
 import type { Executor } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
 import { notify } from "./service.js";
-import { noticeLanguage } from "./noticeLanguage.js";
+import { noticeLanguage, TEXT_LANGUAGE } from "./noticeLanguage.js";
 
 /**
  * v0.18.13 (G13 recheck, audit 2026-11-02 H5, contract.json#riderTripPush): the rider hears about the key moments of
@@ -70,7 +70,7 @@ export function momentOf(before: Pick<TripRow, "status" | "driver_id">, after: P
 
 /** Writes the push for one moment (inside the command's transaction; the push dispatcher sends it after commit). */
 export async function pushTripMoment(ex: Executor, trip: Pick<TripRow, "trip_id" | "rider_id" | "zone_id" | "driver_summary">, moment: TripMoment, now: Date): Promise<boolean> {
-  const rider = await ex.selectFrom("riders").select(["language", "consents"]).where("rider_id", "=", trip.rider_id).executeTakeFirst();
+  const rider = await ex.selectFrom("riders").select([TEXT_LANGUAGE, "consents"]).where("rider_id", "=", trip.rider_id).executeTakeFirst();
   if (!rider) return false;
   // Owner 2026-11-02 (decisions/driver-g13.md, last line) + v0.18.53 §75: "ride updates" off stops only "driver found"
   // and "arriving" (no row at all for those); every other moment is stored and the dispatcher always pushes it.

@@ -95,7 +95,7 @@ export async function sendSilentPushes(trx: Trx, now: Date): Promise<string[]> {
        AND l.received_at > ${new Date(now.getTime() - PUSH_LOOKBACK_MS)}
        AND (l.silent_push_at IS NULL OR l.silent_push_at < l.received_at)
        AND NOT EXISTS (SELECT 1 FROM trips WHERE trips.driver_id = d.driver_id AND trips.status = ANY(${[...DRIVER_ASSIGNED]}::text[]) AND ${NOT_HELD})
-    RETURNING l.driver_id, d.language, l.received_at, d.country`.execute(trx);
+    RETURNING l.driver_id, coalesce(d.app_language, d.language) AS language, l.received_at, d.country`.execute(trx);
   for (const row of due.rows) {
     const language: Lang = ownLanguage(row.language) ?? pickNoticeLanguage(null, row.country);
     await notify(

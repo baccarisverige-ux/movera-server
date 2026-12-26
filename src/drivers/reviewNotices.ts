@@ -4,7 +4,7 @@ import { noticeTexts } from "../notifications/noticeTexts.js";
 import { notify } from "../notifications/service.js";
 import { onboardingSettings, typeInfo } from "./onboardingSettings.js";
 import { BANK_STATEMENT } from "./bankReviewState.js";
-import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
+import { pickNoticeLanguage, TEXT_LANGUAGE } from "../notifications/noticeLanguage.js";
 
 /**
  * Contract v0.18.3 §28 (contract.json#driverOnboarding.reviewNotices, owner R6 "Update + notice (Recommended)"): every
@@ -52,7 +52,7 @@ export async function noticeDocumentReview(
     const account = car ? await carAccount(ex, car) : null;
     if (account) ({ driverId: to, country } = account);
   }
-  const driver = await ex.selectFrom("drivers").select(["language", "country"]).where("driver_id", "=", to).executeTakeFirst();
+  const driver = await ex.selectFrom("drivers").select([TEXT_LANGUAGE, "country"]).where("driver_id", "=", to).executeTakeFirst();
   if (driver === undefined) return;
   const settings = await onboardingSettings(ex, country ?? driver.country);
   const language = lang(driver.language, country ?? driver.country);
@@ -80,7 +80,7 @@ export async function noticeVehicleReview(
 ): Promise<void> {
   const account = await carAccount(ex, car);
   if (account === null) return;
-  const driver = await ex.selectFrom("drivers").select(["language", "country"]).where("driver_id", "=", account.driverId).executeTakeFirst();
+  const driver = await ex.selectFrom("drivers").select([TEXT_LANGUAGE, "country"]).where("driver_id", "=", account.driverId).executeTakeFirst();
   if (driver === undefined) return;
   const kind = `vehicle_${decision}`;
   const { texts, ...text } = noticeTexts(lang(driver.language, account.country ?? driver.country), (l) => words(kind, l, { plate: car.plate }, note));

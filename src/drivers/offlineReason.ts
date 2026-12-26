@@ -2,7 +2,7 @@ import { contract } from "../contract/contract.js";
 import type { Executor } from "../db/db.js";
 import type { OfflineReason } from "../db/schema.js";
 import { notify } from "../notifications/service.js";
-import { noticeLanguage } from "../notifications/noticeLanguage.js";
+import { noticeLanguage, TEXT_LANGUAGE } from "../notifications/noticeLanguage.js";
 
 /**
  * Contract v0.18.6 §32 (owner 2026-10-31 "Send the real reason", contract.json#driverHome.setOffline.offlineReason):
@@ -19,7 +19,7 @@ const fill = (text: string, values: Record<string, string | number>) => text.rep
 
 export async function markSetOffline(ex: Executor, driverId: string, reason: OfflineReason, extra: { note?: string | null; minutes?: number; count?: number }, now: Date): Promise<void> {
   const note = reason === "vehicle_blocked" && extra.note ? extra.note : null;
-  const row = await ex.updateTable("drivers").set({ offline_reason: reason, offline_note: note, offline_at: now }).where("driver_id", "=", driverId).returning("language").executeTakeFirst();
+  const row = await ex.updateTable("drivers").set({ offline_reason: reason, offline_note: note, offline_at: now }).where("driver_id", "=", driverId).returning(TEXT_LANGUAGE).executeTakeFirst();
   if (row === undefined) return;
   // v0.18.66 §87: the one notice-language rule (his language, else his zone's country, TN fr, else en).
   const language: Lang = await noticeLanguage(ex, { actor: "driver", id: driverId, language: row.language });

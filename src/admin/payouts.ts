@@ -14,7 +14,7 @@ import { standardKey } from "../config/service.js";
 import { freezePayoutSummary, payoutSummaries, type PayoutSummary } from "./payoutSummary.js";
 import { frozenPartsOf, moveraPartsOf, type MoveraPart } from "./payoutParts.js";
 import { notify } from "../notifications/service.js";
-import { ownLanguage, personCountry, pickNoticeLanguage } from "../notifications/noticeLanguage.js";
+import { ownLanguage, personCountry, pickNoticeLanguage, TEXT_LANGUAGE } from "../notifications/noticeLanguage.js";
 import { moneyShown } from "../rules/money.js";
 import { payoutDetails, type PayoutDetails } from "./payoutDetails.js";
 import { cardJobPaysPayout, payoutDayInZone } from "../config/bankDetailsMode.js";
@@ -751,7 +751,7 @@ export async function payoutSentNotice(trx: Trx, row: { payout_id: string; drive
   // the notice says what reached the bank and what comes later (the same as the payout's breakdown.held).
   const held = row.held_minor && row.held_minor > 0 ? { amountMinor: row.held_minor, currency: row.currency } : null;
   if (!(amount.amountMinor > 0) && !held) return;
-  const driver = await trx.selectFrom("drivers").select("language").where("driver_id", "=", row.driver_id).executeTakeFirst();
+  const driver = await trx.selectFrom("drivers").select(TEXT_LANGUAGE).where("driver_id", "=", row.driver_id).executeTakeFirst();
   if (!driver) return;
   const lang: Lang = ownLanguage(driver.language) ?? pickNoticeLanguage(null, await personCountry(trx, "driver", row.driver_id));
   const shown = moneyShown(amount);

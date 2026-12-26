@@ -6,7 +6,7 @@ import { emergencyNumbersFor } from "../config/emergencyNumbers.js";
 import { ApiError } from "../http/errors.js";
 import { STALE_AFTER_SECONDS } from "../drivers/service.js";
 import { newId } from "../ids.js";
-import { noticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
+import { type Lang, noticeLanguage, TEXT_LANGUAGE } from "../notifications/noticeLanguage.js";
 import type { SmsProvider } from "../sms/sms.js";
 import { scrubText } from "../telemetry/scrub.js";
 import { driverContacts, driverCountry } from "../accounts/phoneData.js";
@@ -161,7 +161,7 @@ async function smsRows(trx: Trx, incident: SosIncident, press: unknown, pressedA
   if (country !== null && !(await sosSmsOn(trx, country))) return { result: { status: "off", contacts: 0, at }, queued: [] };
   const { items } = await driverContacts(trx, incident.driver_id);
   if (items.length === 0) return { result: { status: "no_contacts", contacts: 0, at }, queued: [] };
-  const driver = await trx.selectFrom("drivers").select(["first_name", "language"]).where("driver_id", "=", incident.driver_id).executeTakeFirstOrThrow();
+  const driver = await trx.selectFrom("drivers").select(["first_name", TEXT_LANGUAGE]).where("driver_id", "=", incident.driver_id).executeTakeFirstOrThrow();
   // The contacts were saved under the driver's own country (phoneData); the trip zone's country only when he has none.
   const phoneCountry = (await driverCountry(trx, incident.driver_id)) ?? country;
   const lang = await noticeLanguage(trx, { actor: "driver", id: incident.driver_id, language: driver.language }, incident.zone_id);

@@ -20,7 +20,7 @@ import { audit } from "../admin/audit.js";
 import { countryLimitsFor, countryOfPhone } from "../config/countryLimits.js";
 import { NOT_HELD } from "../reservations/view.js";
 import { DRIVER_ASSIGNED } from "../rules/transitions.js";
-import { noticeLanguage, pickNoticeLanguage } from "../notifications/noticeLanguage.js";
+import { noticeLanguage, pickNoticeLanguage, TEXT_LANGUAGE } from "../notifications/noticeLanguage.js";
 import type { CodeSmsOutcome, CodeSmsSender, SmsCompany } from "../sms/elks.js";
 import { pokeAlerts } from "../alerts/detector.js";
 import { DAY_MS, SIGN_IN_SMS_KIND, SMS_CODE_LENGTH, SMS_NO_ANSWER, bucketSmsLastDay, callingCodeOfPhone, codeSmsLastDay, maskPhone, smsLastMinute, smsSignInOtherFor, nearCap, signInSmsText, smsBucketOf, smsLanguage, storedSmsText } from "./smsSignIn.js";
@@ -827,7 +827,7 @@ const SIGN_OUT_ON_TRIP = (contract as unknown as { auth: { signOutOnTrip: SignOu
 async function refuseDriverSignOutOnTrip(trx: Trx, sessionId: string, driverId: string, now: Date): Promise<void> {
   const session = await trx.selectFrom("auth_sessions").select(["revoked_at", "expires_at"]).where("session_id", "=", sessionId).executeTakeFirst();
   if (session === undefined || session.revoked_at !== null || session.expires_at.getTime() <= now.getTime()) return;
-  const driver = await trx.selectFrom("drivers").select(["language", "country"]).where("driver_id", "=", driverId).forUpdate().executeTakeFirst();
+  const driver = await trx.selectFrom("drivers").select([TEXT_LANGUAGE, "country"]).where("driver_id", "=", driverId).forUpdate().executeTakeFirst();
   if (driver === undefined) return;
   const trip = await trx.selectFrom("trips").select("trip_id").where("driver_id", "=", driverId).where("status", "in", [...DRIVER_ASSIGNED]).where(NOT_HELD).executeTakeFirst();
   if (trip === undefined) return;
@@ -915,7 +915,7 @@ async function signOutOtherPhones(trx: Trx, driverId: string, now: Date, samePho
   }
   // Decision (driver-g1.md): the OLD phone goes offline — a free driver is set offline (offers withdrawn) and goes
   // online again from the new phone; one on a trip keeps it (the new phone carries on with it).
-  const driver = await trx.selectFrom("drivers").select(["language", "online_status", "version"]).where("driver_id", "=", driverId).executeTakeFirst();
+  const driver = await trx.selectFrom("drivers").select([TEXT_LANGUAGE, "online_status", "version"]).where("driver_id", "=", driverId).executeTakeFirst();
   if (driver?.online_status === "online") {
     await trx.updateTable("drivers").set({ online_status: "offline", online_since: null, version: driver.version + 1, updated_at: now }).where("driver_id", "=", driverId).execute();
     await trx.insertInto("timers").values({ kind: "withdraw_driver_offers", ref_id: driverId, due_at: now, payload: JSON.stringify({}) }).onConflict((c) => c.columns(["kind", "ref_id"]).doUpdateSet({ due_at: now })).execute();
