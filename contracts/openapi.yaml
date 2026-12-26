@@ -1,11 +1,11 @@
-# Movera API v0.18.285 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.326 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.285
+  version: 0.18.326
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.285 in this folder; this file must agree with them.
+    v0.18.326 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.285
+  version: 0.18.326
   source: contract.json
 paths:
   /auth/otp/request:
@@ -12346,14 +12346,17 @@ paths:
         (so the plate is free for a new account), make, model and colour are emptied and the car is blocked; trips keep their
         vehicle id. A fleet''s car stays the fleet''s; he is only taken off it. Whether trip records must keep the plate is
         for the lawyer (FLAGGED). No bank details are stored by the server. Chat, GPS traces and share links go by their own
-        timed clean-ups (90 / 30 / 30 days). v0.18.134 (accountDeletion): v0.18.134: kept, linked only to the emptied account
-        id: trips with price, times, zone and fare lines, rider fees, wallet entries, refunds, earnings entries, payouts,
-        ratings (stars only), admin audit rows and the debt record. Swedish bookkeeping law keeps money records for 7 years;
-        how long exactly for each table, and whether trip addresses and the driver''s name on money records may go, is for
-        the lawyer (FLAGGED, not decided; owner privacy Q2 + Q5 open). Until decided: nothing in this list is erased, the
-        driver''s first and last name stay on his row for the money records. v0.18.134: Account > Delete account (since v0.5.1)
-        works with the same rules: on 202 it signs out and wipes the phone; 409 deletion_open_trip shows the same text. It
-        accepts any status text (older servers answer requested only).'
+        timed clean-ups (90 / 30 / 30 days). v0.18.322 (owner 2026-12-25 ''Yes, 30 days''): the same run also removes the
+        phone numbers and e-mails the person had before, and a number typed for a change and never confirmed; only the person''s
+        own rows: rows of whoever has the number now, or had it earlier and still has an account, stay. What accountDeletion.kept
+        lists stays as it is. v0.18.134 (accountDeletion): v0.18.134: kept, linked only to the emptied account id: trips with
+        price, times, zone and fare lines, rider fees, wallet entries, refunds, earnings entries, payouts, ratings (stars
+        only), admin audit rows and the debt record. Swedish bookkeeping law keeps money records for 7 years; how long exactly
+        for each table, and whether trip addresses and the driver''s name on money records may go, is for the lawyer (FLAGGED,
+        not decided; owner privacy Q2 + Q5 open). Until decided: nothing in this list is erased, the driver''s first and last
+        name stay on his row for the money records. v0.18.134: Account > Delete account (since v0.5.1) works with the same
+        rules: on 202 it signs out and wipes the phone; 409 deletion_open_trip shows the same text. It accepts any status
+        text (older servers answer requested only).'
   /trips/{tripId}/path:
     get:
       operationId: getTripPath
@@ -21427,24 +21430,27 @@ paths:
         (so the plate is free for a new account), make, model and colour are emptied and the car is blocked; trips keep their
         vehicle id. A fleet''s car stays the fleet''s; he is only taken off it. Whether trip records must keep the plate is
         for the lawyer (FLAGGED). No bank details are stored by the server. Chat, GPS traces and share links go by their own
-        timed clean-ups (90 / 30 / 30 days). v0.18.134 (accountDeletion): v0.18.134: kept, linked only to the emptied account
-        id: trips with price, times, zone and fare lines, rider fees, wallet entries, refunds, earnings entries, payouts,
-        ratings (stars only), admin audit rows and the debt record. Swedish bookkeeping law keeps money records for 7 years;
-        how long exactly for each table, and whether trip addresses and the driver''s name on money records may go, is for
-        the lawyer (FLAGGED, not decided; owner privacy Q2 + Q5 open). Until decided: nothing in this list is erased, the
-        driver''s first and last name stay on his row for the money records. v0.18.134: Profile > Delete my account: a confirm
-        step (what closes at once, what is kept, 30 days), then the request; on 202 the app signs out and wipes the phone;
-        409 deletion_open_trip shows "Finish or cancel your ride first". sv / fr / en. v0.18.188 (contract.json#deletionFollowUp):
-        POST /driver/account/deletion (unchanged answer 202 AccountDeletion): on the FIRST request, in the same transaction,
-        the server inserts one SupportTicket { openedBy: driver, driverId, category: account_deletion, subject "Radera mitt
-        konto", priority normal, status open } with one driver message (the request time and the erase due date) and pokes
-        the admin alerts. A second request answers the first one again and opens no ticket. A refused request (409 deletion_open_trip)
-        opens no ticket. Riders: no ticket (rider deletion stays direct, unchanged). Support cannot block or undo the deletion
-        from the ticket: there is no admin deletion action; the ticket is for follow-up only (debts, documents, money owed).
-        The erase job, its setting and what is kept (accountDeletion.erase / kept / setting) are unchanged; support tickets
-        are not erased (as before). v0.18.188 (contract.json#deletionFollowUp): Owner 2026-11-29 "a driver who deleted his
-        account can REACTIVATE it within the 30 days (by signing in again with SMS); after 30 days the data is erased as today"
-        (answers accountDeletion.open Q4 for drivers). Window = the erase delay: requestedAt until requestedAt + CountryRules.accountDeletion.eraseAfterDays
+        timed clean-ups (90 / 30 / 30 days). v0.18.322 (owner 2026-12-25 ''Yes, 30 days''): the same run also removes the
+        phone numbers and e-mails the person had before, and a number typed for a change and never confirmed; only the person''s
+        own rows: rows of whoever has the number now, or had it earlier and still has an account, stay. What accountDeletion.kept
+        lists stays as it is. v0.18.134 (accountDeletion): v0.18.134: kept, linked only to the emptied account id: trips with
+        price, times, zone and fare lines, rider fees, wallet entries, refunds, earnings entries, payouts, ratings (stars
+        only), admin audit rows and the debt record. Swedish bookkeeping law keeps money records for 7 years; how long exactly
+        for each table, and whether trip addresses and the driver''s name on money records may go, is for the lawyer (FLAGGED,
+        not decided; owner privacy Q2 + Q5 open). Until decided: nothing in this list is erased, the driver''s first and last
+        name stay on his row for the money records. v0.18.134: Profile > Delete my account: a confirm step (what closes at
+        once, what is kept, 30 days), then the request; on 202 the app signs out and wipes the phone; 409 deletion_open_trip
+        shows "Finish or cancel your ride first". sv / fr / en. v0.18.188 (contract.json#deletionFollowUp): POST /driver/account/deletion
+        (unchanged answer 202 AccountDeletion): on the FIRST request, in the same transaction, the server inserts one SupportTicket
+        { openedBy: driver, driverId, category: account_deletion, subject "Radera mitt konto", priority normal, status open
+        } with one driver message (the request time and the erase due date) and pokes the admin alerts. A second request answers
+        the first one again and opens no ticket. A refused request (409 deletion_open_trip) opens no ticket. Riders: no ticket
+        (rider deletion stays direct, unchanged). Support cannot block or undo the deletion from the ticket: there is no admin
+        deletion action; the ticket is for follow-up only (debts, documents, money owed). The erase job, its setting and what
+        is kept (accountDeletion.erase / kept / setting) are unchanged; support tickets are not erased (as before). v0.18.188
+        (contract.json#deletionFollowUp): Owner 2026-11-29 "a driver who deleted his account can REACTIVATE it within the
+        30 days (by signing in again with SMS); after 30 days the data is erased as today" (answers accountDeletion.open Q4
+        for drivers). Window = the erase delay: requestedAt until requestedAt + CountryRules.accountDeletion.eraseAfterDays
         (= eraseDueAt). A DRIVER sign-in in the window (POST /auth/otp/verify with app driver, or Apple / Google with a link
         to that driver) restores the same account instead of 403 account_closed: deletion_requested_at is cleared (the erase
         is cancelled), a row in account_deletion_history keeps requestedAt and reactivatedAt (server migration 0149), the
@@ -39251,6 +39257,13 @@ components:
           type: string
         idempotencyKey:
           type: string
+        zoneId:
+          allOf:
+          - $ref: '#/components/schemas/Id'
+          description: 'v0.18.294 (contract.json#auditZone): v0.18.294 (additive, optional): each row of GET /admin/audit
+            carries AuditEntry.zoneId, the one zone the row belongs to, as the server stored it when the change was made.
+            A row without one zone (a change of several zones at once, or of no zone) has no zoneId: the field is then absent,
+            never null and never a guess.'
     ConfigDocName:
       type: string
       enum:
