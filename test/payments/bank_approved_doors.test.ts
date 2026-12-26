@@ -73,6 +73,7 @@ beforeEach(async () => {
   for (const t of ["card_job_failures", "card_alerts", "card_transfer_items", "driver_payout_accounts", "driver_bank_reviews", "driver_bank_details", "driver_bank_holds"] as const) await db().deleteFrom(t).execute();
   await db().updateTable("payouts").set({ status: "paid", paid_at: sim.clock.now, paid_by: "test" }).where("status", "<>", "paid").execute();
   await db().updateTable("drivers").set({ fleet_id: null, fleet_linked_at: null, zone_ids: ["Z001"], payout_hold_at: null, payout_hold_reason: null }).where("driver_id", "=", driver.id).execute();
+  await db().deleteFrom("payout_adjustments").where("driver_id", "=", driver.id).execute();
   await db().deleteFrom("earnings_entries").where("driver_id", "=", driver.id).execute();
   // The leavings are read from the audit, which is append only: a test that left a company is forgotten here.
   await sql`ALTER TABLE admin_audit DISABLE TRIGGER USER`.execute(db());
@@ -272,7 +273,7 @@ describe("weeks that waited", () => {
 });
 
 describe("what is not stopped, because no money leaves", () => {
-  it("a payout of 0 or less, Create payout, the approval of a run, an adjustment", async () => {
+  it("a payout of 0 or less, Create payout, the approval of a run", async () => {
     for (const amount of [0, -5000]) expect(await pay(await payout(amount))).toEqual([200, undefined]);
     const from = new Date(sim.clock.now.getTime() - 24 * HOUR);
     await db().insertInto("earnings_entries").values({ entry_id: newId("ern", sim.clock.now.getTime() + ++n), driver_id: driver.id, kind: "adjustment", currency: "SEK", amount_minor: 4000, at: new Date(sim.clock.now.getTime() - HOUR) } as never).execute();
@@ -284,6 +285,18 @@ describe("what is not stopped, because no money leaves", () => {
     expect(approved.status, JSON.stringify(approved.body)).toBeLessThan(300);
     expect(await status(waiting)).toBe("pending");
     expect(await pay(waiting)).toEqual([409, "bank_not_approved"]);
+  });
+  it.each([["bonus", 4000], ["correction", -4000]] as const)("Add or take money (%s %s): saved for the next payout, a waiting payout stays as it is and nothing is sent", async (type, amountMinor) => {
+    await account();
+    const id = await payout(5000);
+    const res = await owner.post(`/admin/drivers/${driver.id}/payout-adjustments`, { type, amount: { amountMinor, currency: "SEK" }, reason: "Weekend" });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body).toMatchObject({ type, amount: { amountMinor, currency: "SEK" }, payoutId: null });
+    const entries = await db().selectFrom("earnings_entries").select(["kind", "amount_minor", "payout_id"]).where("driver_id", "=", driver.id).execute();
+    expect(entries.map((e) => [e.kind, Number(e.amount_minor), e.payout_id])).toEqual([["adjustment", amountMinor, null]]);
+    expect(await run()).toBe(0);
+    expect(await pay(id)).toEqual([409, "bank_not_approved"]);
+    expect([sent(), await status(id)]).toEqual([0, "pending"]);
   });
   it("Driver paid Movera", async () => {
     await payout(-9000);
