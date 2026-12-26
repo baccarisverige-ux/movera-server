@@ -8,7 +8,7 @@ import { listFeePayments, refundFeePayment, startFeePayment, StripeRefundBody } 
 import { adminReceipt, resendReceipt } from "../trips/finish.js";
 import { ModerationBody } from "../riders/moderation.js";
 import { WalletCreditBody } from "../riders/walletCredit.js";
-import { driverBonusGated, driverPayGated, reverseNoShowGated, walletCreditGated } from "./moneyApprovals.js";
+import { driverBonusGated, driverPayGated, reverseNoShowGated, walletCreditGated, withBonusGate, type BonusInside } from "./moneyApprovals.js";
 import { FeeMarkPaidBody, markRiderFeePaid } from "../riders/feeMarkPaid.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -158,10 +158,18 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
   };
   const view = async (trip: Promise<Parameters<typeof tripProjection>[0]>) => ({ status: 200, body: tripProjection(await trip, "admin") });
 
-  command("cancel", "trips.intervene", ReasonBody, (trx, who, id, body) => view(adminCancel(trx, who, id, clean(body) as never, now())));
-  command("reassign", "trips.intervene", ReasonBody, (trx, who, id, body) => view(adminReassign(trx, who, id, clean(body) as never, now())));
-  command("assign", "trips.intervene", AssignBody, (trx, who, id, body) => view(adminAssign(trx, who, id, clean(body) as never, now())));
-  command("radar-group", "trips.intervene", RadarBody, async (trx, who, id, body) => ({ status: 200, body: await adminRadarGroup(trx, who, id, clean(body) as never, now()) }));
+  // v0.18.298 (contract.json#adminApproval.partB.bonusInside): the driver bonus inside these four meets the money gate; the
+  // action itself never waits. bonusApproval in the answer = the bonus waits for a second admin.
+  const withBonusInside = <B extends z.ZodObject>(path: BonusInside, schema: B, run: (trx: Trx, who: Principal, tripId: string, body: never) => Promise<object>) =>
+    command(path, "trips.intervene", schema.extend(GATE), async (trx, who, id, raw) => {
+      const { approvalAware, secondFactor, ...body } = raw as { approvalAware?: boolean; secondFactor?: z.infer<typeof SecondFactorBody> };
+      const ran = await withBonusGate(trx, who, id, path, { aware: approvalAware, secondFactor }, now(), (bonusGate) => run(trx, who, id, { ...clean(body), bonusGate } as never));
+      return { status: 200, body: { ...ran.result, ...(ran.bonusApproval ? { bonusApproval: ran.bonusApproval } : {}) } };
+    });
+  withBonusInside("cancel", ReasonBody, async (trx, who, id, body) => tripProjection(await adminCancel(trx, who, id, body, now()), "admin"));
+  withBonusInside("reassign", ReasonBody, async (trx, who, id, body) => tripProjection(await adminReassign(trx, who, id, body, now()), "admin"));
+  withBonusInside("assign", AssignBody, async (trx, who, id, body) => tripProjection(await adminAssign(trx, who, id, body, now()), "admin"));
+  withBonusInside("radar-group", RadarBody, (trx, who, id, body) => adminRadarGroup(trx, who, id, body, now()));
   // v0.18.6 (G4-F4): stop the repeating radar-zone send of a trip.
   command("radar-zone/stop", "trips.intervene", z.object({ note: z.string().max(1000).optional() }), async (trx, who, id, body) => ({ status: 200, body: await adminStopRadarZone(trx, who, id, clean(body) as never, now()) }));
   command("no-show", "trips.intervene", NoShowBody, (trx, who, id, body) => view(adminNoShow(trx, who, id, clean(body) as never, now())));

@@ -15,6 +15,7 @@ let sim: Sim;
 let osrm: Awaited<ReturnType<typeof fakeOsrm>>;
 let owner: Admin;
 let finance: Admin;
+let second: Admin;
 let rider: Rider;
 let driver: Driver;
 const db = () => sim.database.db;
@@ -73,7 +74,7 @@ beforeAll(async () => {
   sim = await Sim.start({ osrmUrl: osrm.url });
   owner = await sim.owner();
   finance = await sim.admin("finance");
-  await sim.admin("super"); // a second admin who may decide trips.intervene actions (driver bonus, no-show reversal)
+  second = await sim.admin("super"); // a second admin who may decide trips.intervene actions (driver bonus, no-show reversal)
   rider = await sim.rider(0);
   driver = await sim.driver(0, PLACES.nearSergels);
 });
@@ -269,5 +270,190 @@ describe("TND and the debt-cut refund", () => {
     const asked = await owner.tripCommand(tripId, "refund", { expectedVersion: await tripVersion(tripId), amount: SEK(3000), reason: "wrong", reasonCode: "goodwill", approvalAware: true });
     expect(asked.status, JSON.stringify(asked.body)).toBe(202);
     expect((await db().selectFrom("rider_card_debts").select(["amount_minor", "status"]).where("debt_id", "=", `cdb_dc_${tripId}`).executeTakeFirstOrThrow())).toEqual({ amount_minor: "5000", status: "open" });
+  });
+});
+
+/**
+ * M24 / R14 (contract v0.18.298 adminApproval.partB.bonusInside): a driver bonus given INSIDE assign, radar group, cancel or
+ * reassign goes through the same gate and the same per-trip count as the Driver bonus button. The action never waits: it
+ * runs at once without the bonus, and the bonus waits alone.
+ */
+describe("a driver bonus inside assign, radar group, cancel and reassign (M24, R14)", () => {
+  const LIMIT = { SEK: 10_000 };
+  const tripRow = (tripId: string) => db().selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+  const bonusEntries = async (tripId: string) => (await db().selectFrom("earnings_entries").select(["driver_id", "amount_minor"]).where("trip_id", "=", tripId).where("kind", "=", "bonus").execute()).map((e) => [e.driver_id, Number(e.amount_minor)]);
+  const waiting = (tripId: string) => db().selectFrom("approvals").select(["approval_id", "action", "status", "amount_minor", "currency", "zone_id"]).where("target_id", "=", tripId).execute();
+  const openOffers = (tripId: string) => db().selectFrom("offers").select(["driver_id", "kind"]).where("trip_id", "=", tripId).where("status", "=", "open").execute();
+  type Inside = "assign" | "radar-group" | "cancel" | "reassign";
+  /** A trip the action can run on: searching for the sends, taken by the driver for cancel / reassign. */
+  const tripFor = async (path: Inside) => (path === "assign" || path === "radar-group" ? (await rider.book()).tripId : (await bookAndAccept(sim, rider, driver)).tripId);
+  const target = (path: Inside): Json => (path === "assign" ? { driverId: driver.id } : path === "radar-group" ? { driverIds: [driver.id] } : { reasonCode: "admin_operational", note: "test" });
+  const send = async (path: Inside, tripId: string, bonus: number | null, more: Json = {}) => owner.tripCommand(tripId, path, { expectedVersion: await tripVersion(tripId), ...target(path), ...(bonus === null ? {} : { driverBonus: SEK(bonus) }), ...more });
+  const DONE: Record<Inside, string> = { assign: "offered", "radar-group": "offered", cancel: "cancelled_by_admin", reassign: "searching" };
+  const ALL: Inside[] = ["assign", "radar-group", "cancel", "reassign"];
+
+  it.each(ALL)("%s with 150 kr over a 100 kr maximum: the action runs at once without the bonus; the bonus waits alone", async (path) => {
+    await setting(true, LIMIT);
+    const tripId = await tripFor(path);
+    const res = await send(path, tripId, 15_000, { approvalAware: true });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const row = await tripRow(tripId);
+    expect(row.status).toBe(DONE[path]);
+    expect(Number(row.driver_bonus_minor)).toBe(0);
+    expect(Number(row.lost_driver_paid_minor)).toBe(0);
+    expect(await bonusEntries(tripId)).toEqual([]);
+    if (path === "assign" || path === "radar-group") expect((await openOffers(tripId)).map((o) => o.driver_id)).toEqual([driver.id]);
+    const filed = await waiting(tripId);
+    expect(filed).toEqual([{ approval_id: expect.any(String), action: "money.driver_bonus", status: "pending_approval", amount_minor: "15000", currency: "SEK", zone_id: row.zone_id }]);
+    // The normal answer of the action, and what waits.
+    expect(res.body["bonusApproval"]).toMatchObject({ status: "pending_approval", approvalId: filed[0]!.approval_id, action: "money.driver_bonus", targetId: tripId });
+    const projection = path === "radar-group" ? (res.body["projection"] as Json) : res.body;
+    expect(projection["status"]).toBe(DONE[path]);
+    expect(projection).not.toHaveProperty("driverBonus");
+  });
+
+  it.each(["assign", "radar-group"] as const)("%s: the approval puts the bonus on the trip once, on the kind it was for, and sends no new offer", async (path) => {
+    await setting(true, LIMIT);
+    const tripId = await tripFor(path);
+    const id = String(((await send(path, tripId, 15_000, { approvalAware: true })).body["bonusApproval"] as Json)["approvalId"]);
+    const before = await openOffers(tripId);
+    const approved = await second.post(`/admin/approvals/${id}/approve`, {});
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+    const row = await tripRow(tripId);
+    expect(Number(row.driver_bonus_minor)).toBe(15_000);
+    expect(await openOffers(tripId)).toEqual(before);
+    expect((await driver.offerFor(tripId))?.["driverBonus"]).toEqual(SEK(15_000));
+    expect((await second.post(`/admin/approvals/${id}/approve`, {})).status).toBe(409);
+    expect(Number((await tripRow(tripId)).driver_bonus_minor)).toBe(15_000);
+  });
+
+  it("Priority chosen with a bonus that waits, waits with it: the same on the Driver bonus button and inside assign / radar group", async () => {
+    await setting(true, LIMIT);
+    const badge = async (tripId: string) => (await tripRow(tripId)).priority;
+    for (const path of ["driver-bonus", "assign", "radar-group"] as const) {
+      const tripId = await tripFor("assign");
+      const res = path === "driver-bonus"
+        ? await owner.tripCommand(tripId, path, { expectedVersion: await tripVersion(tripId), amount: SEK(15_000), priority: true, approvalAware: true })
+        : await send(path, tripId, 15_000, { priority: true, approvalAware: true });
+      expect(await badge(tripId), path).toBe(false);
+      if (path !== "driver-bonus") expect((await driver.offerFor(tripId))?.["priority"] ?? false, path).toBe(false);
+      const id = String(path === "driver-bonus" ? res.body["approvalId"] : (res.body["bonusApproval"] as Json)["approvalId"]);
+      const approved = await second.post(`/admin/approvals/${id}/approve`, {});
+      expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+      expect(await badge(tripId), path).toBe(true);
+      await owner.tripCommand(tripId, "cancel", { expectedVersion: await tripVersion(tripId), reasonCode: "admin_operational", note: "next" });
+    }
+    // Priority without a bonus is no money: it goes on the trip at once, as before.
+    const alone = await tripFor("assign");
+    expect((await send("assign", alone, null, { priority: true })).status).toBe(200);
+    expect(await badge(alone)).toBe(true);
+  });
+
+  it("assign: the approval of a waiting bonus never sends the trip to another driver when the offer is gone", async () => {
+    await setting(true, LIMIT);
+    const tripId = await tripFor("assign");
+    const id = String(((await send("assign", tripId, 15_000, { approvalAware: true })).body["bonusApproval"] as Json)["approvalId"]);
+    await db().updateTable("offers").set({ status: "expired" }).where("trip_id", "=", tripId).execute();
+    expect((await second.post(`/admin/approvals/${id}/approve`, {})).status).toBe(200);
+    expect(await openOffers(tripId)).toEqual([]);
+    expect(Number((await tripRow(tripId)).driver_bonus_minor)).toBe(15_000);
+  });
+
+  it.each(["cancel", "reassign"] as const)("%s: the approval pays the driver who LOST the trip, once", async (path) => {
+    await setting(true, LIMIT);
+    const tripId = await tripFor(path);
+    const id = String(((await send(path, tripId, 15_000, { approvalAware: true })).body["bonusApproval"] as Json)["approvalId"]);
+    const approved = await second.post(`/admin/approvals/${id}/approve`, {});
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+    expect(await bonusEntries(tripId)).toEqual([[driver.id, 15_000]]);
+    const row = await tripRow(tripId);
+    expect(Number(row.lost_driver_paid_minor)).toBe(15_000);
+    expect(Number(row.driver_bonus_minor)).toBe(0); // never the next driver's
+    expect((await second.post(`/admin/approvals/${id}/approve`, {})).status).toBe(409);
+    expect(await bonusEntries(tripId)).toHaveLength(1);
+  });
+
+  it.each(["cancel", "no-show"] as const)("a bonus that waited beside assign is refused once the ride ended without a paid trip (%s): nobody is paid", async (end) => {
+    await setting(true, LIMIT);
+    const tripId = await tripFor("assign");
+    const id = String(((await send("assign", tripId, 15_000, { approvalAware: true })).body["bonusApproval"] as Json)["approvalId"]);
+    expect((await driver.accept((await driver.offerFor(tripId))!)).status).toBe(200);
+    if (end === "no-show") await drive(driver, tripId, "arrived");
+    const ended = await owner.tripCommand(tripId, end, { expectedVersion: await tripVersion(tripId), note: "test", ...(end === "cancel" ? { reasonCode: "admin_operational" } : { waiveFee: true }) });
+    expect(ended.status, JSON.stringify(ended.body)).toBe(200);
+    const res = await second.post(`/admin/approvals/${id}/approve`, {});
+    expect([res.status, res.body["reason"]]).toEqual([409, "trip_over"]);
+    const row = await tripRow(tripId);
+    expect([Number(row.driver_bonus_minor), Number(row.lost_driver_paid_minor)]).toEqual([0, 0]);
+    expect(await bonusEntries(tripId)).toEqual([]);
+  });
+
+  it("the same per-trip count: 60 kr inside assign, then 60 kr on the Driver bonus button over 100 kr waits; and the other way round", async () => {
+    await setting(true, LIMIT);
+    const one = await tripFor("assign");
+    expect((await send("assign", one, 6000, { approvalAware: true })).body).not.toHaveProperty("bonusApproval");
+    expect(Number((await tripRow(one)).driver_bonus_minor)).toBe(6000);
+    expect((await owner.tripCommand(one, "driver-bonus", { expectedVersion: await tripVersion(one), amount: SEK(6000), approvalAware: true })).status).toBe(202);
+    await owner.tripCommand(one, "cancel", { expectedVersion: await tripVersion(one), reasonCode: "admin_operational", note: "next" });
+
+    const two = await tripFor("cancel");
+    expect((await owner.tripCommand(two, "driver-bonus", { expectedVersion: await tripVersion(two), amount: SEK(6000), approvalAware: true })).status).toBe(200);
+    const cancelled = await send("cancel", two, 6000, { approvalAware: true });
+    expect(cancelled.body["bonusApproval"]).toMatchObject({ status: "pending_approval" });
+    expect(await bonusEntries(two)).toEqual([]);
+  });
+
+  it.each(ALL)("%s from an older panel (no approvalAware) over the maximum: 409 admin_update_required, nothing moves; without the bonus it runs", async (path) => {
+    await setting(true, LIMIT);
+    const tripId = await tripFor(path);
+    const before = await tripRow(tripId);
+    const res = await send(path, tripId, 15_000);
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
+    expect(res.body["reason"]).toBe("admin_update_required");
+    expect(await tripRow(tripId)).toEqual(before);
+    expect(await waiting(tripId)).toEqual([]);
+    expect((await send(path, tripId, null)).status).toBe(200);
+    expect((await tripRow(tripId)).status).toBe(DONE[path]);
+  });
+
+  it.each(ALL)("%s within the maximum runs with the bonus at once, for an older panel too, with one counted line", async (path) => {
+    await setting(true, LIMIT);
+    const tripId = await tripFor(path);
+    const res = await send(path, tripId, 6000);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).not.toHaveProperty("bonusApproval");
+    expect(await waiting(tripId)).toEqual([]);
+    const row = await tripRow(tripId);
+    if (path === "cancel" || path === "reassign") expect(await bonusEntries(tripId)).toEqual([[driver.id, 6000]]);
+    else expect(Number(row.driver_bonus_minor)).toBe(6000);
+    expect(await directLine("money.driver_bonus", tripId)).toMatchObject({ gateMinor: 6000, gateCurrency: "SEK", inside: path });
+  });
+
+  it("the bonus rules are checked before anything waits: over the trip's bonus limit = 400, nothing filed, nothing moved", async () => {
+    await setting(true, LIMIT);
+    const tripId = await tripFor("assign");
+    const res = await send("assign", tripId, 25_000, { approvalAware: true });
+    expect([res.status, res.body["reason"]]).toEqual([400, "bonus_over_limit"]);
+    expect(await waiting(tripId)).toEqual([]);
+    expect((await tripRow(tripId)).status).toBe("searching");
+  });
+
+  it("no other admin can approve: the same answers as the Driver bonus button (403), nothing moves", async () => {
+    await setting(true, LIMIT);
+    const tripId = await tripFor("cancel");
+    await db().updateTable("admins").set({ active: false }).where("admin_id", "!=", owner.id).execute();
+    const button = await owner.tripCommand(tripId, "driver-bonus", { expectedVersion: await tripVersion(tripId), amount: SEK(15_000), approvalAware: true });
+    const inside = await send("cancel", tripId, 15_000, { approvalAware: true });
+    expect([inside.status, inside.body["reason"]]).toEqual([button.status, button.body["reason"]]);
+    expect(inside.status).toBe(403);
+    expect((await tripRow(tripId)).status).toBe("accepted");
+    expect(await bonusEntries(tripId)).toEqual([]);
+  });
+
+  it("the switch OFF: every bonus runs at once as before", async () => {
+    await setting(false, LIMIT);
+    const tripId = await tripFor("cancel");
+    expect((await send("cancel", tripId, 15_000)).status).toBe(200);
+    expect(await bonusEntries(tripId)).toEqual([[driver.id, 15_000]]);
   });
 });

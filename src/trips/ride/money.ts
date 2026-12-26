@@ -166,11 +166,11 @@ export function feeSplit(fee: Money, sharePct: number) {
 
 /**
  * v0.18.92 (supervisor G1, contract.json#moneyBase.commissionRow.admin): an end with no paid ride and no fee (a free rider
- * cancel, an admin cancel) pays nobody: the quote's pay and commission are not kept on the trip (driverTotal 0, commission 0).
+ * cancel, an admin cancel, a no-show without a fee) pays nobody: the quote's pay and commission are not kept on the trip (driverTotal 0, commission 0).
  */
 export const FREE_END_COLUMNS = { driver_earnings_minor: 0, pickup_pay_minor: 0, driver_bonus_minor: 0, commission_minor: 0 } as const;
 
-/** The fee becomes the trip's money: fare = fee (cancel_fee line), the driver's share as earnings. */
+/** The fee becomes the trip's money: fare = fee (cancel_fee line), the driver's share as earnings and nothing else of the quote (no pickup pay, no bonus: neither is paid on such an end). */
 export function feeColumns(fee: Money, sharePct: number) {
   const split = feeSplit(fee, sharePct);
   return {
@@ -179,6 +179,7 @@ export function feeColumns(fee: Money, sharePct: number) {
     driver_earnings_minor: split.driver,
     commission_minor: split.movera,
     pickup_pay_minor: 0,
+    driver_bonus_minor: 0,
   };
 }
 
