@@ -42039,7 +42039,8 @@ components:
               description: 'v0.18.325 (contract.json#shareTrip.ridePage): The street address of the stop, only while the zone''s
                 stopAddress is on (default off; not to be switched on before the owner says so). Looked up once, after the
                 end, outside the ending transaction, with the server''s own reverse lookup, in the language of the zone''s
-                country. Unknown = null: the page then says ''Trip ended early'' and the time.'
+                country. Unknown = null: the page then says ''Trip ended early'' and the time. While an address is shown the
+                page leaves out texts.notExact (the street is the real one); every other view with a place says it.'
               default: false
             lastViewMinutes:
               type: integer
@@ -68210,7 +68211,8 @@ components:
           description: 'The street address of the stop, only while the zone''s stopAddress is on (default off; not to be switched
             on before the owner says so). Looked up once, after the end, outside the ending transaction, with the server''s
             own reverse lookup, in the language of the zone''s country. Unknown = null: the page then says ''Trip ended early''
-            and the time.'
+            and the time. While an address is shown the page leaves out texts.notExact (the street is the real one); every
+            other view with a place says it.'
         car:
           type: object
           description: The car as on the trip. No driver name, photo or rating.

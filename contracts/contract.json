@@ -11987,7 +11987,7 @@
         "queued": "Föraren avslutar en annan resa först",
         "searching": "Söker en ny bil",
         "stepOnTheWay": "På väg",
-        "stepAtPickup": "Vid upphämtningen",
+        "stepAtPickup": "Vid upphämtning",
         "stepOnTrip": "På resa",
         "stepArriving": "Snart framme",
         "stepStopped": "Avslutad",
@@ -12126,7 +12126,7 @@
         "refreshSeconds"
       ],
       "stopped": "Only a ride that ended with the rider in the car and before the drop-off: the rider ended early (end_early), the driver completed farther from the drop-off than the counts-as-arrived limit, or the driver cancelled on the way (finish.endedEarly). Never: a normal end, a cancel before the rider is in, a no-show, an end by Movera's staff or the system, a car that stands still during a ride. In the ending transaction the server keeps on the trip's links that show it (made with showsRoute, not stopped, not expired) the time of the end and the time of the car's latest position, if the server got it at most 120 s before (else the place is unknown); never a second copy of the place: it is read from the trip's own GPS trace and moved as in car. Shown for the zone's lastViewMinutes (0 = never), never after the link's own expiresAt; the rider's 'Stop sharing' and the zone's switch end it at once, as every link. Then 410 like every ended link.",
-      "stopAddress": "The street address of the stop, only while the zone's stopAddress is on (default off; not to be switched on before the owner says so). Looked up once, after the end, outside the ending transaction, with the server's own reverse lookup, in the language of the zone's country. Unknown = null: the page then says 'Trip ended early' and the time.",
+      "stopAddress": "The street address of the stop, only while the zone's stopAddress is on (default off; not to be switched on before the owner says so). Looked up once, after the end, outside the ending transaction, with the server's own reverse lookup, in the language of the zone's country. Unknown = null: the page then says 'Trip ended early' and the time. While an address is shown the page leaves out texts.notExact (the street is the real one); every other view with a place says it.",
       "setting": "Beside shareTrip.on in the zone's rider document: stopAddress (boolean, default ridePage.open.stopAddress) and lastViewMinutes (whole minutes 0 to 360, default ridePage.open.lastViewMinutes). A wrong type or range is 400 invalid_request, reason invalid_document. Not served to the apps: GET /rider/config still answers shareTrip { on }.",
       "map": "The Google web map, in a frame of its own (GET /share-map) that is walled off (sandbox without allow-same-origin): its address holds no link, it cannot read the page around it, and it sends at most the server's origin as referrer, so the secret link never reaches the map company. Its key (server env SHARE_MAP_KEY, a browser key locked to the page's address) is never the server's own key. The map is loaded only when the page hands it something to draw, once per visit. No key, no script, or a blocked map: a plain light area; the sheet is complete without it.",
       "kept": "stop_address is cleared maxHours after the stop; the row goes after retentionDays, as before."

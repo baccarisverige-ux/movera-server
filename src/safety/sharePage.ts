@@ -97,12 +97,13 @@ export function renderSharePage(lang: Lang, page: SharePage, o: { nonce: string 
   };
   const sheet = (title: string, sub: string, rest: string) => `<div class="sheet"><div data-part="title"><h1>${title}</h1><p class="sub">${sub}</p></div>${rest}</div>`;
   const small = (at: string, zone: string, key: string) => `<p class="small" data-part="small">${say("updated", { time: clockTime(new Date(at), zone) })}. ${say(key)}</p>`;
-  const top = (position: PublicShare["position"], button: boolean) => {
+  const top = (position: PublicShare["position"], button: boolean, street = false) => {
     const link = position ? SHARE.public.positionLink.replace("{lat}", String(position.lat)).replace("{lng}", String(position.lng)) : "";
     return (
       `<div class="map"><div class="pill logo">${PIN_SVG}Movera</div>` +
       // Hidden by rule (before the rider is in, a queued trip) or no fresh spot: no sentence about a place and no button.
-      `<div data-part="note">${position ? `<div class="pill note">${INFO_SVG}<span>${say("notExact")}</span></div>` : ""}</div>` +
+      // Nor beside the stop's real street address (contract.json#shareTrip.ridePage.stopAddress).
+      `<div data-part="note">${position && !street ? `<div class="pill note">${INFO_SVG}<span>${say("notExact")}</span></div>` : ""}</div>` +
       `<div data-part="go">${position && button ? `<a class="go" rel="noopener noreferrer" target="_blank" aria-label="${say("openInMaps")}" title="${say("openInMaps")}" href="${e(link)}">${TARGET_SVG}</a>` : ""}</div></div>`
     );
   };
@@ -124,7 +125,7 @@ export function renderSharePage(lang: Lang, page: SharePage, o: { nonce: string 
     const known = v.address !== null || v.position !== null;
     places = { route: v.route, pickup: v.pickup, dropoff: v.dropoff, position: v.position, stopped: true };
     body =
-      top(v.position, false) +
+      top(v.position, false, v.address !== null) +
       sheet(say(known ? "stoppedTitle" : "stoppedNoPlace"), v.address !== null ? `<b>${e(v.address)}</b> · ${clock}` : known ? `${say("stoppedNoPlace")} · ${clock}` : clock, steps("on_trip", RUNNING, true) + card(v.car, false) + small(v.updatedAt, page.timeZone, "endsSoon"));
   } else {
     const key = page.kind === "searching" ? "searching" : page.kind === "ended" ? "ended" : page.kind === "not_found" ? "notFound" : "tooMany";
