@@ -229,6 +229,13 @@ async function eraseOne(trx: Trx, a: Due, now: Date): Promise<Record<string, num
   await run("fleet_invitations", sql`DELETE FROM fleet_invitations WHERE phone = ${me.phone}`);
   await run("sign_in_waitlist", sql`DELETE FROM sign_in_waitlist WHERE phone = ${me.phone}`);
   await run("outbound_notices", sql`DELETE FROM outbound_notices WHERE to_address IN (${sql.join(addresses)})`);
+  // v0.18.285 (contract.json#safety.rideCheck.details.privacy): the person's own words on a ride check go, on the check, on
+  // its case and in the case's feed; the reason and the case itself stay. An open safety case holds the erase back above.
+  const person = sql.ref(a.kind === "rider" ? "rider_id" : "driver_id");
+  await run("ride_checks_note", sql`UPDATE ride_checks SET note = NULL WHERE note IS NOT NULL AND side = ${a.kind} AND subject_id = ${a.id} AND trip_id IN (SELECT trip_id FROM trips WHERE ${person} = ${a.id})`);
+  const cases = sql`SELECT incident_id FROM incidents WHERE ${person} = ${a.id} AND kind = 'ride_check'`;
+  await run("incident_events_note", sql`UPDATE incident_events SET incident = incident #- '{rideCheck,note}' WHERE incident_id IN (${cases}) AND incident->'rideCheck'->>'by' = ${a.kind} AND incident->'rideCheck' ? 'note'`);
+  await run("incidents_note", sql`UPDATE incidents SET ride_check = ride_check - 'note' WHERE incident_id IN (${cases}) AND ride_check->>'by' = ${a.kind} AND ride_check ? 'note'`);
   const placeholder = `erased-${a.id}`;
   if (a.kind === "rider") {
     await run("rider_places", sql`DELETE FROM rider_places WHERE rider_id = ${a.id}`);

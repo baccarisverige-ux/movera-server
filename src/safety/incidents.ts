@@ -362,7 +362,11 @@ export async function listIncidents(ex: Executor, who: Principal, input: Inciden
 
 /** May this admin see this event? Zone admins with incidents.read first; everyone once it is escalated. */
 export function mayHear(who: Principal, incident: Record<string, unknown>): boolean {
-  if (typeof incident["escalatedAt"] === "string") return true;
+  return typeof incident["escalatedAt"] === "string" || mayRead(who, incident);
+}
+
+/** incidents.read, inside the admin's zones. */
+function mayRead(who: Principal, incident: Record<string, unknown>): boolean {
   if (!(who.perms ?? []).includes("incidents.read")) return false;
   if (who.zones.includes("*")) return true;
   return typeof incident["zoneId"] === "string" && who.zones.includes(incident["zoneId"]);
@@ -395,6 +399,14 @@ export async function openIncidentStart(ex: Executor) {
   return { newest, rows: found.rows };
 }
 
-export function eventOf(row: { sequence: string; event_id: string; kind: string; incident: unknown; occurred_at: Date }, now: Date) {
-  return { eventId: row.event_id, sequence: Number(row.sequence), kind: row.kind, incident: row.incident, occurredAt: row.occurred_at.toISOString(), serverTime: now.toISOString() };
+/** v0.18.285 (safety.rideCheck.details.privacy): who hears an escalated case without the right to read it gets no note. */
+function heardBy(who: Principal, incident: unknown): unknown {
+  const view = incident as Record<string, unknown>;
+  const rideCheck = view["rideCheck"] as Record<string, unknown> | undefined;
+  if (!rideCheck || rideCheck["note"] === undefined || mayRead(who, view)) return incident;
+  return { ...view, rideCheck: Object.fromEntries(Object.entries(rideCheck).filter(([k]) => k !== "note")) };
+}
+
+export function eventOf(row: { sequence: string; event_id: string; kind: string; incident: unknown; occurred_at: Date }, now: Date, who: Principal) {
+  return { eventId: row.event_id, sequence: Number(row.sequence), kind: row.kind, incident: heardBy(who, row.incident), occurredAt: row.occurred_at.toISOString(), serverTime: now.toISOString() };
 }

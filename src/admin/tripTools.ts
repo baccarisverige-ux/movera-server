@@ -3,6 +3,7 @@ import type { Principal } from "../auth/guard.js";
 import type { Executor, Trx } from "../db/db.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { newId } from "../ids.js";
+import { detailFields } from "../safety/rideCheckDetails.js";
 import { pushSupportAnswer } from "../support/answerPush.js";
 import { ticketView, TICKET_CATEGORIES } from "../support/tickets.js";
 import { audit } from "./audit.js";
@@ -135,6 +136,7 @@ export async function listRideChecks(ex: Executor, who: Principal, input: RideCh
     .select([
       "ride_checks.trip_id", "trips.zone_id", "ride_checks.side", "ride_checks.check_id", "ride_checks.origin", "ride_checks.trigger", "ride_checks.shown_at",
       "ride_checks.answer", "ride_checks.answered_at", "ride_checks.no_answer_at", "ride_checks.incident_id", "ride_checks.position", "ride_checks.created_at",
+      "ride_checks.reason_code", "ride_checks.details", "ride_checks.note",
     ]);
   const zones = zonesOf(who);
   if (zones) q = q.where("trips.zone_id", "in", zones.length ? zones : ["-"]);
@@ -168,6 +170,7 @@ export async function listRideChecks(ex: Executor, who: Principal, input: RideCh
       ...(iso(r.answered_at) ? { answeredAt: iso(r.answered_at)!.v } : {}),
       ...(iso(r.no_answer_at) ? { noAnswerAt: iso(r.no_answer_at)!.v } : {}),
       ...(r.incident_id ? { incidentId: r.incident_id } : {}),
+      ...detailFields(r),
       ...(r.position ? { position: r.position } : {}),
       // G7 live fix: what the server measured and the zone's answer time when it asked (kept with the position).
       ...measuredOf(r.position),

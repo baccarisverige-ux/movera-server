@@ -292,6 +292,11 @@ export interface RideChecksTable {
   created_at: Timestamp;
   /** v0.18.9: app = the app opened the card; server = the server asked (contract.json#onTrip.rideCheck). */
   origin: Generated<"app" | "server">;
+  /** v0.18.285 (migration 0242, contract.json#safety.rideCheck.details): the row tapped, the follow-up answers, own words. */
+  reason_code: ColumnType<string | null, string | null | undefined, string | null>;
+  details: ColumnType<unknown, string | null | undefined, string | null>;
+  /** Private free text: never logged; emptied when the account is erased. */
+  note: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 /** v0.18.9 (migration 0043): a priced route change of a trip (contract.json#onTrip.routeChange). */

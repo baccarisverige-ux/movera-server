@@ -13,6 +13,7 @@ import { openEventStream, wantsEventStream } from "../realtime/sse.js";
 import { listRideChecks } from "../admin/tripTools.js";
 import { appendIncidentEvent, adminIncident, adminIncidentCommand, adminIncidentLevel, eventOf, INCIDENT_EVENTS_CHANNEL, incidentEventsAfter, openIncidentStart, listIncidents, mayHear, raiseSos, SAFETY, type IncidentCommand } from "./incidents.js";
 import { reportRideCheck } from "./rideCheck.js";
+import { readDetails } from "./rideCheckDetails.js";
 import { deliverSosSms } from "./sosContactsSms.js";
 import type { SmsProvider } from "../sms/sms.js";
 import { TotalQuery } from "../admin/listTotal.js";
@@ -26,7 +27,8 @@ const ID = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const Position = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), accuracyM: z.number().min(0).optional(), at: z.string().datetime() });
 const SosBody = z.object({ at: z.string().datetime(), position: Position.optional() });
 const RC = (SAFETY as unknown as { rideCheck: { triggers: [string, ...string[]]; answers: [string, ...string[]] } }).rideCheck;
-const RideCheckBody = z.object({ checkId: ID, trigger: z.enum(RC.triggers), at: z.string().datetime(), answer: z.enum(["ok", "need_help"]).optional(), position: Position.optional() });
+// v0.18.285: details never refuse a report (I need help must arrive); readDetails keeps what is inside the limits.
+const RideCheckBody = z.object({ checkId: ID, trigger: z.enum(RC.triggers), at: z.string().datetime(), answer: z.enum(["ok", "need_help"]).optional(), position: Position.optional(), details: z.unknown().transform(readDetails).optional() });
 const CommandBody = z.object({ expectedVersion: z.number().int().min(1), note: z.string().max(1000).optional() });
 const many = <T extends z.ZodTypeAny>(item: T) => z.union([item, z.array(item)]).optional().transform((v) => (v === undefined ? undefined : Array.isArray(v) ? v : [v]));
 const Status = z.enum(["open", "investigating", "resolved", "dismissed"]);
@@ -119,7 +121,7 @@ export async function safetyRoutes(app: FastifyInstance, deps: SafetyDeps): Prom
       if (fromOpen) {
         const start = await openIncidentStart(deps.db);
         const serverTime = now();
-        const items = start.rows.filter((row) => mayHear(who, row.incident as Record<string, unknown>)).map((row) => eventOf(row, serverTime));
+        const items = start.rows.filter((row) => mayHear(who, row.incident as Record<string, unknown>)).map((row) => eventOf(row, serverTime, who));
         const lastSent = start.rows[start.rows.length - 1];
         return { items, nextCursor: start.newest > Number(lastSent?.sequence ?? 0) ? String(start.newest) : null };
       }
@@ -127,7 +129,7 @@ export async function safetyRoutes(app: FastifyInstance, deps: SafetyDeps): Prom
       const rows = await incidentEventsAfter(deps.db, after, query.limit + 1);
       const page = rows.slice(0, query.limit);
       const serverTime = now();
-      const items = page.filter((row) => mayHear(who, row.incident as Record<string, unknown>)).map((row) => eventOf(row, serverTime));
+      const items = page.filter((row) => mayHear(who, row.incident as Record<string, unknown>)).map((row) => eventOf(row, serverTime, who));
       const last = page[page.length - 1];
       return { items, nextCursor: rows.length > query.limit && last ? String(last.sequence) : null };
     }
@@ -151,7 +153,7 @@ export async function safetyRoutes(app: FastifyInstance, deps: SafetyDeps): Prom
           const serverTime = now();
           for (const row of rows) {
             if (stream.closed()) return;
-            if (mayHear(who, row.incident as Record<string, unknown>)) stream.send(Number(row.sequence), eventOf(row, serverTime));
+            if (mayHear(who, row.incident as Record<string, unknown>)) stream.send(Number(row.sequence), eventOf(row, serverTime, who));
             last = Number(row.sequence);
           }
           if (rows.length === 200) again = true;
@@ -173,7 +175,7 @@ export async function safetyRoutes(app: FastifyInstance, deps: SafetyDeps): Prom
         const serverTime = now();
         for (const row of start.rows) {
           if (stream.closed()) return reply;
-          if (mayHear(who, row.incident as Record<string, unknown>)) stream.send(Number(row.sequence), eventOf(row, serverTime));
+          if (mayHear(who, row.incident as Record<string, unknown>)) stream.send(Number(row.sequence), eventOf(row, serverTime, who));
         }
         last = start.newest;
       } catch (error) {

@@ -149,6 +149,18 @@ export async function zoneRoutes(app: FastifyInstance, deps: ZoneDeps): Promise<
     return { zones: rows.filter((r) => adminCoversZone(who, r.zone_id)).map(zoneView) };
   });
 
+  /**
+   * Contract 0.18.318 (contract.json#zones.ownNames; owner 2026-12-25 "Yes, only the names"): every signed-in admin, whatever the role, reads the id, the names and the
+   * country of the zones they work in (their zones, and their countries when the account names some), open and closed.
+   * No other field: the outline, the currency and the settings keep their permissions.
+   */
+  app.get(`${API_PREFIX}/admin/zones/names`, async (request) => {
+    const who = await authenticateAdmin(request, guard);
+    const { countries } = await deps.db.selectFrom("admins").select("countries").where("admin_id", "=", who.subjectId).executeTakeFirstOrThrow();
+    const rows = await deps.db.selectFrom("zones").select(["zone_id", "names", "country"]).orderBy("zone_id").execute();
+    return { zones: rows.filter((r) => adminCoversZone(who, r.zone_id) && (countries === null || countries.includes(r.country))).map((r) => ({ zoneId: r.zone_id, names: r.names, country: r.country })) };
+  });
+
   app.post(`${API_PREFIX}/admin/zones`, async (request, reply) => {
     const who = await authenticateAdmin(request, guard, "zones.edit");
     const body = parseBody(CreateBody, request.body);
