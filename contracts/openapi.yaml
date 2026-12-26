@@ -1,11 +1,11 @@
-# Movera API v0.18.331 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.332 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.331
+  version: 0.18.332
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.331 in this folder; this file must agree with them.
+    v0.18.332 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.331
+  version: 0.18.332
   source: contract.json
 paths:
   /auth/otp/request:
@@ -2851,8 +2851,9 @@ paths:
       description: 'v0.18.14: GET /notifications shows title and body in the account''s current language when the notice was
         stored with every language (data.texts, taken out of the answer): set_offline, signed_in_elsewhere, phone/email changed,
         rider trip moments. Rider trip moments (riderTripPush) are now also kept in the list (bell true). A refund sends the
-        rider a notice kind refund (bell + push). v0.18.83 (S2, owner ''Yes, 7 checks''): under overload it may answer 503
-        unavailable, reason server_busy, Retry-After 2 at once; the app keeps the last value (contract.json#fastDispatch.shedPolls).'
+        rider a notice kind refund (bell + push). v0.18.324: the rider trip moments are still stored, but no longer shown
+        in the rider''s list or counted (riderTripPush.note). v0.18.83 (S2, owner ''Yes, 7 checks''): under overload it may
+        answer 503 unavailable, reason server_busy, Retry-After 2 at once; the app keeps the last value (contract.json#fastDispatch.shedPolls).'
   /notifications/{notificationId}/read:
     post:
       operationId: markNotificationRead
@@ -10081,7 +10082,15 @@ paths:
         a security boundary: approval still needs documents.approve and is audited. A legal number (licence number, org number;
         a Swedish sole trader''s org number is his personal number, plate) is never in an error text or a log line. The audit
         (fleet.licence_number with source / documentId / reason, document.confirm with type / field) keeps the last 4 characters
-        only. Org numbers keep today''s visibility (admins see them; not widened, not narrowed).'
+        only. Org numbers keep today''s visibility (admins see them; not widened, not narrowed). v0.18.297 (A 2): an approval
+        of a paper that has a file (POST /admin/documents/{documentId}/review { decision: approved } of a document or a renewal,
+        and POST /admin/drivers/{driverId}/bank/review { decision: approved }) counts only for the file this admin opened
+        with GET /admin/documents/{documentId}/file, at its version now; the server keeps each opening in the audit (document.file),
+        so the review body carries nothing new. Never opened by this admin (an opening by another admin does not count, nor
+        one saved before the audit kept the version) = 409 conflict, reason not_opened; the driver sent a newer file after
+        the opening = 409 version_mismatch with the document as projection. In both cases nothing is approved and the admin
+        opens the file and approves again. Reject needs no opening. A paper with no file keeps its rule (reviewNeedsFile,
+        settings.adminCheck).'
       tags:
       - Admin · People
       x-actor:
@@ -13304,7 +13313,15 @@ paths:
         has no endpoint. POST /admin/drivers/{driverId}/bank/review { decision: approved | rejected, note? } (documents.approve)
         → Document: the review of the account''s bank details document (bank_statement: Kontobevis in Sweden, RIB in France),
         like POST /admin/documents/{documentId}/review (no expiry date: the type does not expire by default). No such document
-        uploaded: 404 not_found, reason bank_not_uploaded. Rejecting needs a note (400 invalid_request, reason note_required).'
+        uploaded: 404 not_found, reason bank_not_uploaded. Rejecting needs a note (400 invalid_request, reason note_required).
+        v0.18.297 (A 2): an approval of a paper that has a file (POST /admin/documents/{documentId}/review { decision: approved
+        } of a document or a renewal, and POST /admin/drivers/{driverId}/bank/review { decision: approved }) counts only for
+        the file this admin opened with GET /admin/documents/{documentId}/file, at its version now; the server keeps each
+        opening in the audit (document.file), so the review body carries nothing new. Never opened by this admin (an opening
+        by another admin does not count, nor one saved before the audit kept the version) = 409 conflict, reason not_opened;
+        the driver sent a newer file after the opening = 409 version_mismatch with the document as projection. In both cases
+        nothing is approved and the admin opens the file and approves again. Reject needs no opening. A paper with no file
+        keeps its rule (reviewNeedsFile, settings.adminCheck).'
       tags:
       - Admin · People
       x-actor:
@@ -25423,7 +25440,8 @@ paths:
         rows, audience from the token, bell rows only, hidden kinds as in the list) answers { total, important, byGroup {
         trips, money, account, messages }, ungrouped }: total = every unread row, byGroup = unread rows per group (0 when
         none), ungrouped = unread rows without a group. Replaces counting GET /notifications?unreadOnly=true (capped at 50)
-        for the bell badge and the tab badges.'
+        for the bell badge and the tab badges. v0.18.324: for a rider the hidden kinds are the moments of a ride, listed in
+        riderTripPush.note.'
       tags:
       - Notifications & messages
       x-actor:
@@ -60242,7 +60260,8 @@ components:
         rows, audience from the token, bell rows only, hidden kinds as in the list) answers { total, important, byGroup {
         trips, money, account, messages }, ungrouped }: total = every unread row, byGroup = unread rows per group (0 when
         none), ungrouped = unread rows without a group. Replaces counting GET /notifications?unreadOnly=true (capped at 50)
-        for the bell badge and the tab badges.'
+        for the bell badge and the tab badges. v0.18.324: for a rider the hidden kinds are the moments of a ride, listed in
+        riderTripPush.note.'
       required:
       - total
       - important
