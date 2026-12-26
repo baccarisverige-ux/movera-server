@@ -124,7 +124,7 @@ type SosIncident = { incident_id: string; zone_id: string | null; driver_id: str
  * rolled back, the case and the Movera alert stay, and the stored result is failed (sent 0).
  * `press` = the GPS of this driver press; the SMS position is press, then the car's fix, then the case's position
  * (never the rider's phone GPS first, supervisor S1). `pressedAt` = the time of this driver press: a place measured
- * more than 120 seconds before it says its age. Before0_18_NEXT (contract sosPlaceTime): the press's own GPS too, by its
+ * more than 120 seconds before it says its age. v0.18.334 (contract sosPlaceTime): the press's own GPS too, by its
  * own `at` (when the phone measured it); it is never taken as measured at the press.
  */
 export async function writeSosSms(

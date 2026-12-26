@@ -81,7 +81,7 @@ describe("the SOS SMS says how old a last known place is", () => {
     expect(await press({ position: own })).toBe(today("Position: https://maps.google.com/?q=59.333100,18.065100"));
   });
 
-  /** Before0_18_NEXT (contract sosPlaceTime): the press's own place is a place with a time like any other. */
+  /** v0.18.334 (contract sosPlaceTime): the press's own place is a place with a time like any other. */
   it.each([
     [600, `Last known position (10 min ago): ${LINK}`],
     [121, `Last known position (2 min ago): ${LINK}`],
