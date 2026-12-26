@@ -239,11 +239,14 @@ describe("Fable re-review 1 MUST: a booking sent again after it failed post-hold
   it("terms not accepted, then accepted: the trip's hold is really held at Stripe", async () => {
     await onAll();
     const pm = await savedCard();
-    const legal = await owner.post(`/admin/content/legal/publish`, { zoneIds: ["Z001"], title: "Terms", text: { sv: "Villkor", fr: "Conditions", en: "Terms" }, reaccept: true });
-    expect(legal.status, JSON.stringify(legal.body)).toBeLessThan(300);
+    // W1-20: publish refuses reaccept now (reaccept_retired), so the text is armed as an old row in the database.
+    await sim.database.db
+      .insertInto("content_items")
+      .values({ slot: "legal", zone_id: "Z001", version: 1, title: "Terms", text: JSON.stringify({ sv: "Villkor", fr: "Conditions", en: "Terms" }), image: null, expires_at: null, reaccept: true, versions: null, published_at: sim.clock.now, published_by: "test", restored_from: null })
+      .execute();
     const q = (await rider.quote({ categoryIds: ["economy"] })).body["quotes"][0].quoteId as string;
     expect((await rider.post("/trips", bookBody(q, pm))).body["reason"]).toBe("terms_not_accepted");
-    expect((await rider.post("/account/terms/accept", { contentVersion: legal.body["items"][0]["version"] })).status).toBe(204);
+    expect((await rider.post("/account/terms/accept", { contentVersion: 1 })).status).toBe(204);
     const again = await rider.post("/trips", bookBody(q, pm));
     expect(again.status, JSON.stringify(again.body)).toBe(201);
     expect(await heldAtStripe(again.body["tripId"] as string)()).toBe("requires_capture");

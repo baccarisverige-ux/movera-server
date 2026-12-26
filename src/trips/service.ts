@@ -262,7 +262,7 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   // v0.18.39 A2: a pause that ended lets the rider book before the hourly sweep clears it.
   if (riderBlocked(rider, now)) throw suspendedError(rider);
   // v0.10.0 §19 Legal: new terms published with reaccept must be accepted before booking.
-  if (!(await termsAccepted(trx, "rider", riderId, [quote.zone_id]))) throw new ApiError("conflict", "Accept the new terms first.", { reason: TERMS_REASON });
+  if (!(await termsAccepted(trx, "rider", riderId, [quote.zone_id], now))) throw new ApiError("conflict", "Accept the new terms first.", { reason: TERMS_REASON });
   // v0.18.81 B1.34 (owner Q94 "A) Yes", default 3): at most maxOpenPerRider booked rides that have not ended.
   if (body.kind === "scheduled") await checkOpenBookedCap(trx, riderId, quote.zone_id);
 

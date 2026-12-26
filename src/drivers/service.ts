@@ -406,7 +406,7 @@ export async function setAvailability(trx: Trx, driverId: string, body: { expect
     // v0.10.0 §19 Legal: new terms published with reaccept must be accepted before going online.
     const fix = await trx.selectFrom("driver_locations").select("zone_id").where("driver_id", "=", driverId).executeTakeFirst();
     const zones = [...row.zone_ids, ...(fix?.zone_id ? [fix.zone_id] : [])];
-    if (!(await termsAccepted(trx, "driver", driverId, zones))) throw await refuse("Accept the new terms first.", TERMS_REASON);
+    if (!(await termsAccepted(trx, "driver", driverId, zones, now))) throw await refuse("Accept the new terms first.", TERMS_REASON);
     // v0.18.4 (decision 2, G3-R5): a fresh position, last, so the reason card shows the first thing to fix. Outside
     // his zones he still goes online (G3-R2); the answer says outsideArea.
     if (!(await hasFreshPosition(trx, driverId, now))) throw await refuse("Turn on location to go online.", DRIVER_HOME.locationRequired.reason);
