@@ -186,7 +186,9 @@ describe("R6: a bell notice for every approval and rejection, with the reason, i
   it("France (fr): the RIB rejected, then a car approved and a car rejected go to the fleet owner", async () => {
     const doc = await upload("frOwner", { type: "bank_statement" });
     expect((await review(doc, { decision: "rejected", note: "IBAN illisible" })).statusCode).toBe(200);
-    expect(await noticeOf("frOwner", "document_rejected")).toMatchObject({ kind: "document_rejected", title: "RIB de la société : refusé", body: "Motif : IBAN illisible. Envoyez-en un nouveau." });
+    expect(await noticeOf("frOwner", "document_rejected")).toMatchObject({ kind: "document_rejected", title: "RIB de la société : refusé", body: "Envoyez-en un nouveau." });
+    // v0.18.332 (driverBankDetails.review.driverView): for the bank statement the reason stays with staff.
+    expect(JSON.stringify(await notices("frOwner"))).not.toContain("IBAN illisible");
     const added = await call(app, "POST", "/driver/vehicles", H.frOwner!, car({ year: 2020, plate: "AB-200-FR", categoryIds: ["economy"] }));
     expect((await call(app, "POST", `/admin/vehicles/${added.json().vehicleId}/review`, sup.headers, { expectedVersion: 1, decision: "approved", categoryIds: ["economy"] })).statusCode).toBe(200);
     // v0.18.5: the R2 test now approves a French car too, so the notice is found by its car.

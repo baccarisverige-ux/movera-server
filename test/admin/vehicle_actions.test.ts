@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { newId } from "../../src/ids.js";
+import { bankApproved } from "../bank/bankReviewHelp.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { approveVehicleDocuments, insertDriver } from "../support/seed.js";
@@ -107,10 +108,17 @@ for (const c of COUNTRIES) {
       const bankDoc = newId("doc");
       await database.db.insertInto("documents").values({ document_id: bankDoc, driver_id: w.ownerId, owner_kind: "driver", owner_id: w.ownerId, type: "bank_statement", status: "in_review", file_name: "rib.pdf", media_type: "application/pdf", file_size: 3, uploaded_at: clock.now, created_at: clock.now, updated_at: clock.now }).execute();
       await database.db.insertInto("document_files").values({ document_id: bankDoc, key_id: "k-test", iv: Buffer.alloc(12), tag: Buffer.alloc(16), ciphertext: Buffer.from("rib") }).execute();
-      const noNote = await call(app, "POST", `/admin/drivers/${w.ownerId}/bank/review`, admin.headers, { decision: "rejected" });
+      const url = `/admin/drivers/${w.ownerId}/bank/review`;
+      const noNote = await call(app, "POST", url, admin.headers, { decision: "rejected" });
       expect(noNote.json()).toMatchObject({ reason: "note_required" });
-      const ok = await call(app, "POST", `/admin/drivers/${w.ownerId}/bank/review`, admin.headers, { decision: "approved" });
-      expect(ok.json()).toMatchObject({ type: "bank_statement", status: "approved" });
+      // v0.18.332 (driverBankDetails.review.step2): the document alone is not the bank; it is decided with the typed details.
+      const alone = await call(app, "POST", url, admin.headers, { decision: "approved" });
+      expect(alone.json()).toMatchObject({ code: "conflict", reason: "bank_details_missing" });
+      const { bankId, documentId } = await bankApproved(database.db, w.ownerId, clock.now);
+      await database.db.deleteFrom("driver_bank_reviews").where("driver_id", "=", w.ownerId).execute();
+      const { version } = await database.db.selectFrom("documents").select("version").where("document_id", "=", documentId).executeTakeFirstOrThrow();
+      const ok = await call(app, "POST", url, admin.headers, { decision: "approved", documentId, documentVersion: version, bankId });
+      expect(ok.json()).toMatchObject({ type: "bank_statement", status: "approved", bankReview: { state: "approved" } });
     });
 
     it("an admin of another country's zone gets 403 on every one of them, whatever the body", async () => {

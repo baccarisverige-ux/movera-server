@@ -104,7 +104,7 @@ beforeEach(async () => {
   fake.reset();
   setCardStripe(fake.api);
   setBankKeys(keys);
-  for (const t of ["driver_bank_details", "driver_bank_details_history", "driver_contact_changes", "bank_change_notices", "driver_bank_holds", "card_alerts", "outbound_notices", "driver_payout_accounts", "admin_sign_in_failures", "notifications"] as const) await db().deleteFrom(t as "driver_bank_details").execute();
+  for (const t of ["driver_bank_reviews", "driver_bank_details", "driver_bank_details_history", "driver_contact_changes", "bank_change_notices", "driver_bank_holds", "card_alerts", "outbound_notices", "driver_payout_accounts", "admin_sign_in_failures", "notifications"] as const) await db().deleteFrom(t as "driver_bank_details").execute();
   await db().updateTable("payouts").set({ status: "paid", paid_at: sim.clock.now, paid_by: "test" }).where("status", "in", ["pending", "pending_approval"]).execute();
   await db().updateTable("drivers").set({ first_name: "Anna Maria", last_name: "Svensson", zone_ids: ["Z001"], fleet_id: fleetId, phone: TEST_PHONES[0]!, payout_hold_at: null, payout_hold_reason: null, payout_hold_by: null }).where("driver_id", "=", boss.id).execute();
   await db().updateTable("drivers").set({ first_name: "Erik", last_name: "Lind", zone_ids: ["Z001"], fleet_id: fleetId }).where("driver_id", "=", member.id).execute();
@@ -134,10 +134,10 @@ async function refused(run: () => Promise<{ status: number; body: Json }>, statu
 
 describe("the driver's save and read", () => {
   it("none, then saved: masked back, encrypted in the row, no digit anywhere else", async () => {
-    expect((await boss.get(PATH)).body).toEqual({ status: "none" });
+    expect((await boss.get(PATH)).body).toEqual({ status: "none", state: "none", waitingPayouts: [{ amountMinor: 0, currency: "SEK" }] });
     const saved = await boss.put(PATH, se());
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
-    const masked = { status: "saved", kind: "se", country: "SE", last4: "2648", bankName: "SEB", changedAt: sim.clock.now.toISOString() };
+    const masked = { status: "saved", state: "in_review", waitingPayouts: [{ amountMinor: 0, currency: "SEK" }], kind: "se", country: "SE", last4: "2648", bankName: "SEB", changedAt: sim.clock.now.toISOString() };
     expect(saved.body).toEqual(masked);
     expect((await boss.get(PATH)).body).toEqual(masked);
     const { now, history } = await rows();
@@ -339,7 +339,7 @@ describe("a phone or e-mail changed in the last 72 hours", () => {
 
 describe("the admin", () => {
   it("reads the masked fields only, with finance.read and inside the zones", async () => {
-    expect((await finance.get(adminPath(boss.id))).body).toEqual({ status: "none", history: [], notices: [] });
+    expect((await finance.get(adminPath(boss.id))).body).toEqual({ status: "none", state: "none", history: [], notices: [] });
     await boss.put(PATH, se());
     const res = await finance.get(adminPath(boss.id));
     expect(res.body).toMatchObject({ status: "saved", kind: "se", country: "SE", last4: "2648", bankName: "SEB", nameDiffers: false });
@@ -411,7 +411,8 @@ describe("one way only: a typed zone sends no Stripe transfer", () => {
     const second = await pendingPayout(2000);
     await cardJobRun(db(), sim.clock.now);
     expect(fake.ops("transfer")).toEqual([]);
-    expect((await boss.get("/driver/payout-account")).body["nextPayoutAt"]).toBeNull();
+    // v0.18.332 (driverBankDetails.approvedBank.payoutDay): paid by hand, the weekly day is shown.
+    expect((await boss.get("/driver/payout-account")).body["nextPayoutAt"]).toEqual(expect.any(String));
     const paid = await owner.post(`/admin/payouts/${id}/paid`, {});
     expect(paid.status, JSON.stringify(paid.body)).toBe(200);
     await mode("stripe", true);

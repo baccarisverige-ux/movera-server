@@ -527,14 +527,15 @@ describe("a zone whose drivers type their bank, the switch on: as a zone that is
   }
   const paidByHand = (id: string, reason?: string) => owner.post(`/admin/payouts/${id}/paid`, reason ? { reason } : {});
 
-  it("heldBalance is the waiting sum, no day is shown and nothing is sent", async () => {
+  it("heldBalance is the waiting sum, the weekly day is shown (0.18.332: paid by hand) and nothing is sent", async () => {
     await typed("Z001");
     await payout(a, 5000);
     await payout(a, 700, null);
     const view = await driverPayoutAccount(db(), a.id, sim.clock.now);
-    expect([view.heldBalance.amountMinor, view.nextPayoutAt]).toEqual([5700, null]);
+    expect([view.heldBalance.amountMinor, view.nextPayoutAt]).toEqual([5700, ((await driverPayouts(db(), a.id, { limit: 5 }, sim.clock.now)) as Record<string, unknown>)["nextPayoutAt"]]);
+    expect(view.nextPayoutAt).toEqual(expect.any(String));
     const items = (await driverPayouts(db(), a.id, { limit: 5 }, sim.clock.now)).items as Array<Record<string, unknown>>;
-    expect(items.filter((i) => i["status"] === "pending").map((i) => "payoutDueLocal" in i)).toEqual([false, false]);
+    expect(items.filter((i) => i["status"] === "pending").map((i) => "payoutDueLocal" in i)).toEqual([true, true]);
     expect(await transferRun(db(), sim.clock.now)).toBe(0);
   });
   it("a payout without a zone: the driver's zone now is typed: by hand, once", async () => {

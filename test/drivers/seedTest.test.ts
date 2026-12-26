@@ -1,6 +1,9 @@
+import { randomBytes } from "node:crypto";
 import { TEST_CODE } from "../../src/auth/service.js";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { DocumentKey } from "../../src/documents/files.js";
+import { bankKeysFrom, setBankKeys } from "../../src/drivers/bankDetailsStore.js";
 import { DEFAULT_TEST_ACCOUNTS, TEST_FLEET_CODE, seedTestAccounts } from "../../src/drivers/seedTest.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
@@ -15,9 +18,12 @@ const clock = { now: new Date("2026-10-26T08:00:00Z") };
 beforeAll(async () => {
   database = await freshDatabase();
   app = await testWorld(database.db, database.url, clock);
-  await database.db.transaction().execute((trx) => seedTestAccounts(trx, DEFAULT_TEST_ACCOUNTS, clock.now));
+  // As on staging: with its keys, the company's owner has a typed bank approved with the statement (v0.18.332).
+  setBankKeys(bankKeysFrom({ BANK_DETAILS_KEYS: randomBytes(32).toString("base64"), BANK_DETAILS_HASH_KEY: randomBytes(32).toString("base64") }));
+  const documentKey = { keyId: "k-test", key: randomBytes(32) } as unknown as DocumentKey;
+  await database.db.transaction().execute((trx) => seedTestAccounts(trx, DEFAULT_TEST_ACCOUNTS, clock.now, documentKey));
   // Running it again changes nothing but the versions.
-  await database.db.transaction().execute((trx) => seedTestAccounts(trx, DEFAULT_TEST_ACCOUNTS, clock.now));
+  await database.db.transaction().execute((trx) => seedTestAccounts(trx, DEFAULT_TEST_ACCOUNTS, clock.now, documentKey));
 });
 afterAll(async () => {
   await app.close();

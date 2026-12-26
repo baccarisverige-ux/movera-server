@@ -417,8 +417,9 @@ describe("item 7: Start my own company", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ accountType: "fleet", accountStatus: "on_hold", payoutTo: "self", fleet: { name: "Berg Taxi AB", role: "owner", status: "pending" }, requiredFleetDocuments: ["company_registration", "taxi_traffic_permit", "tax_settings", "bank_statement"] });
     expect(res.json().documents.filter((d: { status: string }) => d.status === "approved").map((d: { type: string }) => d.type).sort()).toEqual(["driving_license", "info_session", "profile_photo", "taxi_driver_license", "terms"]);
+    // v0.18.332 (driverBankDetails.review.driverView): a missing bank statement stops nobody from going online, so it comes last.
     const lines = (await reminders("seConvert")).items.filter((i: { kind: string }) => i.kind === "document_needed");
-    expect(lines.map((i: { scope: string; documentType: string }) => `${i.scope}:${i.documentType}`)).toEqual(["fleet:bank_statement", "fleet:company_registration", "fleet:tax_settings", "fleet:taxi_traffic_permit"]);
+    expect(lines.map((i: { scope: string; documentType: string }) => `${i.scope}:${i.documentType}`)).toEqual(["fleet:company_registration", "fleet:tax_settings", "fleet:taxi_traffic_permit", "fleet:bank_statement"]);
     // Like a new fleet: the admin approves the company and activates on its documents.
     const fleetId = res.json().fleet.fleetId;
     expect((await call(app, "GET", "/admin/fleets?status=pending", sup.headers)).json().items).toContainEqual(expect.objectContaining({ fleetId, name: "Berg Taxi AB" }));

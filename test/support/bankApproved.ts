@@ -5,6 +5,6 @@ import { sql } from "kysely";
  * (src/drivers/bankApproved.ts). Use: vi.mock("../../src/drivers/bankApproved.js", () => import("../support/bankApproved.js")).
  * What happens without it: test/payments/bank_approved_gate.test.ts.
  */
-export const bankApprovedSql = () => sql<boolean>`true`;
 export const bankStopSql = () => sql<boolean>`false`;
 export const isBankStopped = async () => false;
+export const isBankApproved = async () => true;

@@ -10,8 +10,8 @@ import { cardFake } from "./cardFake.js";
 
 /**
  * Money leaves to a driver only while his bank is approved (src/drivers/bankApproved.ts). Here nobody's bank is: the payout
- * waits as it is. A payout of 0 or less, money paid to a company outside Movera, and a transfer Stripe has already made are
- * not stopped. All against a fake Stripe.
+ * waits as it is, also a company's (its owner's bank counts). A payout of 0 or less and a transfer Stripe has already made are
+ * not stopped. With an approved bank: bank_approved_doors.test.ts. All against a fake Stripe.
  */
 const fake = cardFake();
 const atStripe = new Map<string, string>();
@@ -73,11 +73,12 @@ describe("Mark as paid", () => {
     expect((await owner.post(`/admin/payouts/${id}/paid`, {})).status).toBe(200);
     expect((await row(id)).status).toBe("paid");
   });
-  it("a company's payout is closed as paid outside to the company, as before", async () => {
+  it("a company's payout: refused, too, while the bank of the company's owner is not approved", async () => {
     const id = await payout(7000, { source: "weekly", payee_fleet_id: fleetId, payee_split: true });
+    const before = await row(id);
     const res = await owner.post(`/admin/payouts/${id}/paid`, { reason: "Paid the company by bank transfer" });
-    expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect([(await row(id)).status, await paidRows(id)]).toEqual(["paid", 1]);
+    expect([res.status, res.body["reason"]], JSON.stringify(res.body)).toEqual([409, "bank_not_approved"]);
+    expect([await row(id), await paidRows(id)]).toEqual([before, 0]);
   });
 });
 
