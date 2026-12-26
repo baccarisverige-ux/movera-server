@@ -18,7 +18,7 @@ import { rulesOf, waitingOf, bookedNoShowFee, raisedMinor } from "./settings.js"
 import { noticeTexts } from "../../notifications/noticeTexts.js";
 import { notify } from "../../notifications/service.js";
 import { contract } from "../../contract/contract.js";
-import { releaseDriver, credit, chargeRiderFee, feeSplit, feeColumns, spendWallet, priceWithDebt, settleDebt, cashPart } from "./money.js";
+import { releaseDriver, credit, chargeRiderFee, feeSplit, feeColumns, FREE_END_COLUMNS, spendWallet, priceWithDebt, settleDebt, cashPart } from "./money.js";
 import { newPin } from "./steps.js";
 import { creditTrip, earlyEndPrice, keptChange, withDiscount, type FrozenMoney } from "./finish.js";
 import { noticeLanguage, tripZoneId } from "../../notifications/noticeLanguage.js";
@@ -61,7 +61,7 @@ export async function markNoShow(trx: Trx, trip: TripRow, actor: "driver" | "adm
     actor,
     now,
     // S5 J6 (owner 2026-11-13): an end without a paid ride follows only the cancel-fee rules; the admin's change is dropped.
-    set: { cancellation: JSON.stringify(cancellation), ended_by_command: "no_show", ended_at: now, search_step: null, driver_adjustments_minor: 0, ...(fee ? feeColumns(fee, share) : {}) },
+    set: { cancellation: JSON.stringify(cancellation), ended_by_command: "no_show", ended_at: now, search_step: null, driver_adjustments_minor: 0, ...(fee ? feeColumns(fee, share) : FREE_END_COLUMNS) },
   });
   if (fee && trip.driver_id) {
     await chargeRiderFee(trx, ended, "no_show", fee, now);
