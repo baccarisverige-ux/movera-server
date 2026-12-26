@@ -186,6 +186,19 @@ describe("the decision on both", () => {
     expect(both.find((r) => r.status === 409)!.body["reason"]).toBe("bank_already_decided");
     expect(await decided()).toHaveLength(1);
   });
+  it("the notices of a rejected and an approved bank are under Money and important", async () => {
+    await save();
+    await clearStatement();
+    const groups = async () => db().selectFrom("notifications").select(["kind", "notice_group", "important"]).where("subject_id", "=", boss.id).where("kind", "in", ["bank_approved", "bank_refused"]).orderBy("kind").execute();
+    expect((await decide(staff, boss.id, "rejected", NOTE)).status).toBe(200);
+    expect(await groups()).toEqual([{ kind: "bank_refused", notice_group: "money", important: true }]);
+    await save(se("7312655"));
+    expect((await decide(staff, boss.id, "approved")).status).toBe(200);
+    expect(await groups()).toEqual([
+      { kind: "bank_approved", notice_group: "money", important: true },
+      { kind: "bank_refused", notice_group: "money", important: true },
+    ]);
+  });
   it("rejected: it needs a reason, staff see it, the driver never does; saved again unchanged it stays refused", async () => {
     await save();
     await clearStatement();
