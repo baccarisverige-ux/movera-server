@@ -1,11 +1,11 @@
-# Movera API v0.18.328 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.330 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.328
+  version: 0.18.330
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.328 in this folder; this file must agree with them.
+    v0.18.330 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.328
+  version: 0.18.330
   source: contract.json
 paths:
   /auth/otp/request:
@@ -12433,15 +12433,20 @@ paths:
         preview field. v0.18.99 (BQ-M25b; M25 supervisor F1/F2, Rules audits/impact/m25-card-cash-supervisor.md; Rule 21:
         the wording before is kept as *Before0_18_99): on a trip not paid in the car cashCollected is not compared: 0 (its
         cashDue) or an older app''s total − wallet part is taken, never 409 price_changed, and the trip books 0 cash; more
-        than total − wallet part stays 400 cash_above_fare. The app sends POST /trips/{tripId}/complete { expectedVersion,
-        previewId, cashCollected = the cashDue it showed } on a cash trip. On 409 price_changed it shows the sheet again with
-        error.preview (never resends the old amount). After completing the app shows the fare of the returned TripProjection.
-        An older server without the preview (404) leaves the app on the old flow (complete without cashCollected). v0.18.99:
-        On a trip whose paymentMethod is not cash (card, apple_pay, wallet): CompletePreview.cashDue = 0, TripFinish.cashToCollect
-        = 0 (driver, rider and admin views; complete, the rider''s end_early, the driver''s end with the rider on board) and
-        TripProjection.cashToCollect = 0 (where it is sent), in the trip''s currency. On a cash trip they are unchanged: fare
-        − walletApplied (cashDue: total − the wallet part; finish.cashToCollect: fare − walletApplied). Offer.cashToCollect
-        already said 0 for any other payment method (priceDisplay.offer.cashToCollect).'
+        than total − wallet part stays 400 cash_above_fare. v0.18.330 (R13; Rule 21: the wording before is kept as frozenBefore0_18_330):
+        a preview frozen before a later change of the ride (its route or stops, category, payment method, booked fare, an
+        admin''s change of the driver''s pay, surge, extras or quote), sent as previewId, is not used any more, on every ride,
+        also one not paid in the car: 409 conflict, reason price_changed, with a fresh preview in the error''s preview field,
+        and the trip is not completed. Without such a change everything above stays, and a complete without previewId is unchanged.
+        The app sends POST /trips/{tripId}/complete { expectedVersion, previewId, cashCollected = the cashDue it showed }
+        on a cash trip. On 409 price_changed it shows the sheet again with error.preview (never resends the old amount). After
+        completing the app shows the fare of the returned TripProjection. An older server without the preview (404) leaves
+        the app on the old flow (complete without cashCollected). v0.18.99: On a trip whose paymentMethod is not cash (card,
+        apple_pay, wallet): CompletePreview.cashDue = 0, TripFinish.cashToCollect = 0 (driver, rider and admin views; complete,
+        the rider''s end_early, the driver''s end with the rider on board) and TripProjection.cashToCollect = 0 (where it
+        is sent), in the trip''s currency. On a cash trip they are unchanged: fare − walletApplied (cashDue: total − the wallet
+        part; finish.cashToCollect: fare − walletApplied). Offer.cashToCollect already said 0 for any other payment method
+        (priceDisplay.offer.cashToCollect).'
       tags:
       - Driver · Trip
       x-actor:
@@ -46208,6 +46213,11 @@ components:
               Rules audits/impact/m25-card-cash-supervisor.md; Rule 21: the wording before is kept as *Before0_18_99): on
               a trip not paid in the car cashCollected is not compared: 0 (its cashDue) or an older app''s total − wallet
               part is taken, never 409 price_changed, and the trip books 0 cash; more than total − wallet part stays 400 cash_above_fare.
+              v0.18.330 (R13; Rule 21: the wording before is kept as frozenBefore0_18_330): a preview frozen before a later
+              change of the ride (its route or stops, category, payment method, booked fare, an admin''s change of the driver''s
+              pay, surge, extras or quote), sent as previewId, is not used any more, on every ride, also one not paid in the
+              car: 409 conflict, reason price_changed, with a fresh preview in the error''s preview field, and the trip is
+              not completed. Without such a change everything above stays, and a complete without previewId is unchanged.
               previewId missing, unknown or expired: complete prices the trip as now. If the app sent previewId with cashCollected
               and that no longer equals the cash part of the new price: 409 conflict, reason price_changed, with a fresh preview
               (error.preview); the trip is not completed and the driver is never trapped by a 400. Without previewId (older
