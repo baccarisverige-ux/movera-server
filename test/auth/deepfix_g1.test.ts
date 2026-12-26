@@ -158,7 +158,8 @@ describe("G1-B2: terms and privacy per country (SE and FR), sv/fr/en, from the a
     expect(publish.statusCode, publish.body).toBe(200);
     expect(publish.json()).toMatchObject({ country: "SE", version: 1, source: "admin", reaccept: true, company: { companyName: "Movera Sverige AB" } });
     const read = (await app.inject({ method: "GET", url: "/api/v1/legal/SE" })).json();
-    expect(read).toMatchObject({ version: 1, source: "admin", reaccept: true });
+    // Owner's order of 26 Dec 2026 ("Remove this block anywhere."): the public read never tells the apps to ask again.
+    expect(read).toMatchObject({ version: 1, source: "admin", reaccept: false, reacceptFrom: null });
     // v0.18.14 (g1-g3 M3): the public read carries the company / support details for "Need help?" (fail-before: absent).
     expect(read.company).toEqual({ companyName: "Movera Sverige AB", supportPhone: "+46812345678" });
     expect(read.terms.text.sv).toContain("Movera drivs av Movera Sverige AB.");
@@ -203,7 +204,7 @@ describe("G1-B2: terms and privacy per country (SE and FR), sv/fr/en, from the a
     const v3 = await call(app, "POST", "/admin/legal/FR/publish", sup.headers, { ...texts, reaccept: false });
     expect(v3.json().version).toBe(required + 1);
     const read = (await app.inject({ method: "GET", url: "/api/v1/legal/FR" })).json();
-    expect(read).toMatchObject({ version: required + 1, reaccept: false, reacceptFrom: required });
+    expect(read).toMatchObject({ version: required + 1, reaccept: false, reacceptFrom: null });
     const { termsAccepted } = await import("../../src/content/routes.js");
     const rider = await signIn(app, TEST_PHONES[2]!, "rider");
     const riderId = (await database.db.selectFrom("riders").select("rider_id").where("phone", "=", TEST_PHONES[2]!).executeTakeFirstOrThrow()).rider_id;

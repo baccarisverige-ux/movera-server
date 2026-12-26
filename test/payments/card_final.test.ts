@@ -236,17 +236,18 @@ describe("Fable re-review 1 MUST: a booking sent again after it failed post-hold
     expect(yes.status, JSON.stringify(yes.body)).toBe(201);
     expect(await heldAtStripe(yes.body["tripId"] as string)()).toBe("requires_capture");
   });
-  it("terms not accepted, then accepted: the trip's hold is really held at Stripe", async () => {
+  // Turned round on the owner's order of 26 Dec 2026 ("Remove this block anywhere. Don't block fucking anything."): the
+  // booking is no longer refused for terms, so the first one succeeds, with its hold really held.
+  it("terms not accepted: the ride is booked and its hold is really held at Stripe", async () => {
     await onAll();
     const pm = await savedCard();
     const legal = await owner.post(`/admin/content/legal/publish`, { zoneIds: ["Z001"], title: "Terms", text: { sv: "Villkor", fr: "Conditions", en: "Terms" }, reaccept: true });
     expect(legal.status, JSON.stringify(legal.body)).toBeLessThan(300);
     const q = (await rider.quote({ categoryIds: ["economy"] })).body["quotes"][0].quoteId as string;
-    expect((await rider.post("/trips", bookBody(q, pm))).body["reason"]).toBe("terms_not_accepted");
+    const booked = await rider.post("/trips", bookBody(q, pm));
+    expect(booked.status, JSON.stringify(booked.body)).toBe(201);
+    expect(await heldAtStripe(booked.body["tripId"] as string)()).toBe("requires_capture");
     expect((await rider.post("/account/terms/accept", { contentVersion: legal.body["items"][0]["version"] })).status).toBe(204);
-    const again = await rider.post("/trips", bookBody(q, pm));
-    expect(again.status, JSON.stringify(again.body)).toBe(201);
-    expect(await heldAtStripe(again.body["tripId"] as string)()).toBe("requires_capture");
   });
 });
 

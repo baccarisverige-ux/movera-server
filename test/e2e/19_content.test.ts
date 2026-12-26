@@ -93,18 +93,20 @@ describe("app reads", () => {
 });
 
 describe("legal re-accept", () => {
-  it("blocks booking and going online until accepted", async () => {
+  // Turned round on the owner's order of 26 Dec 2026 ("Remove this block anywhere. Don't block fucking anything."): the
+  // same steps, but booking and going online are no longer refused; accepting is still stored.
+  it("never blocks booking or going online; accepting is still stored", async () => {
     const legal = await publish(owner, "legal", { title: "Terms", reaccept: true });
     const version = legal.body["items"][0]["version"] as number;
     const quotes = await rider.quote({ categoryIds: ["economy"] });
     const quote = quotes.body["quotes"][0];
     const book = await rider.post("/trips", { quoteId: quote.quoteId, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: "cash" });
-    expect(book.status).toBe(409);
-    expect(book.body["reason"]).toBe("terms_not_accepted");
+    expect(book.status, JSON.stringify(book.body)).toBe(201);
     const profile = (await driver.get("/driver/profile")).body;
     const online = await driver.post("/driver/availability", { expectedVersion: profile["version"], onlineStatus: "online", location: driver.fix(PLACES.nearSergels) });
-    expect(online.status).toBe(409);
-    expect(online.body["reason"]).toBe("terms_not_accepted");
+    expect(online.status, JSON.stringify(online.body)).toBe(200);
+    expect(online.body["onlineStatus"]).toBe("online");
+    expect((await rider.command(book.body["tripId"], "cancel", { reasonCode: "plans_changed" })).status).toBe(200);
 
     expect((await rider.post("/account/terms/accept", { contentVersion: version + 5 })).status).toBe(409);
     expect((await rider.post("/account/terms/accept", { contentVersion: version })).status).toBe(204);
