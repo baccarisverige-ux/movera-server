@@ -104,9 +104,14 @@ const text = (value: unknown): string | null => (typeof value === "string" && va
 const tripIdOf = (row: ApprovalRow, refund: { trip_id: string } | undefined): string | null =>
   refundIdOf(row) ? (refund?.trip_id ?? null) : [...RIDER_RIDES, ...DRIVER_RIDES, "rider.fee_stripe_refund"].includes(row.action) ? text((row.payload as { tripId?: unknown } | null)?.tripId) : null;
 
+/** A bonus given while the trip was cancelled or reassigned is for the driver who lost it (adminApproval.partB.bonusInside), whoever has it now. */
+const lostDriverOf = (row: ApprovalRow): string | null => (row.action === "money.driver_bonus" ? text((row.payload as { lostDriverId?: unknown } | null)?.lostDriverId) : null);
+
 function personOf(row: ApprovalRow, ride: { rider_id: string; driver_id: string | null } | undefined): Person | null {
   if (row.action === "money.wallet_credit") return { type: "rider", id: row.target_id };
   if (DRIVER_ONLY.includes(row.action)) return { type: "driver", id: row.target_id };
+  const lostDriver = lostDriverOf(row);
+  if (lostDriver) return { type: "driver", id: lostDriver };
   if (!ride) return null;
   if (DRIVER_RIDES.includes(row.action)) return ride.driver_id ? { type: "driver", id: ride.driver_id } : null;
   return { type: "rider", id: ride.rider_id };
@@ -345,9 +350,11 @@ const EARLIER = 20;
 async function earlierOf(ex: Executor, who: Principal, row: ApprovalRow, person: Person | null, now: Date) {
   if (!person) return { items: [], more: false };
   const trips = (actions: string[], column: "rider_id" | "driver_id") => sql`(q.action = ANY(${actions}::text[]) AND q.payload->>'tripId' IN (SELECT trip_id FROM trips WHERE ${sql.ref(column)} = ${person.id}))`;
+  // The same rule as lostDriverOf.
+  const forLostDriver = sql`(q.action = 'money.driver_bonus' AND COALESCE(q.payload->>'lostDriverId', '') <> '')`;
   const about = person.type === "rider"
     ? sql`((q.action = 'money.wallet_credit' AND q.target_id = ${person.id}) OR ${trips([...RIDER_RIDES, "rider.fee_stripe_refund"], "rider_id")} OR (q.action = 'refund.paid' AND q.target_id IN (SELECT refund_id FROM refunds WHERE rider_id = ${person.id})))`
-    : sql`((q.action = ANY(${DRIVER_ONLY}::text[]) AND q.target_id = ${person.id}) OR ${trips(DRIVER_RIDES, "driver_id")})`;
+    : sql`((q.action = ANY(${DRIVER_ONLY}::text[]) AND q.target_id = ${person.id}) OR (${trips(DRIVER_RIDES, "driver_id")} AND NOT ${forLostDriver}) OR (${forLostDriver} AND q.payload->>'lostDriverId' = ${person.id}))`;
   const { rows } = await sql<ApprovalRow>`
     SELECT q.* FROM ${RECORDS}
      WHERE ${about} AND (q.requested_at, q.approval_id) < (${row.requested_at}, ${row.approval_id}) AND ((${inZones(who)} AND ${mayDecide(who)}) OR ${asked(who)})
