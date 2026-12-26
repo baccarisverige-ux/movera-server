@@ -1,0 +1,80 @@
+name: Route server proof (memory)
+
+# Builds one OSRM map package (Ile-de-France, Stockholm county, Tunis + Ariana + Ben Arous) and measures its memory.
+# Only on this one branch, or by hand. It changes nothing: no commit, no deploy, no secret, no file kept.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/osrm-turns-proof"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: osrm-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proof:
+    name: Build and measure
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      WORK: /mnt/osrm
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tools
+        run: |
+          sudo mkdir -p "$WORK"; sudo chown "$USER" "$WORK"
+          sudo apt-get update -q; sudo apt-get install -y -q osmium-tool python3-shapely
+          osmium --version | head -n 1; nproc; free -m; df -h "$WORK" /
+      - name: Download the extracts (Geofabrik, HTTPS)
+        run: osrm/fetch.sh "$WORK/osm" 2>&1 | tee "$WORK/fetch.log"
+      - name: Cut the areas and merge them
+        run: |
+          osrm/cut.sh "$WORK/osm" "$WORK/cut" 2>&1 | grep --line-buffered -v '%' | tee "$WORK/cut.log"
+          rm -r "$WORK/osm"
+      - name: Prepare and measure, OSRM v5.25.0
+        run: |
+          {
+            osrm/prepare.sh osrm/osrm-backend:v5.25.0 "$WORK/cut/region.osm.pbf" "$WORK/old/data"
+            docker build -q --build-arg OSRM_IMAGE=osrm/osrm-backend:v5.25.0 --build-context "data=$WORK/old/data" -t proof-old osrm
+            echo "image: $(( $(docker image inspect -f '{{.Size}}' proof-old) / 1048576 )) MB"
+            SHOW=1 osrm/test/run.sh proof-old "$WORK" "v5.25.0, no limit"
+            osrm/test/run.sh proof-old "$WORK" "v5.25.0, in 2 GB without swap" --memory 2g --memory-swap 2g
+          } 2>&1 | tee "$WORK/old.log"
+      - name: Prepare and measure, the newer OSRM image
+        id: newer
+        continue-on-error: true
+        env:
+          NEWER: ghcr.io/project-osrm/osrm-backend:v26.11.0-debian
+        run: |
+          {
+            docker pull -q "$NEWER"
+            osrm/prepare.sh "$NEWER" "$WORK/cut/region.osm.pbf" "$WORK/new/data"
+            docker build -q --build-arg "OSRM_IMAGE=$NEWER" --build-context "data=$WORK/new/data" -t proof-new osrm
+            echo "image: $(( $(docker image inspect -f '{{.Size}}' proof-new) / 1048576 )) MB"
+            SHOW=1 osrm/test/run.sh proof-new "$WORK" "newer image, no limit"
+            osrm/test/run.sh proof-new "$WORK" "newer image, in 2 GB without swap" --memory 2g --memory-swap 2g
+          } 2>&1 | tee "$WORK/new.log"
+      - name: Did the newer image work?
+        if: always()
+        run: echo "newer image step - ${{ steps.newer.outcome }}"
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo '### Route server proof'
+            echo '```'
+            cat "$WORK"/{fetch,cut,old,new}.log 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
