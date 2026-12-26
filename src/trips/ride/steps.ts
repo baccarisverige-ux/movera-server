@@ -35,6 +35,9 @@ const noPickupEta = (trip: TripRow): Updateable<TripsTable> => ((trip.eta as { t
 
 type StepCommand = "head_to_pickup" | "arrive" | "board" | "start_trip";
 
+/** A booked ride its driver holds but has not started (reservation.held; the same rule as view.ts NOT_HELD). */
+const keptForLater = (trip: TripRow): boolean => trip.kind === "scheduled" && trip.status === "accepted" && (trip.reservation as { held?: boolean } | null)?.held === true;
+
 /** A fresh 4-digit rider PIN (contract.json#arrivedWaiting.pin). */
 export const newPin = () => String(randomInt(0, 10_000)).padStart(4, "0");
 
@@ -115,6 +118,13 @@ export async function driverStep(trx: Trx, driverId: string, tripId: string, com
     // Live 5+5 2026-11-08 (problem 5): no drop-off ETA yet (the tick booked at boarding has not run): it runs now.
     if ((trip.eta as { target?: string } | null)?.target !== "dropoff") await etaNowLocked(trx, tripId, now);
     return started;
+  }
+  // W1-14 (contract.json#bookLater.driver.start): a booked ride kept for later starts by the booked-start rule on every
+  // door. The trip is locked and its version checked above; startReservation takes the same lock again (same transaction).
+  if (command === "head_to_pickup" && keptForLater(trip)) {
+    // Loaded here, as in money.ts startDueBooked: reservations/service.ts imports the trip modules.
+    const { startReservation } = await import("../../reservations/service.js");
+    return startReservation(trx, driverId, tripId, expectedVersion, now);
   }
   return applyCommand(trx, trip, { command, actor: "driver", now });
 }
