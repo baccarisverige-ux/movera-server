@@ -282,6 +282,7 @@ export async function quoteRouteChange(trx: Trx, routed: RoutedQuote | null, rid
       pickup: req.pickup === undefined ? null : JSON.stringify(req.pickup),
       distance_meters: leg.distanceMeters,
       duration_seconds: leg.durationSeconds,
+      route_polyline: leg.source === "google" ? (leg.polyline ?? null) : null,
       currency: trip.currency,
       total_minor: total,
       difference_minor: total - fare,
@@ -331,8 +332,10 @@ async function applyChange(trx: Trx, trip: TripRow, change: RouteChange, answere
     commission_minor: commission,
     distance_meters: quote.distance_meters,
     duration_seconds: quote.duration_seconds,
-    // v0.18.163: the new route has no stored polyline; the next ETA tick asks Google once (trips/etaRoute.ts).
-    route_polyline: null,
+    // v0.18.307: the road the price was worked out on (no new Google call), so a ride given back before boarding is offered
+    // with its road. It starts at the pickup, not at the car: on board it is not kept, and the next ETA tick asks Google
+    // once from the car, as since v0.18.163 (trips/etaRoute.ts).
+    route_polyline: trip.boarded_at === null ? quote.route_polyline : null,
     eta_route: null,
     planned_route: null,
     route_change: JSON.stringify({ ...change, status: "accepted", answeredAt: now.toISOString(), answeredBy }),
@@ -400,7 +403,7 @@ export async function requestRouteChange(trx: Trx, riderId: string, tripId: stri
  * search ends for free (open offers withdrawn; the drivers who declined may be asked again, as for raise_price), the
  * trip takes the new pickup (also as the booked pickup), route and price, and a new search starts.
  */
-async function applyWhileSearching(trx: Trx, trip: TripRow, quote: { route_quote_id: string; pickup: unknown; dropoff: unknown; stops: unknown; total_minor: string; difference_minor: string; fare_lines: unknown; driver_earnings_minor: string; distance_meters: number; duration_seconds: number; leaves_fixed_price: boolean }, change: RouteChange, now: Date): Promise<TripRow> {
+async function applyWhileSearching(trx: Trx, trip: TripRow, quote: { route_quote_id: string; pickup: unknown; dropoff: unknown; stops: unknown; total_minor: string; difference_minor: string; fare_lines: unknown; driver_earnings_minor: string; distance_meters: number; duration_seconds: number; route_polyline: string | null; leaves_fixed_price: boolean }, change: RouteChange, now: Date): Promise<TripRow> {
   await stopSearch(trx, trip, now);
   await trx.updateTable("searches").set({ state: sql`state - 'asked'` }).where("trip_id", "=", trip.trip_id).execute();
   const total = Number(quote.total_minor);
@@ -425,8 +428,8 @@ async function applyWhileSearching(trx: Trx, trip: TripRow, quote: { route_quote
       commission_minor: commissionAfter(trip, total, quote.fare_lines, earnings),
       distance_meters: quote.distance_meters,
       duration_seconds: quote.duration_seconds,
-      // v0.18.163: the new route has no stored polyline; the next ETA tick asks Google once (trips/etaRoute.ts).
-      route_polyline: null,
+      // v0.18.307: the road the price was worked out on goes with the new offers (no new Google call).
+      route_polyline: quote.route_polyline,
       eta_route: null,
       planned_route: null,
       route_change: JSON.stringify(done),

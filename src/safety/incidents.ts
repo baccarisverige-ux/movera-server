@@ -74,6 +74,28 @@ async function latestFixes(ex: Executor, driverIds: (string | null)[]) {
   return fixes;
 }
 
+/** Contract 0.18.295 (contract.json#caseDriver): who drives, and the ride's own car. No phone (reveal-contacts, Q41). */
+type CaseDriver = { name: string; car?: string; plate?: string };
+type KeptCar = { make?: string; model?: string; color?: string; plate?: string };
+type CaseFacts = { name: string; vehicle: KeptCar | null } | null;
+
+/**
+ * The driver of a case that has a ride with a driver, read in the same statement as the case itself (both by their key).
+ * The car is the one the ride kept at accept; a ride that is with another driver now gives no car. An erased driver: null.
+ */
+const caseFacts = sql<CaseFacts>`(SELECT json_build_object('name', concat_ws(' ', d.first_name, d.last_name), 'vehicle', CASE WHEN t.driver_id = d.driver_id THEN t.driver_summary->'vehicle' END)
+  FROM trips t, drivers d WHERE t.trip_id = incidents.trip_id AND d.driver_id = incidents.driver_id AND d.erased_at IS NULL)`;
+
+/** The view with its driver; none for no driver, an erased one or one with no name. */
+function withDriver(view: Record<string, unknown>, facts: CaseFacts): Record<string, unknown> {
+  const name = facts?.name.trim();
+  if (!name) return view;
+  const kept = facts?.vehicle;
+  const car = [[kept?.make, kept?.model].filter(Boolean).join(" "), kept?.color].filter(Boolean).join(", ");
+  const driver: CaseDriver = { name, ...(car ? { car } : {}), ...(kept?.plate ? { plate: kept.plate } : {}) };
+  return { ...view, driver };
+}
+
 /** contract Incident. `driverPosition` is the car's live position when given, else the one kept at opening. */
 export function incidentView(row: IncidentRow, driverPosition?: unknown): Record<string, unknown> {
   const out: Record<string, unknown> = {
@@ -219,7 +241,7 @@ export async function raiseSos(
   // is connected); later SOS answer the stored result. The SMS step never fails the SOS (own savepoint).
   let contactsSms = row.contacts_sms as SosContactsSms | null;
   if (contactsSms === null) {
-    const written = await writeSosSms(trx, row, body.position ?? null, sms.connected, now, sms.warn);
+    const written = await writeSosSms(trx, row, body.position ?? null, pressedAt, sms.connected, now, sms.warn);
     contactsSms = written.result;
     sms.queued?.push(...written.queued);
     await appendIncidentEvent(trx, { ...row, contacts_sms: contactsSms }, "incident_updated", now);
@@ -267,11 +289,20 @@ function checkZone(who: Principal, row: IncidentRow) {
   if (row.zone_id === null || !adminCoversZone(who, row.zone_id)) throw new ApiError("forbidden", "This incident is outside your zones.", { reason: "zone_out_of_scope" });
 }
 
+/**
+ * What an admin who may read the case gets. The feed's events keep incidentView alone: they are stored, and after
+ * escalation every signed-in admin hears them.
+ */
+async function adminView(ex: Executor, row: IncidentRow): Promise<Record<string, unknown>> {
+  const found = await ex.selectFrom("incidents").select(caseFacts.as("facts")).where("incident_id", "=", row.incident_id).executeTakeFirst();
+  return withDriver(incidentView(row, await latestFix(ex, row.driver_id)), found?.facts ?? null);
+}
+
 export async function adminIncident(ex: Executor, who: Principal, incidentId: string) {
   const row = await ex.selectFrom("incidents").selectAll().where("incident_id", "=", incidentId).executeTakeFirst();
   if (!row) throw notFound("No such incident.", "incident_not_found");
   checkZone(who, row);
-  return incidentView(row, await latestFix(ex, row.driver_id));
+  return adminView(ex, row);
 }
 
 const MOVES = { take: { from: ["open"], to: "investigating" }, resolve: { from: ["open", "investigating"], to: "resolved" }, dismiss: { from: ["open", "investigating"], to: "dismissed" } } as const;
@@ -281,7 +312,7 @@ export async function adminIncidentCommand(trx: Trx, who: Principal, incidentId:
   const row = await trx.selectFrom("incidents").selectAll().where("incident_id", "=", incidentId).forUpdate().executeTakeFirst();
   if (!row) throw notFound("No such incident.", "incident_not_found");
   checkZone(who, row);
-  const view = async () => incidentView(row, await latestFix(trx, row.driver_id));
+  const view = async () => adminView(trx, row);
   if (body.expectedVersion !== row.version) throw new ApiError("version_mismatch", "The incident changed since you last saw it.", { projection: await view() });
   const move = MOVES[command];
   if (!(move.from as readonly string[]).includes(row.status)) {
@@ -302,7 +333,7 @@ export async function adminIncidentCommand(trx: Trx, who: Principal, incidentId:
     .executeTakeFirstOrThrow();
   await appendIncidentEvent(trx, updated, closing ? "incident_closed" : "incident_updated", now);
   await audit(trx, { adminId: who.subjectId, action: `incident.${command}`, targetType: "incident", targetId: row.incident_id, zoneId: row.zone_id, detail: { from: row.status, to: move.to, ...(body.note ? { note: body.note } : {}) }, at: now });
-  return incidentView(updated, await latestFix(trx, updated.driver_id));
+  return adminView(trx, updated);
 }
 
 /** v0.18.9 (contract.json#onTrip.adminTrip.new.incidentLevel): the admin changes an incident's level (severity). */
@@ -310,12 +341,12 @@ export async function adminIncidentLevel(trx: Trx, who: Principal, incidentId: s
   const row = await trx.selectFrom("incidents").selectAll().where("incident_id", "=", incidentId).forUpdate().executeTakeFirst();
   if (!row) throw notFound("No such incident.", "incident_not_found");
   checkZone(who, row);
-  if (body.expectedVersion !== row.version) throw new ApiError("version_mismatch", "The incident changed since you last saw it.", { projection: incidentView(row, await latestFix(trx, row.driver_id)) });
-  if (row.severity === body.severity) return incidentView(row, await latestFix(trx, row.driver_id));
+  if (body.expectedVersion !== row.version) throw new ApiError("version_mismatch", "The incident changed since you last saw it.", { projection: await adminView(trx, row) });
+  if (row.severity === body.severity) return adminView(trx, row);
   const updated = await trx.updateTable("incidents").set({ severity: body.severity, version: sql`version + 1`, updated_at: now }).where("incident_id", "=", incidentId).returningAll().executeTakeFirstOrThrow();
   await appendIncidentEvent(trx, updated, "incident_updated", now);
   await audit(trx, { adminId: who.subjectId, action: "incident.level", targetType: "incident", targetId: incidentId, zoneId: row.zone_id, detail: { from: row.severity, to: body.severity, ...(body.note ? { note: body.note } : {}) }, at: now });
-  return incidentView(updated, await latestFix(trx, updated.driver_id));
+  return adminView(trx, updated);
 }
 
 const cursorOf = (at: Date, id: string) => Buffer.from(`${at.toISOString()}|${id}`).toString("base64url");
@@ -347,13 +378,13 @@ export async function listIncidents(ex: Executor, who: Principal, input: Inciden
     const c = readCursor(input.cursor);
     q = q.where(sql<boolean>`(opened_at, incident_id) < (${c.at}, ${c.id})`);
   }
-  const reading = q.orderBy("opened_at", "desc").orderBy("incident_id", "desc").limit(input.limit + 1).execute();
+  const reading = q.select(caseFacts.as("facts")).orderBy("opened_at", "desc").orderBy("incident_id", "desc").limit(input.limit + 1).execute();
   // The page asked first; the count follows it (L78-S, listTotal.ts).
   const counting = firstPageTotal(ex, filtered, input);
   const rows = await reading;
   const page = rows.slice(0, input.limit);
   const fixes = await latestFixes(ex, page.map((r) => r.driver_id));
-  const items = page.map((r) => incidentView(r, r.driver_id ? fixes.get(r.driver_id) : undefined));
+  const items = page.map((r) => withDriver(incidentView(r, r.driver_id ? fixes.get(r.driver_id) : undefined), r.facts));
   const last = page[page.length - 1];
   return withTotal({ items, nextCursor: rows.length > input.limit && last ? cursorOf(last.opened_at, last.incident_id) : null }, await totalAfterPage(counting));
 }
