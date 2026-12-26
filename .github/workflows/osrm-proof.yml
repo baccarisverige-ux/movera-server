@@ -52,6 +52,13 @@ jobs:
             SHOW=1 osrm/test/run.sh proof-old "$WORK" "v5.25.0, no limit"
             osrm/test/run.sh proof-old "$WORK" "v5.25.0, in 2 GB without swap" --memory 2g --memory-swap 2g
           } 2>&1 | tee "$WORK/old.log"
+      - name: Choose the fixed test routes (only while the list is not in the branch)
+        if: hashFiles('osrm/test/routes.json') == ''
+        run: |
+          python3 -m venv "$WORK/py"; "$WORK/py/bin/pip" install -q osmium==4.4.0
+          ID="$(docker run -d -p 127.0.0.1:5055:5000 proof-old)"; trap 'docker rm -f "$ID" > /dev/null' EXIT; sleep 10
+          "$WORK/py/bin/python" osrm/test/choose.py http://127.0.0.1:5055 "$WORK/cut" "$WORK/routes.json"
+          echo "LIST BEGINS"; cat "$WORK/routes.json"; echo "LIST ENDS"
       - name: Prepare and measure, the newer OSRM image
         id: newer
         continue-on-error: true
