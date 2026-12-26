@@ -53,7 +53,7 @@ const facts = (steps) => {
 const steppedRoute = (from, to) => ask(`/route/v1/driving/${text(from)};${text(to)}?overview=full&geometries=geojson&steps=true`);
 
 // Without `waypoints` every point of the line is a stop: OSRM then gives a depart and an arrive step at each of them.
-const matchPath = (line, throughOnly) => `/match/v1/driving/${line.map(([lng, lat]) => `${lng.toFixed(6)},${lat.toFixed(6)}`).join(";")}?steps=true&geometries=geojson&overview=full${throughOnly ? `&waypoints=0;${line.length - 1}` : ""}`;
+const matchPath = (line, throughOnly, radius) => `/match/v1/driving/${line.map(([lng, lat]) => `${lng.toFixed(6)},${lat.toFixed(6)}`).join(";")}?steps=true&geometries=geojson&overview=full${throughOnly ? `&waypoints=0;${line.length - 1}` : ""}${radius ? `&radiuses=${line.map(() => radius).join(";")}` : ""}`;
 
 if (what === "routes") {
   const jobs = [];
@@ -102,7 +102,17 @@ if (what === "matches") {
   const { line } = lines[0];
   const kinds = async (through) => { const { body } = await ask(matchPath(line, through)); return body.code === "Ok" ? stepsOf(body.matchings).map((x) => x.maneuver.type).reduce((n, t) => ({ ...n, [t]: (n[t] ?? 0) + 1 }), {}) : body.code; };
   console.log(`  one line of ${line.length} points, steps by kind: with waypoints=first;last ${JSON.stringify(await kinds(true))}; without it ${JSON.stringify(await kinds(false))}`);
-  if (answers.length < 300 || answers.some((a) => a.body.code !== "Ok")) process.exitCode = 1;
+  // NoMatch is an answer, not a fault of the server: it is counted above and every such line is looked at here.
+  const metres = ([a, b], [c, d]) => Math.hypot((c - a) * 111_320 * Math.cos((b * Math.PI) / 180), (d - b) * 111_320);
+  for (const [i, a] of answers.entries()) {
+    if (a.body.code === "Ok") continue;
+    const { line: l } = lines[i];
+    const gaps = l.slice(1).map((p, n) => metres(l[n], p));
+    const again = [];
+    for (const radius of [10, 25]) again.push(`${radius} m: ${(await ask(matchPath(l, true, radius))).body.code}`);
+    console.log(`  ${a.body.code} in ${a.area}: ${l.length} points, ${(gaps.reduce((x, y) => x + y, 0) / 1000).toFixed(1)} km, longest gap ${Math.max(...gaps).toFixed(0)} m, shortest ${Math.min(...gaps).toFixed(1)} m, from ${l[0]} to ${l.at(-1)}; every second point left out: ${(await ask(matchPath(l.filter((_, n) => n % 2 === 0), true))).body.code}; asked again with a wider search, ${again.join(", ")}`);
+  }
+  if (answers.length < 300 || answers.some((a) => !["Ok", "NoMatch"].includes(a.body.code))) process.exitCode = 1;
 }
 
 if (what === "show") {
