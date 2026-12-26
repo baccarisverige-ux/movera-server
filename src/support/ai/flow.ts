@@ -121,12 +121,24 @@ const DAY_MS = 86_400_000;
  */
 async function hasPlace(trx: Trx, who: Who, s: ReadySettings, now: Date, ticketId?: string): Promise<Handed | null> {
   await sql`SELECT pg_advisory_xact_lock(hashtext('support_ai_places'))`.execute(trx);
+  return noPlace(trx, who, s, now, ticketId);
+}
+/** The rules of hasPlace, without its lock: also for a read that books nothing. */
+async function noPlace(ex: Executor, who: Who, s: ReadySettings, now: Date, ticketId?: string): Promise<Handed | null> {
   const { limits } = s;
-  if (ticketId !== undefined && (await answersIn(trx, ticketId)) >= limits.answersPerTicket) return "limit";
-  const his = await trx.selectFrom("support_ai_calls").select(sql<string>`count(*)`.as("n")).where("person_id", "=", who.subjectId).where("person", "=", who.actor).where("booked_at", ">", new Date(now.getTime() - DAY_MS)).where("cost_microusd", ">", "0").executeTakeFirstOrThrow();
+  if (ticketId !== undefined && (await answersIn(ex, ticketId)) >= limits.answersPerTicket) return "limit";
+  const his = await ex.selectFrom("support_ai_calls").select(sql<string>`count(*)`.as("n")).where("person_id", "=", who.subjectId).where("person", "=", who.actor).where("booked_at", ">", new Date(now.getTime() - DAY_MS)).where("cost_microusd", ">", "0").executeTakeFirstOrThrow();
   if (Number(his.n) >= limits.answersPerPersonDay) return "limit";
-  if (await moneyUsed(trx, s, now)) return "budget";
-  return (await pausedNow(trx, s, now)) ? "error" : null;
+  if (await moneyUsed(ex, s, now)) return "budget";
+  return (await pausedNow(ex, s, now)) ? "error" : null;
+}
+/**
+ * contract.json#supportDesk.aiFirst.beforeWriting: does the AI answer first if this person writes now? The same rules as
+ * aiStarts, but for the length of what is not written yet. Only yes or no: never why not.
+ */
+export async function answersFirst(ex: Executor, who: Who, country: string | undefined, now: Date): Promise<boolean> {
+  const s = await aiFor(ex, who, country ?? desk.SUPPORT_FALLBACK_COUNTRY);
+  return s !== null && (await noPlace(ex, who, s, now)) === null;
 }
 /** How many answers of the AI this conversation has used. */
 export async function answersIn(ex: Executor, ticketId: string): Promise<number> {

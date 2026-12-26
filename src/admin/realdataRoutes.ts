@@ -21,6 +21,8 @@ import { reviewDone, reviewQueue, reviewRulesOf, saveReviewRules } from "./revie
 import { incidentSettings, recordReport, saveIncidentSettings } from "../safety/incidentDesk.js";
 import { alertBook, alertCommand, alertHistory, saveDoc, setMute, setQuiet, type AlertCommand } from "./alerts.js";
 import { adminGetSettings, adminPutSettings, SUPPORT_COUNTRIES, topicsFor } from "../support/desk.js";
+import { answersFirst } from "../support/ai/flow.js";
+import { AI_NAME } from "../support/ai/words.js";
 import { kpis } from "./kpis.js";
 import { cursorOf, readCursor, zonesOf } from "./lists.js";
 import { firstPageTotal, TotalQuery, totalAfterPage, withTotal } from "./listTotal.js";
@@ -341,7 +343,10 @@ export async function realDataRoutes(app: FastifyInstance, deps: RealDataDeps): 
   });
   app.get(`${API_PREFIX}/support/topics`, async (request) => {
     const who = await authenticate(request, guard, ["rider", "driver"]);
-    return topicsFor(deps.db, { actor: who.actor as "rider" | "driver", subjectId: who.subjectId });
+    const person = { actor: who.actor as "rider" | "driver", subjectId: who.subjectId };
+    const topics = await topicsFor(deps.db, person);
+    // 0.18.323: absent for no, so without the AI the answer is as before.
+    return (await answersFirst(deps.db, person, topics.country, now())) ? { ...topics, supportAi: { answersFirst: true, name: AI_NAME } } : topics;
   });
   for (const verb of Object.keys(DESK_BODIES) as (keyof typeof DESK_BODIES)[]) {
     app.post(`${API_PREFIX}/admin/tickets/:ticketId/${verb}`, async (request) => {
