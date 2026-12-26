@@ -191,6 +191,51 @@ describe("a bank from before the company comes back as it is", () => {
   });
 });
 
+describe("what waits for the driver: the number, and whose each week is", () => {
+  const COMPANY = async () => ({ kind: "company", fleetId, name: (await db().selectFrom("fleets").select("name").where("fleet_id", "=", fleetId).executeTakeFirstOrThrow()).name });
+  const SELF = { kind: "driver", name: "Anna Svensson" };
+  const number = async (who = driver) => ((await who.get("/driver/bank-details")).body["waitingPayouts"] as Json[]).map((m) => [m["amountMinor"], m["currency"]]);
+  const listed = async (who = driver) => (await who.get("/driver/payouts?limit=200")).body["items"] as Json[];
+  const payees = async (who = driver) => Object.fromEntries((await listed(who)).filter((p) => p["status"] === "pending").map((p) => [p["payoutId"], p["payee"]]));
+  const weeks = async () => ({ own: await week(20 * DAY, 13 * DAY, 20000), company: await week(8 * DAY, 1 * DAY, 30000) });
+
+  it.each([
+    ["left a company", leave],
+    ["has a company of their own", startCompany],
+  ])("a driver who %s: only their own weeks are in the number, and the old company's say so", async (_how, out) => {
+    const { own, company } = await weeks();
+    await out();
+    expect(await number()).toEqual([[20000, "SEK"]]);
+    expect(await payees()).toEqual({ [own]: SELF, [company]: await COMPANY() });
+    const byWeek = (await driver.get(`/driver/payouts/week?periodStart=${encodeURIComponent(ago(8 * DAY).toISOString())}`)).body;
+    expect([byWeek["payoutId"], byWeek["payee"]]).toEqual([company, await COMPANY()]);
+  });
+  it("in the company: the number is the whole list, as today, and each week says whose it is", async () => {
+    const { own, company } = await weeks();
+    expect(await number()).toEqual([[50000, "SEK"]]);
+    expect(await payees()).toEqual({ [own]: SELF, [company]: await COMPANY() });
+  });
+  it("a week below 0 is the driver's own debt, also one from the company: taken off, and it says driver", async () => {
+    const { own, company } = await weeks();
+    const debt = await week(8 * DAY - HOUR, 1 * DAY, -5000);
+    await leave();
+    expect(await number()).toEqual([[15000, "SEK"]]);
+    expect(await payees()).toEqual({ [own]: SELF, [company]: await COMPANY(), [debt]: SELF });
+  });
+  it("the company's owner: their own weeks, never the members' (those are in the member's list)", async () => {
+    await weeks();
+    expect(await number(boss)).toEqual([[0, "SEK"]]);
+    expect(await listed(boss).then((l) => l.filter((p) => p["status"] === "pending"))).toEqual([]);
+  });
+  it("a paid week says nothing new, and staff's answer is as before", async () => {
+    const { own } = await weeks();
+    await db().updateTable("payouts").set({ status: "paid", paid_at: sim.clock.now, paid_by: "test" }).where("payout_id", "=", own).execute();
+    expect((await listed()).find((p) => p["payoutId"] === own)).not.toHaveProperty("payee");
+    const staffs = (await owner.get("/admin/payouts?limit=200")).body["items"] as Json[];
+    expect(staffs.filter((p) => "payee" in p)).toEqual([]);
+  });
+});
+
 describe("the row bank_statement of a driver without a company", () => {
   it("is last, once, only in the driver's own answer; no other paper changes", async () => {
     const before = (await profile())["requiredDocuments"] as string[];

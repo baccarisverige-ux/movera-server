@@ -56,6 +56,22 @@ describe("the list of banks to check", () => {
     await db().deleteFrom("driver_bank_details").execute();
     await db().deleteFrom("documents").where("type", "=", "bank_statement").execute();
   });
+  it("a driver outside every company who sent only a statement: not approved and all, never waiting; a member never", async () => {
+    const membership = await db().selectFrom("drivers").select(["fleet_id", "fleet_linked_at"]).where("driver_id", "=", alone.id).executeTakeFirstOrThrow();
+    const sent = await sendStatement(sim, alone, 9);
+    expect(await ids("all")).toEqual([companyOwner.id]);
+    await db().updateTable("drivers").set({ fleet_id: null, fleet_linked_at: null }).where("driver_id", "=", alone.id).execute();
+    for (const step of ["in_review", "clear", "rejected"]) {
+      if (step !== "in_review") expect((await markStatement(staff, String(sent["documentId"]), step, step === "rejected" ? "Not readable" : undefined)).status).toBe(200);
+      const page = await list("not_approved");
+      expect(page.items.find((i) => i["driverId"] === alone.id), step).toMatchObject({ state: "none", statement: step });
+      expect(page.counts, step).toEqual({ waiting: 0, approved: 0, notApproved: 2, rejected: 0, all: 2 });
+      expect((await ids("all")).sort(), step).toEqual([alone.id, companyOwner.id].sort());
+      expect(await ids("waiting"), step).toEqual([]);
+    }
+    await db().deleteFrom("documents").where("type", "=", "bank_statement").execute();
+    await db().updateTable("drivers").set(membership).where("driver_id", "=", alone.id).execute();
+  });
   it("a driver outside every company is in it once money waits for them", async () => {
     await db().updateTable("drivers").set({ fleet_id: null, fleet_linked_at: null }).where("driver_id", "=", alone.id).execute();
     expect(await ids("all")).toEqual([companyOwner.id]);
