@@ -344,7 +344,7 @@ export async function fareWithWaiting(ex: Executor, trip: TripRow, chargedSecond
 
 /** Km driven on board: the driver's trace since boarding, else the straight line from the pickup × 1.25. */
 async function kmOnBoard(ex: Executor, trip: TripRow, since: Date): Promise<number> {
-  const fixes = await ex.selectFrom("trip_locations").select(["lat", "lng", "accuracy", "measured_at", "speed_mps"]).where("trip_id", "=", trip.trip_id).where("measured_at", ">=", since).where("accuracy", "<=", PAID_KM_RULES.maxAccuracyM).where("accuracy", ">", 0).orderBy("measured_at").execute();
+  const fixes = await ex.selectFrom("trip_locations").select(["lat", "lng", "accuracy", "measured_at", "speed_mps"]).where("trip_id", "=", trip.trip_id).where("measured_at", ">=", since).where("accuracy", "<=", PAID_KM_RULES.maxAccuracyM).where("no_width", "is not", true).orderBy("measured_at").execute();
   // Owner decision 2026-11-10: the trace is filtered and smoothed before the km are summed (paidKm.ts); gaps take the cached road
   // distance (road snapping, table trip_gap_roads via gapRoads.ts), else the straight line.
   if (fixes.length >= 2) return paidKm(fixes, PAID_KM_RULES, await gapRoadsOf(ex, trip.trip_id));
@@ -417,11 +417,11 @@ export async function endedBeforeDropoff(
   const inAirport = (await zoneAt(ex, trip.dropoff as Place, { kind: "airport" })) !== null;
   const arrivedLimitMeters = inAirport ? limits.airportArrivedWithinMeters : limits.arrivedWithinMeters;
   if (!trip.driver_id) return { early: false, arrivedLimitMeters };
-  const fix = await ex.selectFrom("driver_locations").select(["lat", "lng", "received_at", "accuracy", "good_at"]).where("driver_id", "=", trip.driver_id).executeTakeFirst();
+  const fix = await ex.selectFrom("driver_locations").select(["lat", "lng", "received_at", "accuracy", "wide", "good_at"]).where("driver_id", "=", trip.driver_id).executeTakeFirst();
   if (!fix) return { early: false, arrivedLimitMeters };
   // LOC-5 (BOSS-READING 1; contract.json#sendAge): the newest position heard is wide (over WIDE_METERS, or accuracy 0 =
-  // unknown): no position; in doubt, not early and the booked price stays.
-  if (isWide(fix.accuracy)) return { early: false, arrivedLimitMeters };
+  // unknown from an app that sends its age): no position; in doubt, not early and the booked price stays.
+  if (fix.wide || isWide(fix)) return { early: false, arrivedLimitMeters };
   const distanceToDropoffMeters = Math.round(haversineKm(fix, trip.dropoff as Place) * 1000);
   // K's money fault (early-end proof b5879661; K 22:31): a position older than STALE_AFTER_SECONDS (age from the server's
   // received_at, never the phone's clock) counts as no position (not early, the booked price stays) ONLY when the car

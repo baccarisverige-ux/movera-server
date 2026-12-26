@@ -1,4 +1,4 @@
-import { heardAtOf, isWide, resendAgeMs, WIDE_METERS } from "./sendAge.js";
+import { heardAtOf, isWide, noWidth, resendAgeMs, WIDE_METERS } from "./sendAge.js";
 import { sql, type RawBuilder } from "kysely";
 import { adminBankHoldView, adminBankHoldViews } from "../payments/bankChange.js";
 import { resolveCarNames } from "../carCatalogue/service.js";
@@ -570,7 +570,7 @@ function storedPlaceSet(latest: Placed, good: Placed | undefined) {
       WHEN ${place} AND driver_locations.measured_at = excluded.measured_at AND driver_locations.lat = excluded.lat AND driver_locations.lng = excluded.lng AND NOT (driver_locations.wide AND driver_locations.good_at IS NULL)
         THEN least(excluded.good_at, coalesce(driver_locations.good_at, driver_locations.received_at))
       WHEN ${place} THEN excluded.good_at
-      WHEN driver_locations.good_at IS NULL AND NOT driver_locations.wide AND driver_locations.accuracy > 0 AND driver_locations.accuracy <= ${WIDE_METERS} THEN least(driver_locations.measured_at, driver_locations.received_at)
+      WHEN driver_locations.good_at IS NULL AND NOT driver_locations.wide AND driver_locations.accuracy <= ${WIDE_METERS} THEN least(driver_locations.measured_at, driver_locations.received_at)
       ELSE driver_locations.good_at END`,
     good_accuracy: sql<number | null>`CASE WHEN ${place} THEN excluded.good_accuracy WHEN driver_locations.good_at IS NULL AND NOT driver_locations.wide THEN driver_locations.accuracy ELSE driver_locations.good_accuracy END`,
   };
@@ -600,7 +600,7 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
   // LOC-5 (contract.json#sendAge.width / noWidth): a wide position is heard (received_at, silent_after, accuracy, heard_at,
   // wide) but is never the car's place: the place columns hold the newest GOOD one. A wide one fills them only while there is
   // no good one yet (lat / lng are NOT NULL), with good_at NULL: every reader then has no place (sendAge.ts hasGoodPlace).
-  const good = fresh.findLast(({ fix }) => !isWide(fix.accuracy));
+  const good = fresh.findLast(({ fix }) => !isWide(fix));
   const place = good ?? latest;
   // When it was the car's place, on the server's clock: received - its age at sending. An app that sends no age: the age
   // of a place it marks as sent again (one phone clock), and how much older it is than the batch's newest one.
@@ -627,7 +627,7 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
     silent_push_due: new Date(now.getTime() + facts.silent.pushSeconds * 1000),
     // LOC-9: when the newest position was heard on the server's clock (NULL = no age sent), and whether it is wide.
     heard_at: latest.heard,
-    wide: isWide(latest.fix.accuracy),
+    wide: isWide(latest.fix),
     good_at: goodAt,
     good_accuracy: good?.fix.accuracy ?? null,
   };
@@ -681,7 +681,7 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
     const ofTrip = accepted === null ? fresh : fresh.filter(({ at, heard }) => (heard !== null ? heard.getTime() : at.getTime() + lag) >= accepted.getTime());
     if (ofTrip.length > 0) await trx
       .insertInto("trip_locations")
-      .values(ofTrip.map(({ fix, at }) => ({ trip_id: active.trip_id, driver_id: driverId, measured_at: at, lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy, heading: fix.heading ?? null, speed_mps: fix.speedMps ?? null, moving: fix.moving ?? false })))
+      .values(ofTrip.map(({ fix, at }) => ({ trip_id: active.trip_id, driver_id: driverId, measured_at: at, lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy, heading: fix.heading ?? null, speed_mps: fix.speedMps ?? null, moving: fix.moving ?? false, no_width: noWidth(fix) || null })))
       .onConflict((c) => c.columns(["trip_id", "measured_at", "driver_id"]).doNothing())
       .execute();
     // E4 (audit S03 B2): a batch older than the stored fix (out of order on a bad connection) only fills the trace above;

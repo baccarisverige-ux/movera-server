@@ -92,7 +92,7 @@ export interface DriverLocationsTable {
   silent_push_due: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** LOC-9 (contract.json#sendAge, migration 0234): the newest position heard, wide or not, on the server's clock (received - ageAtSendMs); NULL = no age sent. Never the age of the place. */
   heard_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
-  /** LOC-9: the newest position heard is wide: accuracy over WIDE_METERS (100 m), or 0 (unknown). */
+  /** LOC-9: the newest position heard is wide: accuracy over WIDE_METERS (100 m), or 0 (unknown) from an app that sends its age. */
   wide: Generated<boolean>;
   /** LOC-5: when the last good place (lat, lng, measured_at, ...) was the car's, on the server's clock; NULL = none yet or a row from before 0234. */
   good_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;

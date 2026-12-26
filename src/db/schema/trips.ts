@@ -206,6 +206,8 @@ export interface TripLocationsTable {
   heading: number | null;
   speed_mps: number | null;
   moving: Generated<boolean>;
+  /** contract.json#sendAge.noWidth (migration 0234): true = no known width, from an app that sends its age: never an exact point. NULL = as before. */
+  no_width: ColumnType<boolean | null, boolean | null | undefined, boolean | null>;
 }
 
 /** Owner decision 2026-11-10 (migration 0092): the road metres of a gap in a trip's trace (null: no road answer). */

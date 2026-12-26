@@ -144,8 +144,8 @@ export function pickupGeofenceHandler(autoArrive: AutoArrive): TimerHandler {
     const trip = await lockTripNow(trx, timer.refId);
     if (!trip || !trip.driver_id || (trip.status !== "driver_to_pickup" && trip.status !== "arrived" && !ON_THE_WAY.has(trip.status))) return;
     const fix = await trx.selectFrom("driver_locations").select(["lat", "lng", "accuracy", "measured_at", "speed_mps", "heard_at"]).where("driver_id", "=", trip.driver_id).executeTakeFirst();
-    // v0.18.269 (sendAge.noWidth): accuracy 0 is unknown (wide), never a precise fix.
-    if (!fix || fix.accuracy > AUTO_MAX_ACCURACY_METERS || fix.accuracy <= 0) return;
+    // v0.18.269 (sendAge.noWidth): accuracy 0 from an app that sends its age (heard_at) is unknown, never a precise fix.
+    if (!fix || fix.accuracy > AUTO_MAX_ACCURACY_METERS || (fix.accuracy <= 0 && fix.heard_at !== null)) return;
     const maxAge = await positionMaxAge(trx, trip.zone_id);
     // LOC-9 (contract.json#sendAge.server): the PLACE's age on the server's clock when the app sent its age at sending
     // (heard_at), else by the phone's date as before. The fixes' own times stay the phone's (one clock, so the confirm rule's
@@ -162,7 +162,7 @@ export function pickupGeofenceHandler(autoArrive: AutoArrive): TimerHandler {
       .where("trip_id", "=", trip.trip_id)
       .where("driver_id", "=", trip.driver_id)
       .where("accuracy", "<=", AUTO_MAX_ACCURACY_METERS)
-      .where("accuracy", ">", 0)
+      .where("no_width", "is not", true)
       .where("measured_at", "<=", fix.measured_at)
       .where("measured_at", ">=", new Date(fix.measured_at.getTime() - maxAge * 1000))
       .orderBy("measured_at", "desc")

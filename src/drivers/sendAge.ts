@@ -4,15 +4,18 @@
  * import loop through drivers/service.ts.
  */
 
-/** sendAge.width: the server's ONE number for a wide position (metres). v0.18.269: accuracy 0 is unknown, which is wide too. */
+/** sendAge.width: the server's ONE number for a wide position (metres). Accuracy 0 is unknown: wide too when the app sends its age (isWide). */
 export const WIDE_METERS = 100;
 
 /** sendAge.server: when the place was heard on the server's clock (received - ageAtSendMs), or null when the app sent no age. */
 export const heardAtOf = (fix: { ageAtSendMs?: unknown }, now: Date): Date | null =>
   typeof fix.ageAtSendMs === "number" && Number.isInteger(fix.ageAtSendMs) && fix.ageAtSendMs >= 0 ? new Date(now.getTime() - fix.ageAtSendMs) : null;
 
-/** sendAge.width / noWidth: a position too wide to be the car's place (0, or less, is unknown, which is wide). */
-export const isWide = (accuracy: number): boolean => accuracy > WIDE_METERS || accuracy <= 0;
+/** sendAge.noWidth: accuracy 0 (or less) is unknown, but only from an app that sends its age; from one that does not, it counts as before. */
+export const noWidth = (fix: { accuracy: number; ageAtSendMs?: unknown }): boolean => fix.accuracy <= 0 && fix.ageAtSendMs !== undefined;
+
+/** sendAge.width / noWidth: a position too wide to be the car's place, or with no known width. */
+export const isWide = (fix: { accuracy: number; ageAtSendMs?: unknown }): boolean => fix.accuracy > WIDE_METERS || noWidth(fix);
 
 /**
  * LOC-5: how long an app WITHOUT ageAtSendMs had kept a place it marks as sent again: resentAt - measuredAt, both by the
