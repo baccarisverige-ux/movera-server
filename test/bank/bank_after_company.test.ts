@@ -9,7 +9,7 @@ import { transferRun } from "../../src/payments/connect.js";
 import { setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Admin, type Driver, type Json } from "../e2e/harness.js";
 import { cardFake } from "../payments/cardFake.js";
-import { bankApproved, decide, markStatement, openWindow, sendStatement } from "./bankReviewHelp.js";
+import { bankApproved, decide, markStatement, openWindow, png, sendStatement } from "./bankReviewHelp.js";
 
 /**
  * contract.json#driverBankDetails (0.18.332), the owner, 26 December 2026: a driver of a company types no bank; one who
@@ -197,6 +197,36 @@ describe("the row bank_statement of a driver without a company", () => {
     await leave();
     expect((await profile())["requiredDocuments"]).toEqual([...before, "bank_statement"]);
     expect((await staff.get(`/admin/drivers/${driver.id}`)).body["requiredDocuments"]).toEqual(before);
+  });
+  it("the upload is accepted as the driver's own paper, staff find it on the driver's page and open the file", async () => {
+    await leave();
+    const sent = await sendStatement(sim, driver, 5);
+    expect(sent).toMatchObject({ type: "bank_statement", ownerId: driver.id, status: "in_review" });
+    const stored = await db().selectFrom("documents").select(["document_id", "owner_kind", "owner_id", "driver_id"]).where("owner_id", "=", driver.id).where("type", "=", "bank_statement").execute();
+    expect(stored).toEqual([{ document_id: sent["documentId"], owner_kind: "driver", owner_id: driver.id, driver_id: driver.id }]);
+    const listed = ((await staff.get(`/admin/drivers/${driver.id}`)).body["documents"] as Json[]).filter((d) => d["type"] === "bank_statement");
+    expect(listed).toEqual([expect.objectContaining({ documentId: sent["documentId"], status: "in_review", hasFile: true })]);
+    const file = await sim.app.inject({ method: "GET", url: `/api/v1/admin/documents/${String(sent["documentId"])}/file`, headers: { authorization: `Bearer ${staff.session.accessToken}` } });
+    expect([file.statusCode, file.headers["content-type"]]).toEqual([200, "image/png"]);
+    expect(file.rawPayload.equals(png(5))).toBe(true);
+  });
+  it("joins a company again: the row goes, the file, the details and the decision stay as they are", async () => {
+    await leave();
+    await put();
+    await markStatement(staff, String((await sendStatement(sim, driver, 6))["documentId"]), "clear");
+    expect((await decide(staff, driver.id, "approved")).status).toBe(200);
+    const kept = async () => ({
+      paper: await db().selectFrom("documents").selectAll().where("owner_id", "=", driver.id).where("type", "=", "bank_statement").execute(),
+      files: await db().selectFrom("document_files").selectAll().where("document_id", "in", (q) => q.selectFrom("documents").select("document_id").where("owner_id", "=", driver.id).where("type", "=", "bank_statement")).execute(),
+      bank: await db().selectFrom("driver_bank_details").selectAll().where("driver_id", "=", driver.id).execute(),
+      decisions: await db().selectFrom("driver_bank_reviews").selectAll().where("driver_id", "=", driver.id).execute(),
+    });
+    const before = await kept();
+    expect([before.paper.length, before.files.length, before.bank.length, before.decisions.length]).toEqual([1, 1, 1, 1]);
+    const invited = await boss.post("/driver/fleet/invite", { phone: driver.login });
+    expect((await driver.post(`/driver/fleet/invitations/${String(invited.body["invitationId"])}/accept`, {})).status).toBe(200);
+    expect(await rows()).toEqual({ own: false, company: false });
+    expect(await kept()).toEqual(before);
   });
   it("is not needed for the activation, gives no reminder and keeps nobody offline", async () => {
     const reminders = async () => ((await driver.get("/driver/reminders")).body["items"] as Json[]).filter((r) => r["documentType"] === "bank_statement");
