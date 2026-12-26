@@ -1,8 +1,8 @@
-# Runs inside tools/gen_openapi.py in name order with its globals (rule 25 split). The shared trip page in the look of the
+# Runs inside tools/gen_openapi.py in name order with its globals (rule 25 split). v0.18.325: the shared trip page in the look of the
 # app's ride page (contract.json#shareTrip.ridePage; owner 2026-12-26 "Approved", "No only stopped and finished"; Rules
 # decisions/session-2026-12-22-release-rule.md). Additive: PublicTripShare (every link made before) keeps its shape.
 _RP = C["shareTrip"]["ridePage"]
-_VSP = "Shared trip page (contract.json#shareTrip.ridePage): "
+_VSP = "v0.18.325 (contract.json#shareTrip.ridePage): "
 for _n in ("TripShareCreate", "PublicTripShareRoute", "PublicTripShareStopped"):
     assert _n not in S, _n + " exists before"
 S["TripShareCreate"] = obj({"showsRoute": b(_VSP + _RP["showsRoute"])}, [], _VSP + "the optional body of POST /rider/trips/{tripId}/share.")

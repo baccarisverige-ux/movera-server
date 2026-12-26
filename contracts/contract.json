@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.272",
+  "version": "0.18.325",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -12075,7 +12075,7 @@
     "driver": "No change: the driver app calls no share route and its document gets no shareTrip key; the car and plate the page shows are already on the trip. The driver's own share is a later job (owner Q5).",
     "admin": "Dispatch › Safety per zone (and the country standard): the 'Share trip link' card; the Dispatch publish writes the rider document's shareTrip { on }. Config › Features 'Share trip' is read-only with the line 'Set per zone in Dispatch › Safety'.",
     "ridePage": {
-      "note": "The page behind a shared trip link in the look of the app's ride page (owner 2026-12-26 \"Approved\", films share-trip-page-6 and share-trip-stopped-1; Rules decisions/session-2026-12-22-release-rule.md, 25 Dec 23:46 to 26 Dec 00:18 local): map on top, a sheet with a title, four steps, the car card with the blue car, the plate. No names, as before (owner Q2).",
+      "note": "v0.18.325: the page behind a shared trip link in the look of the app's ride page (owner 2026-12-26 \"Approved\", films share-trip-page-6 and share-trip-stopped-1; Rules decisions/session-2026-12-22-release-rule.md, 25 Dec 23:46 to 26 Dec 00:18 local): map on top, a sheet with a title, four steps, the car card with the blue car, the plate. No names, as before (owner Q2).",
       "replaces": "For a link made with showsRoute only: Q3 (the route and the drop-off are shown), Q-B, stops and Q-D (no 500 m hide: car says how far off the shown spot is), and 'an ended link never shows trip data' (stopped). Q-A is not replaced until the owner answers (open.carBeforePickup).",
       "showsRoute": "POST /rider/trips/{tripId}/share { showsRoute: true } is sent only by an app that told the rider, before the link was made, that the route, the drop-off and the place of an early end are shown. Kept on the link (trip_shares.shows_route). Missing or anything else = false: links made before, and links from older apps, keep what they promised: the new look, today's PublicTripShare, no route, no pins, no 500 m exception, and nothing after the end.",
       "open": {

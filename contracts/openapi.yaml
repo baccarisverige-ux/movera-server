@@ -1,11 +1,11 @@
-# Movera API v0.18.272 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.325 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.272
+  version: 0.18.325
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.272 in this folder; this file must agree with them.
+    v0.18.325 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.272
+  version: 0.18.325
   source: contract.json
 paths:
   /auth/otp/request:
@@ -32523,10 +32523,10 @@ paths:
     get:
       operationId: publicTripShareMap
       summary: The map frame of the shared trip page (HTML, no sign-in)
-      description: 'Shared trip page (contract.json#shareTrip.ridePage): GET /share-map (outside /api/v1; no sign-in): the
-        map''s own frame inside the page. It holds no trip data and its address holds no link: the page hands it what to draw.
-        404 while the server has no map key (ridePage.map). The Google web map, in a frame of its own (GET /share-map) that
-        is walled off (sandbox without allow-same-origin): its address holds no link, it cannot read the page around it, and
+      description: 'v0.18.325 (contract.json#shareTrip.ridePage): GET /share-map (outside /api/v1; no sign-in): the map''s
+        own frame inside the page. It holds no trip data and its address holds no link: the page hands it what to draw. 404
+        while the server has no map key (ridePage.map). The Google web map, in a frame of its own (GET /share-map) that is
+        walled off (sandbox without allow-same-origin): its address holds no link, it cannot read the page around it, and
         it sends at most the server''s origin as referrer, so the secret link never reaches the map company. Its key (server
         env SHARE_MAP_KEY, a browser key locked to the page''s address) is never the server''s own key. The map is loaded
         only when the page hands it something to draw, once per visit. No key, no script, or a blocked map: a plain light
@@ -42036,21 +42036,20 @@ components:
               default: true
             stopAddress:
               type: boolean
-              description: 'Shared trip page (contract.json#shareTrip.ridePage): The street address of the stop, only while
-                the zone''s stopAddress is on (default off; not to be switched on before the owner says so). Looked up once,
-                after the end, outside the ending transaction, with the server''s own reverse lookup, in the language of the
-                zone''s country. Unknown = null: the page then says ''Trip ended early'' and the time.'
+              description: 'v0.18.325 (contract.json#shareTrip.ridePage): The street address of the stop, only while the zone''s
+                stopAddress is on (default off; not to be switched on before the owner says so). Looked up once, after the
+                end, outside the ending transaction, with the server''s own reverse lookup, in the language of the zone''s
+                country. Unknown = null: the page then says ''Trip ended early'' and the time.'
               default: false
             lastViewMinutes:
               type: integer
               minimum: 0
               maximum: 360
               default: 0
-              description: 'Shared trip page (contract.json#shareTrip.ridePage): how long an early end is shown; 0 = never.
-                Beside shareTrip.on in the zone''s rider document: stopAddress (boolean, default ridePage.open.stopAddress)
-                and lastViewMinutes (whole minutes 0 to 360, default ridePage.open.lastViewMinutes). A wrong type or range
-                is 400 invalid_request, reason invalid_document. Not served to the apps: GET /rider/config still answers shareTrip
-                { on }.'
+              description: 'v0.18.325 (contract.json#shareTrip.ridePage): how long an early end is shown; 0 = never. Beside
+                shareTrip.on in the zone''s rider document: stopAddress (boolean, default ridePage.open.stopAddress) and lastViewMinutes
+                (whole minutes 0 to 360, default ridePage.open.lastViewMinutes). A wrong type or range is 400 invalid_request,
+                reason invalid_document. Not served to the apps: GET /rider/config still answers shareTrip { on }.'
         liveLocation:
           type: object
           description: 'v0.18.144 (contract.json#liveLocation): Per zone in the zone''s rider document (rider_app_config;
@@ -67957,18 +67956,18 @@ components:
       additionalProperties: false
     TripShareCreate:
       type: object
-      description: 'Shared trip page (contract.json#shareTrip.ridePage): the optional body of POST /rider/trips/{tripId}/share.'
+      description: 'v0.18.325 (contract.json#shareTrip.ridePage): the optional body of POST /rider/trips/{tripId}/share.'
       properties:
         showsRoute:
           type: boolean
-          description: 'Shared trip page (contract.json#shareTrip.ridePage): POST /rider/trips/{tripId}/share { showsRoute:
-            true } is sent only by an app that told the rider, before the link was made, that the route, the drop-off and
-            the place of an early end are shown. Kept on the link (trip_shares.shows_route). Missing or anything else = false:
-            links made before, and links from older apps, keep what they promised: the new look, today''s PublicTripShare,
-            no route, no pins, no 500 m exception, and nothing after the end.'
+          description: 'v0.18.325 (contract.json#shareTrip.ridePage): POST /rider/trips/{tripId}/share { showsRoute: true
+            } is sent only by an app that told the rider, before the link was made, that the route, the drop-off and the place
+            of an early end are shown. Kept on the link (trip_shares.shows_route). Missing or anything else = false: links
+            made before, and links from older apps, keep what they promised: the new look, today''s PublicTripShare, no route,
+            no pins, no 500 m exception, and nothing after the end.'
     PublicTripShareRoute:
       type: object
-      description: 'Shared trip page (contract.json#shareTrip.ridePage): a live link made with showsRoute. POST /rider/trips/{tripId}/share
+      description: 'v0.18.325 (contract.json#shareTrip.ridePage): a live link made with showsRoute. POST /rider/trips/{tripId}/share
         { showsRoute: true } is sent only by an app that told the rider, before the link was made, that the route, the drop-off
         and the place of an early end are shown. Kept on the link (trip_shares.shows_route). Missing or anything else = false:
         links made before, and links from older apps, keep what they promised: the new look, today''s PublicTripShare, no
@@ -68174,17 +68173,17 @@ components:
       - any id other than the token in the address (no tripId, riderId, driverId, shareId, zoneId)
     PublicTripShareStopped:
       type: object
-      description: 'Shared trip page (contract.json#shareTrip.ridePage): Only a ride that ended with the rider in the car
-        and before the drop-off: the rider ended early (end_early), the driver completed farther from the drop-off than the
-        counts-as-arrived limit, or the driver cancelled on the way (finish.endedEarly). Never: a normal end, a cancel before
-        the rider is in, a no-show, an end by Movera''s staff or the system, a car that stands still during a ride. In the
-        ending transaction the server keeps on the trip''s links that show it (made with showsRoute, not stopped, not expired)
-        the time of the end and the time of the car''s latest position, if the server got it at most 120 s before (else the
-        place is unknown); never a second copy of the place: it is read from the trip''s own GPS trace and moved as in car.
-        Shown for the zone''s lastViewMinutes (0 = never), never after the link''s own expiresAt; the rider''s ''Stop sharing''
-        and the zone''s switch end it at once, as every link. Then 410 like every ended link. Never: any phone number (rider,
-        driver, contacts); any name (rider, driver first name or surname, contacts); saved places; fare, price, payment, tip;
-        rating; driver photo; any id other than the token in the address (no tripId, riderId, driverId, shareId, zoneId).'
+      description: 'v0.18.325 (contract.json#shareTrip.ridePage): Only a ride that ended with the rider in the car and before
+        the drop-off: the rider ended early (end_early), the driver completed farther from the drop-off than the counts-as-arrived
+        limit, or the driver cancelled on the way (finish.endedEarly). Never: a normal end, a cancel before the rider is in,
+        a no-show, an end by Movera''s staff or the system, a car that stands still during a ride. In the ending transaction
+        the server keeps on the trip''s links that show it (made with showsRoute, not stopped, not expired) the time of the
+        end and the time of the car''s latest position, if the server got it at most 120 s before (else the place is unknown);
+        never a second copy of the place: it is read from the trip''s own GPS trace and moved as in car. Shown for the zone''s
+        lastViewMinutes (0 = never), never after the link''s own expiresAt; the rider''s ''Stop sharing'' and the zone''s
+        switch end it at once, as every link. Then 410 like every ended link. Never: any phone number (rider, driver, contacts);
+        any name (rider, driver first name or surname, contacts); saved places; fare, price, payment, tip; rating; driver
+        photo; any id other than the token in the address (no tripId, riderId, driverId, shareId, zoneId).'
       required:
       - state
       - stoppedAt
