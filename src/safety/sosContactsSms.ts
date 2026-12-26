@@ -123,8 +123,9 @@ type SosIncident = { incident_id: string; zone_id: string | null; driver_id: str
  * The SMS step never fails the SOS (supervisor M2): it runs in its own savepoint; on any error only the savepoint is
  * rolled back, the case and the Movera alert stay, and the stored result is failed (sent 0).
  * `press` = the GPS of this driver press; the SMS position is press, then the car's fix, then the case's position
- * (never the rider's phone GPS first, supervisor S1). `pressedAt` = the time of this driver press: a place that is not
- * the press's own says its age when it is more than 120 seconds old then.
+ * (never the rider's phone GPS first, supervisor S1). `pressedAt` = the time of this driver press: a place measured
+ * more than 120 seconds before it says its age. v0.18.334 (contract sosPlaceTime): the press's own GPS too, by its
+ * own `at` (when the phone measured it); it is never taken as measured at the press.
  */
 export async function writeSosSms(
   trx: Trx,
@@ -168,7 +169,8 @@ async function smsRows(trx: Trx, incident: SosIncident, press: unknown, pressedA
   const emergency = country ? ((await emergencyNumbersFor(trx, country))[0]?.number ?? "112") : "112";
   const fix = incident.driver_fix as { measuredAt?: unknown } | null;
   const reported = incident.position as { at?: unknown } | null;
-  const position = latLng(press) ?? lastKnown(fix, fix?.measuredAt, pressedAt) ?? lastKnown(reported, reported?.at, pressedAt);
+  const sent = press as { at?: unknown } | null;
+  const position = lastKnown(press, sent?.at, pressedAt) ?? lastKnown(fix, fix?.measuredAt, pressedAt) ?? lastKnown(reported, reported?.at, pressedAt);
   const text = sosSmsText(lang, { driver: driver.first_name, position, emergency });
   const queued: string[] = [];
   // v0.18.151 (sosContactsSms.send.dailyCap): with an SMS company, the trip zone country's daily SMS limit, counted

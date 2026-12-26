@@ -453,7 +453,7 @@ S["ReviewDoneCommand"] = obj({"note": s(minLength=1, maxLength=500)}, ["note"], 
 SF = C["safety"]
 S["IncidentPosition"] = obj({"lat": n(minimum=-90, maximum=90), "lng": n(minimum=-180, maximum=180),
                              "accuracyM": n("Horizontal accuracy, metres.", minimum=0), "at": ref("Timestamp")},
-                            ["lat", "lng", "at"], "v0.7.0: a phone's GPS position, measured once (CONTRACT.md §15).")
+                            ["lat", "lng", "at"], "v0.7.0: a phone's GPS position, measured once (CONTRACT.md §15). v0.18.334 (contract.json#sosPlaceTime): at = when the phone measured this place, never when it was sent or pressed; no readable measured time = no position; accuracyM = this place's own width, left out when not known (never 0).")
 S["Incident"] = obj(OrderedDict([
     ("incidentId", ref("Id")), ("tripId", ref("Id")),
     ("kind", s("v0.7.0: contract.json#safety.incidentKinds (sos, driver_silent; v0.12.0 ride_check). Older rows may hold other snake_case kinds.",
