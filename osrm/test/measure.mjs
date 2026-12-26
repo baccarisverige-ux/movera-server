@@ -52,6 +52,9 @@ const facts = (steps) => {
 };
 const steppedRoute = (from, to) => ask(`/route/v1/driving/${text(from)};${text(to)}?overview=full&geometries=geojson&steps=true`);
 
+// Without `waypoints` every point of the line is a stop: OSRM then gives a depart and an arrive step at each of them.
+const matchPath = (line, throughOnly) => `/match/v1/driving/${line.map(([lng, lat]) => `${lng.toFixed(6)},${lat.toFixed(6)}`).join(";")}?steps=true&geometries=geojson&overview=full${throughOnly ? `&waypoints=0;${line.length - 1}` : ""}`;
+
 if (what === "routes") {
   const jobs = [];
   for (const [area, places] of Object.entries(AREAS)) for (let i = 0; i < 100; i++) {
@@ -86,7 +89,7 @@ if (what === "matches") {
   const lines = JSON.parse(readFileSync(`${dir}/lines.json`, "utf8")).filter((l) => l.line.length >= 50);
   const answers = await eightAtATime(lines.map(({ area, line }) => async () => ({
     area, points: line.length,
-    ...(await ask(`/match/v1/driving/${line.map(([lng, lat]) => `${lng.toFixed(6)},${lat.toFixed(6)}`).join(";")}?steps=true&geometries=geojson&overview=full`)),
+    ...(await ask(matchPath(line, true))),
   })));
   console.log(`${answers.length} matches of 50 to 100 points, 8 at a time: ${codes(answers)}; ${times(answers)}`);
   for (const area of Object.keys(AREAS)) {
@@ -96,6 +99,9 @@ if (what === "matches") {
     console.log(`  ${area}: ${good.length} Ok, ${whole.length} of them in one piece with every point used; a point was moved at most ${Math.max(...off).toFixed(1)} m`);
     console.log(`    ${facts(stepsOf(good.flatMap((a) => a.body.matchings)))}`);
   }
+  const { line } = lines[0];
+  const kinds = async (through) => { const { body } = await ask(matchPath(line, through)); return body.code === "Ok" ? stepsOf(body.matchings).map((x) => x.maneuver.type).reduce((n, t) => ({ ...n, [t]: (n[t] ?? 0) + 1 }), {}) : body.code; };
+  console.log(`  one line of ${line.length} points, steps by kind: with waypoints=first;last ${JSON.stringify(await kinds(true))}; without it ${JSON.stringify(await kinds(false))}`);
   if (answers.length < 300 || answers.some((a) => a.body.code !== "Ok")) process.exitCode = 1;
 }
 
