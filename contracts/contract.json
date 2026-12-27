@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.335",
+  "version": "0.18.338",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -4495,7 +4495,7 @@
       "payLink": "",
       "minAmount": null
     },
-    "liveLocationShare": false,
+    "liveLocationShare": true,
     "adjustPickupMeters": 30,
     "liveLocationSendEverySeconds": 8,
     "driverOneStreamFallback": {
@@ -12619,7 +12619,13 @@
   "liveLocation": {
     "note": "v0.18.144 (owner 2026-11-20, Rules decisions/session-2026-11-06.md; approved mockup screens 6-8, Rules plan/inspiration-ride-change-2026-11-20/APPROVED-mockup-ride-change.html; Rule 0): (1) the rider app's adjust-pickup banner on the searching screen and while the driver comes; (2) two-way live location sharing during an active ride, each side opts in with a 'Share my location' switch. Additive; X-Api-Version stays 0.5; no migration (positions are never stored).",
     "owner": "Also add bande on searching screen and while waiting for driver to adjust pickup depend of current rider location ! Also add on driver app on map he can see the rider prescise location when rider share his location and add share location on both app for rider and driver so they see each others",
-    "setting": "Per zone in the zone's rider document (rider_app_config; its own, else its country standard): liveLocation { share (boolean, default configDefaults.liveLocationShare FALSE (supervisor 2026-11-20: off until the load test passes the bar; rider GPS adds server load)), adjustPickupMeters (integer 0 or 10-500, default configDefaults.adjustPickupMeters 30; 0 = the adjust-pickup banner is off), sendEverySeconds (integer 5-10, default configDefaults.liveLocationSendEverySeconds 8) }, saved and published like every rider document field (settings.edit / settings.publish). Admin: Dispatch > Safety, card 'Live location', switch 'Riders and drivers can share their live location', number 'Adjust-pickup banner from (m)'. GET /rider/config always serves liveLocation with the three keys (stored value, else the default). The driver document gets nothing: the driver app learns the switch from the route's answer (409 live_location_off).",
+    "setting": "Per zone in the zone's rider document (rider_app_config; its own, else its country standard): liveLocation { share (boolean, default configDefaults.liveLocationShare TRUE (owner 2026-12-27 \"Rider + all places on\", v0.18.338, liveLocation.defaultOn; off by default from v0.18.144 until then, supervisor 2026-11-20: until the load test passes the bar); a zone's own saved share is served unchanged), adjustPickupMeters (integer 0 or 10-500, default configDefaults.adjustPickupMeters 30; 0 = the adjust-pickup banner is off), sendEverySeconds (integer 5-10, default configDefaults.liveLocationSendEverySeconds 8) }, saved and published like every rider document field (settings.edit / settings.publish). Admin: Dispatch > Safety, card 'Live location', switch 'Riders and drivers can share their live location', number 'Adjust-pickup banner from (m)'. GET /rider/config always serves liveLocation with the three keys (stored value, else the default). The driver document gets nothing: the driver app learns the switch from the route's answer (409 live_location_off).",
+    "defaultOn": {
+      "since": "0.18.338",
+      "owner": "Rider + all places on",
+      "source": "Owner 2026-12-27 ~17:1x UTC, question box (Rules plan/PRIORITY.md, T20 part 4 decided).",
+      "rule": "Share my location is ON by default: configDefaults.liveLocationShare true. This changes only the default: a zone whose rider document has its own saved liveLocation.share keeps it, served unchanged; a zone without one is served share true. No database step: no stored row is rewritten. X-Api-Version stays 0.5; nothing new on the wire (no new call, field or reason value; nothing removed or renamed)."
+    },
     "adjustPickup": {
       "when": "Rider app only, on the searching screen (requested / searching / offered) and while the driver comes (accepted / driver_to_pickup; NOT arrived: the pickup is fixed once the driver is there), when the phone's own GPS fix (accuracy 50 m or better) is more than liveLocation.adjustPickupMeters from the trip's pickup. adjustPickupMeters 0 = the banner is off in the zone.",
       "whileSearching": "One tap: POST /trips/{tripId}/route-quote { pickup: the GPS point, dropoff and stops as booked } then PATCH /trips/{tripId} { routeQuoteId } (v0.18.143 onTrip.routeChange.whileSearching, transition change_route); the new price is confirmed first when it changes (v0.18.143 riderConfirmNewPrice). Any distance. Nothing new on the server.",

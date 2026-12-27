@@ -17,8 +17,8 @@ import type { TripRow } from "../db/tripLog.js";
  */
 export const LIVE_LOCATION_CHANNEL = "movera_live_location";
 
-/** contract.json#configDefaults (liveLocationShare false: off until the load test passes, supervisor 2026-11-20; adjustPickupMeters, liveLocationSendEverySeconds); fixed here so an older contract copy works. */
-export const LIVE_LOCATION_DEFAULTS = { share: false, adjustPickupMeters: 30, sendEverySeconds: 8 } as const;
+/** contract.json#configDefaults (liveLocationShare true since v0.18.338, owner 2026-12-27 "Rider + all places on"; it was false from 2026-11-20 until then; adjustPickupMeters, liveLocationSendEverySeconds); fixed here so an older contract copy works. Only the default: a zone's own saved share is kept (liveLocationSetting). */
+export const LIVE_LOCATION_DEFAULTS = { share: true, adjustPickupMeters: 30, sendEverySeconds: 8 } as const;
 
 export type LiveLocationSetting = { share: boolean; adjustPickupMeters: number; sendEverySeconds: number };
 type Doc = Record<string, unknown>;

@@ -1,11 +1,11 @@
-# Movera API v0.18.335 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.338 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.335
+  version: 0.18.338
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.335 in this folder; this file must agree with them.
+    v0.18.338 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.335
+  version: 0.18.338
   source: contract.json
 paths:
   /auth/otp/request:
@@ -42190,22 +42190,23 @@ components:
         liveLocation:
           type: object
           description: 'v0.18.144 (contract.json#liveLocation): Per zone in the zone''s rider document (rider_app_config;
-            its own, else its country standard): liveLocation { share (boolean, default configDefaults.liveLocationShare FALSE
-            (supervisor 2026-11-20: off until the load test passes the bar; rider GPS adds server load)), adjustPickupMeters
-            (integer 0 or 10-500, default configDefaults.adjustPickupMeters 30; 0 = the adjust-pickup banner is off), sendEverySeconds
-            (integer 5-10, default configDefaults.liveLocationSendEverySeconds 8) }, saved and published like every rider
-            document field (settings.edit / settings.publish). Admin: Dispatch > Safety, card ''Live location'', switch ''Riders
-            and drivers can share their live location'', number ''Adjust-pickup banner from (m)''. GET /rider/config always
-            serves liveLocation with the three keys (stored value, else the default). The driver document gets nothing: the
-            driver app learns the switch from the route''s answer (409 live_location_off). Banner: Rider app only, on the
-            searching screen (requested / searching / offered) and while the driver comes (accepted / driver_to_pickup; NOT
-            arrived: the pickup is fixed once the driver is there), when the phone''s own GPS fix (accuracy 50 m or better)
+            its own, else its country standard): liveLocation { share (boolean, default configDefaults.liveLocationShare TRUE
+            (owner 2026-12-27 "Rider + all places on", v0.18.338, liveLocation.defaultOn; off by default from v0.18.144 until
+            then, supervisor 2026-11-20: until the load test passes the bar); a zone''s own saved share is served unchanged),
+            adjustPickupMeters (integer 0 or 10-500, default configDefaults.adjustPickupMeters 30; 0 = the adjust-pickup banner
+            is off), sendEverySeconds (integer 5-10, default configDefaults.liveLocationSendEverySeconds 8) }, saved and published
+            like every rider document field (settings.edit / settings.publish). Admin: Dispatch > Safety, card ''Live location'',
+            switch ''Riders and drivers can share their live location'', number ''Adjust-pickup banner from (m)''. GET /rider/config
+            always serves liveLocation with the three keys (stored value, else the default). The driver document gets nothing:
+            the driver app learns the switch from the route''s answer (409 live_location_off). Banner: Rider app only, on
+            the searching screen (requested / searching / offered) and while the driver comes (accepted / driver_to_pickup;
+            NOT arrived: the pickup is fixed once the driver is there), when the phone''s own GPS fix (accuracy 50 m or better)
             is more than liveLocation.adjustPickupMeters from the trip''s pickup. adjustPickupMeters 0 = the banner is off
             in the zone.'
           properties:
             share:
               type: boolean
-              default: false
+              default: true
             adjustPickupMeters:
               type: integer
               minimum: 0
