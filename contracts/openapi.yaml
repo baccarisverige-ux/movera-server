@@ -1,11 +1,11 @@
-# Movera API v0.18.335 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.336 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.335
+  version: 0.18.336
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.335 in this folder; this file must agree with them.
+    v0.18.336 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.335
+  version: 0.18.336
   source: contract.json
 paths:
   /auth/otp/request:
@@ -32585,6 +32585,49 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ZoneNameList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/payouts/{payoutId}:
+    get:
+      operationId: adminGetPayout
+      summary: One payout by its id
+      description: 'v0.18.312 (contract.json#payoutById): 200 Payout, exactly the row as one item of GET /admin/payouts for
+        the same admin; no new field. Read only: nothing is written and nothing is audited, as the list. The list''s zone
+        rule: a payout whose zone the admin covers; a Super admin every payout, also one without a zone. 404 not_found, reason
+        payout_not_found: no such payout, or a payout outside the admin''s zones; it is the same answer, so the answer never
+        says that a payout exists in another zone.'
+      tags:
+      - Admin · Money
+      x-actor:
+      - admin
+      x-permission: finance.read
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/PayoutId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payout'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
