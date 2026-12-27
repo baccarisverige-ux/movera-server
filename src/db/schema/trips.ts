@@ -117,6 +117,8 @@ export interface TripsTable {
   route_polyline: ColumnType<string | null, string | null | undefined, string | null>;
   /** v0.18.163 (migration 0138): the route the ETA follows now (trips/etaRoute.ts EtaRoute). */
   eta_route: ColumnType<unknown, string | null | undefined, string | null>;
+  /** contract.json#ownTurns.oneMaker (migration 0255): who made the line of the current leg, { leg, maker, line } (maps/ownTurns/leg.ts). */
+  turn_line: ColumnType<unknown, string | null | undefined, string | null>;
   /** v0.18.171 (migration 0140, contract.json#googleRoadLines.counter): Google Routes calls of this trip, the quote included. */
   google_route_calls: Generated<number>;
   /** v0.18.194 round 4 (migration 0151): re-routes used, for the whole trip (never reset by boarding or a driver change). */

@@ -1,4 +1,5 @@
 import type { Trx } from "../db/db.js";
+import { ownLineOf } from "../maps/ownTurns/leg.js";
 import { appendTripEvent, type TripRow } from "../db/tripLog.js";
 import { ETA_FIX_MAX_AGE_SECONDS, fixView, STALE_AFTER_SECONDS } from "../drivers/service.js";
 import { contract } from "../contract/contract.js";
@@ -113,7 +114,7 @@ export function etaHandler(router: Router, traffic?: Router): TimerHandler {
       if (followed === null && prepared !== null && prepared.target === target && held !== null && held.target === target) {
         const settings = await liveTrafficSettings(trx, trip.zone_id);
         if (settings.on) {
-          const f = followRoute(held, { lat: fix.lat, lng: fix.lng }, now, settings);
+          const f = followRoute(held, { lat: fix.lat, lng: fix.lng }, now, settings, ownLineOf(trip, target));
           followed = { kind: "eta_route", target, basis: etaRouteBasis(trip), route: f.route, leg: { distanceMeters: f.remainingMeters, durationSeconds: f.remainingSeconds, source: "google" } };
         }
       }
