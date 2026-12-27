@@ -26,7 +26,7 @@ export const MID = { lat: (FAR.lat + NORRMALM.lat) / 2, lng: FAR.lng };
 
 export type RoadWorld = Awaited<ReturnType<typeof roadWorld>>;
 
-export async function roadWorld(options: { hub?: NotificationHub; database?: TestDatabase } = {}) {
+export async function roadWorld(options: { hub?: NotificationHub; database?: TestDatabase; env?: Record<string, string> } = {}) {
   const database: TestDatabase = options.database ?? (await freshDatabase());
   const clock = { now: new Date("2026-11-08T12:00:00Z") };
   const google = { calls: 0, fail: false as false | "error" | "quota", asked: [] as LatLng[][], during: undefined as undefined | (() => Promise<void>), bend: false };
@@ -42,7 +42,7 @@ export async function roadWorld(options: { hub?: NotificationHub; database?: Tes
       return { distanceMeters: meters, durationSeconds: Math.round(meters / 5), source: "google", polyline: encodePolyline(line), points: line };
     },
   };
-  const app: FastifyInstance = await testWorld(database.db, database.url, clock, { traffic, ...(options.hub ? { hub: options.hub } : {}) });
+  const app: FastifyInstance = await testWorld(database.db, database.url, clock, { traffic, ...(options.hub ? { hub: options.hub } : {}), ...(options.env ? { env: options.env } : {}) });
   const sample = (name: string) => JSON.parse(readFileSync(`${CONTRACTS_DIR}/fixtures/config/${name}.json`, "utf8"));
   const dispatchDoc = sample("dispatch_document");
   await database.db.insertInto("config_live").values({ doc: "dispatch", zone_id: "Z001", version: 1, document: JSON.stringify(dispatchDoc), published_at: clock.now, published_by: null }).execute();

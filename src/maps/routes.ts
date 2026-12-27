@@ -8,7 +8,9 @@ import { API_PREFIX } from "../http/prefix.js";
 import { PlacesUnavailable, type Places } from "./places.js";
 import type { LatLng, Router } from "./routing.js";
 import { decodePolyline } from "./polyline.js";
-import { driverRoadLine, RoadLineCache } from "./roadLines.js";
+import { driverRoadLineLeg, RoadLineCache } from "./roadLines.js";
+import { routedByOf, withOwnTurns } from "./ownTurns/answer.js";
+import type { OwnRouteServer } from "./ownTurns/server.js";
 import { etaTarget } from "../trips/eta.js";
 import { TERMINAL, type TripStatus } from "../rules/transitions.js";
 import { zoneAt } from "../config/zoneLookup.js";
@@ -19,7 +21,8 @@ import { contractAtLeast } from "../drivers/reminders.js";
 /** contract §10: /locations/autocomplete, /geocode, /reverse-geocode, /routes, /routes/driving/{coordinates}. Read-only: no Idempotency-Key. */
 
 /** v0.18.171 (contract.json#googleRoadLines): `traffic` = the Google router (app.ts trafficRoads) for the driver's road line. */
-export type MapsDeps = { db: Db; jwtSecret: string; places: Places; router: Router; traffic?: Router; osrmUrl?: string; clock?: () => Date };
+/** ownRoutes (contract.json#ownTurns.connection): our own route server, only for the driver's line and turns; unset = as before. */
+export type MapsDeps = { db: Db; jwtSecret: string; places: Places; router: Router; traffic?: Router; osrmUrl?: string; ownRoutes?: OwnRouteServer; clock?: () => Date };
 
 const LANGUAGES = ["sv", "en", "fr"];
 const NAV_PER_MINUTE = 30;
@@ -210,10 +213,15 @@ export async function mapsRoutes(app: FastifyInstance, deps: MapsDeps): Promise<
       });
       // v0.18.171 (contract.json#googleRoadLines.navigation, replaces the text above): the stored Google route cut at
       // the car, or one Google call off it (maps/roadLines.ts); code stays Ok (owner Q1), `source` says which.
-      const line = await driverRoadLine(deps.db, who.subjectId, points, deps.clock?.() ?? new Date(), deps.traffic, roadLineCache, app.log);
+      const made = await driverRoadLineLeg(deps.db, who.subjectId, points, deps.clock?.() ?? new Date(), deps.traffic, roadLineCache, app.log);
+      // contract.json#ownTurns (the turns, shape A): the answer above is made first; only when every condition holds
+      // are its line and steps replaced by our own route server's (its distance and duration stay). routedBy says who
+      // made the line, in every answer.
+      const answer = deps.ownRoutes !== undefined ? await withOwnTurns(deps.db, deps.ownRoutes, made.leg, made.line) : { line: made.line, routedBy: routedByOf(made.line), legs: [] };
+      const line = answer.line;
       // Review round 2: an older app build (X-Contract-Version below 0.18.194) still gets the asked points.
       const geometry = line.points.length === 0 && wantsLegacyGeometry(request.headers["x-contract-version"]) ? points : line.points;
-      return reply.status(200).send({ code: "Ok", routes: [{ distance: line.distanceMeters, duration: line.durationSeconds, geometry: { type: "LineString", coordinates: geometry.map((p) => [p.lng, p.lat]) }, legs: [] }], waypoints: [], source: line.source });
+      return reply.status(200).send({ code: "Ok", routes: [{ distance: line.distanceMeters, duration: line.durationSeconds, geometry: { type: "LineString", coordinates: geometry.map((p) => [p.lng, p.lat]) }, legs: answer.legs }], waypoints: [], source: line.source, routedBy: answer.routedBy });
     }
     const params = new URLSearchParams();
     for (const name of ["overview", "steps", "annotations", "alternatives"]) if (query[name] !== undefined) params.set(name, String(query[name]));

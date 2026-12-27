@@ -6,6 +6,7 @@ import type { TripRow } from "../db/tripLog.js";
 import { liveTrafficSettings, type LiveTrafficSettings } from "../maps/liveTraffic.js";
 import { alongRoute, decodePolyline } from "../maps/polyline.js";
 import { EstimateRouter, haversineKm, type LatLng, type Router } from "../maps/routing.js";
+import { ownLineOf } from "../maps/ownTurns/leg.js";
 
 /**
  * v0.18.163 (contract.json#liveTraffic.calls; owner 2026-11-25 "the cheapest method, about 2 Google calls per trip"):
@@ -140,9 +141,13 @@ export const asRoute = (value: unknown): EtaRoute | null => {
 };
 
 /** What this tick shows from `route` at `fix`, and whether Google must be asked again. */
-export function followRoute(route: EtaRoute, fix: LatLng, now: Date, s: Pick<LiveTrafficSettings, "offRouteMeters" | "offRouteSeconds" | "behindMinutes">): { route: EtaRoute; remainingMeters: number; remainingSeconds: number; recall: boolean } {
+export function followRoute(route: EtaRoute, fix: LatLng, now: Date, s: Pick<LiveTrafficSettings, "offRouteMeters" | "offRouteSeconds" | "behindMinutes">, ownLine: LatLng[] | null = null): { route: EtaRoute; remainingMeters: number; remainingSeconds: number; recall: boolean } {
   const points = decodePolyline(route.polyline);
-  const { offMeters, remainingMeters } = alongRoute(points, fix);
+  const along = alongRoute(points, fix);
+  const { remainingMeters } = along;
+  // contract.json#ownTurns.googleAsks (design point 6): while the leg is on OUR line (trips.turn_line), a car on that
+  // line is not off the route; the time still comes from Google's line. Leaving both lines is off, as before.
+  const offMeters = ownLine === null ? along.offMeters : Math.min(along.offMeters, alongRoute(ownLine, fix).offMeters);
   const speed = route.meters > 0 && route.seconds > 0 ? route.meters / route.seconds : 0;
   const remainingSeconds = speed > 0 ? remainingMeters / speed : 0;
   const end = points.length > 0 ? points[points.length - 1]! : fix;
@@ -181,7 +186,7 @@ export async function prepareEtaRoute(ex: Executor, trip: TripRow, target: "pick
   }
   let followed: ReturnType<typeof followRoute> | null = null;
   if (route !== null) {
-    followed = followRoute(route, fix, now, settings);
+    followed = followRoute(route, fix, now, settings, ownLineOf(trip, target));
     if (!followed.recall) return { kind: "eta_route", target, basis, route: followed.route, leg: { distanceMeters: followed.remainingMeters, durationSeconds: followed.remainingSeconds, source: "google" } };
   }
   // v0.18.171 (contract.json#googleRoadLines.atCap / spacing / dailyBudget): no call at the trip's cap (the quote

@@ -1,4 +1,5 @@
 import { promotionRoutes } from "./promotions/routes.js";
+import { OwnRouteServer } from "./maps/ownTurns/server.js";
 import { GoogleRoutesRouter, setLiveTrafficConfigured } from "./maps/googleRoutes.js";
 import { noteSilentFallback, setSilentFallbackLog } from "./maps/liveTraffic.js";
 import { configureSessionCache, SESSION_REVOKED_CHANNEL } from "./auth/sessionCache.js";
@@ -521,7 +522,10 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     await invoiceRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) }); // v0.18.226 P1b ride invoices (contract.json#sellerDetails.invoice)
     await adminEventRoutes(app, { db, jwtSecret, ...(hub ? { hub } : {}), ...(clock ? { clock } : {}) });
     // v0.18.171 (contract.json#googleRoadLines): the driver's road line may ask Google (trafficRoads); POST /routes stays on `roads`.
-    await mapsRoutes(app, { db, jwtSecret, places: search, router: roads, ...(trafficRoads ? { traffic: trafficRoads } : {}), ...(clock ? { clock } : {}) });
+    // contract.json#ownTurns.connection (design point 2): our own route server, its OWN connection, used by GET
+    // /routes/driving only (never `roads`: prices, paid km and Ride Check keep theirs). OSRM_URL is never read for it.
+    const ownRoutes = env.OWN_ROUTES_URL !== undefined ? new OwnRouteServer(env.OWN_ROUTES_URL, { log: app.log }) : undefined;
+    await mapsRoutes(app, { db, jwtSecret, places: search, router: roads, ...(trafficRoads ? { traffic: trafficRoads } : {}), ...(ownRoutes ? { ownRoutes } : {}), ...(clock ? { clock } : {}) });
     await googleBudgetRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     await riderGroupRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) }); // v0.18.210 rider groups (admin only)
   }
