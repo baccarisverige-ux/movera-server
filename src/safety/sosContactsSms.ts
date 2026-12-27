@@ -108,12 +108,36 @@ const latLng = (raw: unknown): LatLng | null => {
   return r && typeof r.lat === "number" && typeof r.lng === "number" ? { lat: r.lat, lng: r.lng } : null;
 };
 
-/** A last known place with its age at the press; no readable time, or 120 seconds or less = as a place without an age. */
-function lastKnown(raw: unknown, measuredAt: unknown, pressedAt: Date): SmsPlace | null {
+/** A last known place with its age at `at`; no readable time, or 120 seconds or less = as a place without an age. */
+function lastKnown(raw: unknown, measuredAt: unknown, at: Date): SmsPlace | null {
   const place = latLng(raw);
   if (!place || typeof measuredAt !== "string") return place;
-  const seconds = (pressedAt.getTime() - Date.parse(measuredAt)) / 1000;
+  const seconds = (at.getTime() - Date.parse(measuredAt)) / 1000;
   return seconds > STALE_AFTER_SECONDS ? { ...place, ageMinutes: Math.floor(seconds / 60) } : place;
+}
+
+type Measured = { raw: unknown; measuredAt: unknown };
+
+/** When a place was measured, in ms; a time ahead of `now` (a phone clock ahead) counts as `now`; none readable: null. */
+function measuredMs(place: Measured, now: Date): number | null {
+  if (!latLng(place.raw) || typeof place.measuredAt !== "string") return null;
+  const ms = Date.parse(place.measuredAt);
+  return Number.isNaN(ms) ? null : Math.min(ms, now.getTime());
+}
+
+/**
+ * S1 (b) (contract.json#sosSmsNewestPlace, working name NEXT_SOS_SMS): of the driver's own places (the press's GPS
+ * first, then the car's latest), the one measured last; equal or unreadable times keep that order. Its age is counted to
+ * `now`, when the SMS is written.
+ */
+function newestOwnPlace(places: Measured[], now: Date): SmsPlace | null {
+  let best: { place: Measured; ms: number | null } | null = null;
+  for (const place of places) {
+    if (!latLng(place.raw)) continue;
+    const ms = measuredMs(place, now);
+    if (best === null || (ms !== null && (best.ms === null || ms > best.ms))) best = { place, ms };
+  }
+  return best ? lastKnown(best.place.raw, best.place.measuredAt, now) : null;
 }
 
 type SosIncident = { incident_id: string; zone_id: string | null; driver_id: string | null; position: unknown; driver_fix: unknown };
@@ -126,12 +150,15 @@ type SosIncident = { incident_id: string; zone_id: string | null; driver_id: str
  * (never the rider's phone GPS first, supervisor S1). `pressedAt` = the time of this driver press: a place measured
  * more than 120 seconds before it says its age. v0.18.334 (contract sosPlaceTime): the press's own GPS too, by its
  * own `at` (when the phone measured it); it is never taken as measured at the press.
+ * S1 (b) (contract sosSmsNewestPlace, NEXT_SOS_SMS; replaces the two rules above, kept here as written): the
+ * newest of the press's GPS and the car's place now, by when each was measured; the case's position only when neither
+ * has a place; the age is counted to `now`, when the SMS is written. `_pressedAt` is no longer read.
  */
 export async function writeSosSms(
   trx: Trx,
   incident: SosIncident,
   press: unknown,
-  pressedAt: Date,
+  _pressedAt: Date,
   connected: boolean,
   now: Date,
   warn?: (data: Record<string, unknown>, message: string) => void,
@@ -139,7 +166,7 @@ export async function writeSosSms(
   await sql`SAVEPOINT sos_contacts_sms`.execute(trx);
   let written: { result: SosContactsSms; queued: string[] };
   try {
-    written = await smsRows(trx, incident, press, pressedAt, connected, now);
+    written = await smsRows(trx, incident, press, connected, now);
     await sql`RELEASE SAVEPOINT sos_contacts_sms`.execute(trx);
   } catch (error) {
     await sql`ROLLBACK TO SAVEPOINT sos_contacts_sms`.execute(trx);
@@ -154,7 +181,7 @@ export async function writeSosSms(
   return written;
 }
 
-async function smsRows(trx: Trx, incident: SosIncident, press: unknown, pressedAt: Date, connected: boolean, now: Date): Promise<{ result: SosContactsSms; queued: string[] }> {
+async function smsRows(trx: Trx, incident: SosIncident, press: unknown, connected: boolean, now: Date): Promise<{ result: SosContactsSms; queued: string[] }> {
   const at = now.toISOString();
   const zone = incident.zone_id ? await trx.selectFrom("zones").select("country").where("zone_id", "=", incident.zone_id).executeTakeFirst() : undefined;
   const country = zone?.country ?? null;
@@ -167,10 +194,14 @@ async function smsRows(trx: Trx, incident: SosIncident, press: unknown, pressedA
   const phoneCountry = (await driverCountry(trx, incident.driver_id)) ?? country;
   const lang = await noticeLanguage(trx, { actor: "driver", id: incident.driver_id, language: driver.language }, incident.zone_id);
   const emergency = country ? ((await emergencyNumbersFor(trx, country))[0]?.number ?? "112") : "112";
-  const fix = incident.driver_fix as { measuredAt?: unknown } | null;
+  const kept = incident.driver_fix as { measuredAt?: unknown } | null;
   const reported = incident.position as { at?: unknown } | null;
   const sent = press as { at?: unknown } | null;
-  const position = lastKnown(press, sent?.at, pressedAt) ?? lastKnown(fix, fix?.measuredAt, pressedAt) ?? lastKnown(reported, reported?.at, pressedAt);
+  // S1 (b): the car's place NOW (the copy kept when the case opened only when the server has none); the newest of the
+  // driver's own places, aged to now; the case's own place (it may be the rider's phone) only when there is no other.
+  const live = await trx.selectFrom("driver_locations").select(["lat", "lng", "measured_at"]).where("driver_id", "=", incident.driver_id).executeTakeFirst();
+  const carNow: Measured = live ? { raw: { lat: live.lat, lng: live.lng }, measuredAt: live.measured_at.toISOString() } : { raw: kept, measuredAt: kept?.measuredAt };
+  const position = newestOwnPlace([{ raw: press, measuredAt: sent?.at }, carNow], now) ?? lastKnown(reported, reported?.at, now);
   const text = sosSmsText(lang, { driver: driver.first_name, position, emergency });
   const queued: string[] = [];
   // v0.18.151 (sosContactsSms.send.dailyCap): with an SMS company, the trip zone country's daily SMS limit, counted

@@ -1,4 +1,3 @@
-import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bookAndAccept, Driver, fakeOsrm, newKey, PLACES, Sim, type Rider } from "../e2e/harness.js";
 
@@ -59,10 +58,11 @@ describe("the SOS SMS says how old a last known place is", () => {
     expect(text).not.toMatch(/Position ?: https/);
   });
 
-  it("the age counts from this driver's press, also on a case the rider opened earlier", async () => {
+  // S1 (b) (contract sosSmsNewestPlace): the car's place NOW, not the copy kept when the rider opened the case.
+  it("the age counts from the car's place now, also on a case the rider opened earlier", async () => {
     await lastPlace(60);
     expect((await rider.post(`/rider/trips/${tripId}/sos`, { at: sim.clock.now.toISOString() }, newKey("sos"))).status).toBe(200);
-    await sim.db.updateTable("incidents").set({ driver_fix: sql`jsonb_set(driver_fix::jsonb, '{measuredAt}', to_jsonb(${new Date(sim.clock.now.getTime() - 400_000).toISOString()}::text))` }).where("trip_id", "=", tripId).where("status", "=", "open").execute();
+    await lastPlace(400);
     expect(await press()).toContain("Last known position (6 min ago): ");
   });
 
@@ -87,7 +87,8 @@ describe("the SOS SMS says how old a last known place is", () => {
     [121, `Last known position (2 min ago): ${LINK}`],
     [120, `Position: ${LINK}`],
   ])("the press's own place measured %i s before the press says its age only when old", async (seconds, place) => {
-    await lastPlace(0);
+    // S1 (b): the car's place is older here, so the press's own place is the newest.
+    await lastPlace(seconds + 60);
     const own = { lat: 59.33, lng: 18.06, accuracyM: 8, at: new Date(sim.clock.now.getTime() - seconds * 1000).toISOString() };
     expect(await press({ position: own })).toBe(today(place));
   });
