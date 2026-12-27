@@ -94,7 +94,8 @@ export async function listTrips(ex: Executor, who: Principal, input: TripQuery, 
     const fix = r.driver_id && !TERMINAL.has(r.status as TripStatus) ? fixOf.get(r.driver_id) : undefined;
     const renewal = renewals.get(r.trip_id);
     const projection = renewal ? { ...withEta(r, fix, now, "admin"), cardRenewal: renewal } : withEta(r, fix, now, "admin");
-    const row = fix ? { ...projection, driverLocation: fixView(fix) } : projection;
+    // LOC-5 (Fable A3): the shown place is the last good one, so its width is the good one's (as trips/service.ts).
+    const row = fix ? { ...projection, driverLocation: fixView({ ...fix, accuracy: fix.good_accuracy ?? fix.accuracy }) } : projection;
     return matchOf ? { ...row, searchMatch: matchOf(r) } : row;
   });
   return withTotal({ items, nextCursor: rows.length > input.limit && last ? cursorOf(last.created_at, last.trip_id) : null }, await totalAfterPage(counting));

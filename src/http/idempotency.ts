@@ -57,8 +57,20 @@ export function canonicalJson(value: unknown): string {
   return `{${entries.map(([name, item]) => `${JSON.stringify(name)}:${canonicalJson(item)}`).join(",")}}`;
 }
 
+/**
+ * LOC-9 (contract.json#sendAge.field): the driver app works out a place's age again for every send, so a retry carries a
+ * larger location.ageAtSendMs and is still the same request. Only that one path is left out: `location` is where every
+ * command with a stored key takes its place (Arrived, a stop's Arrived, cancel, go online); POST /driver/location
+ * (fixes[]) stores no key at all. The place itself (lat, lng, accuracy, measuredAt) still counts.
+ */
+function withoutSendAge(body: unknown): unknown {
+  const location = (body as { location?: unknown } | null | undefined)?.location;
+  if (typeof location !== "object" || location === null || !("ageAtSendMs" in location)) return body;
+  return { ...(body as object), location: { ...location, ageAtSendMs: undefined } };
+}
+
 export function bodyHash(body: unknown): string {
-  return createHash("sha256").update(canonicalJson(body)).digest("hex");
+  return createHash("sha256").update(canonicalJson(withoutSendAge(body))).digest("hex");
 }
 
 /**

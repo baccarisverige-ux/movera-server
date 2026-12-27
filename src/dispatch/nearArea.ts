@@ -3,7 +3,7 @@ import { GEOMETRY_TTL_MS } from "../config/geometryCache.js";
 import type { Executor } from "../db/db.js";
 import type { Database } from "../db/schema.js";
 import { STALE_AFTER_SECONDS } from "../drivers/service.js";
-import { positionCounts } from "../drivers/fixAge.js";
+import { heardCounts, positionCounts } from "../drivers/fixAge.js";
 
 import type { Bounds } from "../zones/geometry.js";
 
@@ -79,6 +79,39 @@ function nearCondition(ex: Executor, where: Near, now: Date) {
 }
 
 /**
+ * Owner 26 Dec (Rules decisions/session-2026-12-26-account2-answers.md:15, :17): the drivers whose good place does not count
+ * but whose newest rough place does (drivers/fixAge.ts heardCounts), by that rough place: offers are made from it. Only rows
+ * whose newest position is wide, on the partial index driver_locations_heard_zone (migration 0234).
+ */
+function heardCondition(ex: Executor, where: Near, now: Date) {
+  const freshAfter = new Date(now.getTime() - STALE_AFTER_SECONDS * 1000);
+  // positionCounts can be NULL (an empty column), so IS NOT TRUE, never NOT.
+  const rough = sql<boolean>`(${heardCounts(now)} AND ${positionCounts(now)} IS NOT TRUE)`;
+  if ("zoneId" in where) {
+    const zoneId = where.zoneId;
+    return (eb: ExpressionBuilder<Database, "driver_locations">) => eb.and([eb("driver_locations.heard_zone_id", "=", zoneId), eb("driver_locations.wide", "=", true), eb("driver_locations.received_at", ">", freshAfter), rough]);
+  }
+  const box = where.box;
+  const zones = ex
+    .selectFrom("zones")
+    .select("zones.zone_id")
+    .where((eb) => eb.or([
+      eb.and([eb("zones.south", "<=", box.north), eb("zones.north", ">=", box.south), eb("zones.west", "<=", box.east), eb("zones.east", ">=", box.west)]),
+      eb("zones.updated_at", ">", new Date(now.getTime() - ZONE_EDIT_LAG_MS)),
+    ]));
+  return (eb: ExpressionBuilder<Database, "driver_locations">) => eb.and([
+    eb.or([
+      eb(sql.ref("driver_locations.heard_zone_id"), "=", sql<string>`ANY(ARRAY(${zones}))`),
+      eb("driver_locations.heard_zone_id", "is", null),
+    ]),
+    eb("driver_locations.wide", "=", true), eb("driver_locations.received_at", ">", freshAfter),
+    rough,
+    eb("driver_locations.heard_lat", ">=", box.south), eb("driver_locations.heard_lat", "<=", box.north),
+    eb("driver_locations.heard_lng", ">=", box.west), eb("driver_locations.heard_lng", "<=", box.east),
+  ]);
+}
+
+/**
  * `selectFrom("drivers")` joined with "driver_locations" for the drivers whose fresh position is `where` (and passes
  * `keep`, e.g. inside the polygon), or null when there are none. Few (at most BY_KEY_MAX): each read by its primary
  * key (a fenced LATERAL per id: OFFSET 0 keeps the planner from turning the list into a scan of every driver ever
@@ -87,10 +120,15 @@ function nearCondition(ex: Executor, where: Near, now: Date) {
  * Either way the rows carry the drivers and driver_locations columns under those names.
  */
 export async function driversNear(ex: Executor, where: Near, now: Date, keep: (p: { lat: number; lng: number }) => boolean = () => true) {
-  const condition = nearCondition(ex, where, now);
-  const found = await ex.selectFrom("driver_locations").select(["driver_locations.driver_id", "driver_locations.lat", "driver_locations.lng"]).where(condition).limit(BY_KEY_MAX + 1).execute();
+  const good = nearCondition(ex, where, now);
+  const rough = heardCondition(ex, where, now);
+  const condition = (eb: ExpressionBuilder<Database, "driver_locations">) => eb.or([good(eb), rough(eb)]);
+  const found = await ex.selectFrom("driver_locations").select(["driver_locations.driver_id", "driver_locations.lat", "driver_locations.lng"]).where(good).limit(BY_KEY_MAX + 1).execute();
+  // Owner 26 Dec: and the drivers whose newest rough place is around (their good place does not count), by that place.
+  const heard = found.length > BY_KEY_MAX ? [] : await ex.selectFrom("driver_locations").select(["driver_locations.driver_id", "driver_locations.heard_lat as lat", "driver_locations.heard_lng as lng"]).where(rough).limit(BY_KEY_MAX + 1).execute();
+  const around = [...found, ...heard.flatMap((p) => (p.lat !== null && p.lng !== null ? [{ driver_id: p.driver_id, lat: p.lat, lng: p.lng }] : []))];
   // More than BY_KEY_MAX positions around: dense, the plain join at once (the positions read stops there).
-  const ids = found.length > BY_KEY_MAX ? null : found.filter(keep).map((p) => p.driver_id);
+  const ids = around.length > BY_KEY_MAX ? null : around.filter(keep).map((p) => p.driver_id);
   if (ids !== null && ids.length === 0) return null;
   if (ids === null || ids.length > BY_KEY_MAX) {
     return ex.selectFrom("drivers").innerJoin("driver_locations", "driver_locations.driver_id", "drivers.driver_id").where(condition);
