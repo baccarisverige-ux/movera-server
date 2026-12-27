@@ -178,8 +178,13 @@ describe("the server decides, on every request", () => {
       "GET /admin/tickets/:ticketId/context": { actors: ["admin"], permission: "support.reply" },
       "GET /admin/tickets/:ticketId/context/reports": { actors: ["admin"], permission: "support.reply" },
       "POST /admin/tickets/:ticketId/note": { actors: ["admin"], permission: "support.reply" }, // v0.18.317
+      "POST /support/tickets/:ticketId/solved": { actors: ["rider", "driver"] }, // 0.18.323, and the four of the admin
+      "GET /admin/support/ai": { actors: ["admin"], permission: "settings.edit" },
+      "PUT /admin/support/ai": { actors: ["admin"], permission: "settings.edit" },
+      "POST /admin/support/ai/testers": { actors: ["admin"], permission: "settings.edit" },
+      "POST /admin/support/ai/testers/remove": { actors: ["admin"], permission: "settings.edit" },
     });
-    const open = new Set([...RULES.open, ...RULES.runningRide.open.filter((r) => !r.includes("{"))].map((r) => r.replace(/\{(\w+)\}/g, ":$1")));
+    const open = new Set([...RULES.open, "POST /support/tickets/{ticketId}/solved" /* 0.18.323 */, ...RULES.runningRide.open.filter((r) => !r.includes("{"))].map((r) => r.replace(/\{(\w+)\}/g, ":$1")));
     await rider.get("/rider/profile"); // a token older than 15 minutes is refreshed first, like the app
     await moderate("banned");
     let refused = 0;

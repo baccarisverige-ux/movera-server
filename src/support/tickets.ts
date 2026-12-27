@@ -4,6 +4,7 @@ import { sql } from "kysely";
 import type { Principal } from "../auth/guard.js";
 import { contract } from "../contract/contract.js";
 import type { Executor, Trx } from "../db/db.js";
+import type { AiState } from "../db/schema/support.js";
 import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { audit } from "../admin/audit.js";
@@ -14,6 +15,8 @@ import * as desk from "./desk.js";
 import { CLAIM_OVER, givenTo } from "./claims.js";
 import { pokeAlerts } from "../alerts/detector.js";
 import { pushSupportAnswer } from "./answerPush.js";
+import { type Answer, AI_HANDED, AI_MESSAGE, aiHas, aiStarts, callStaff, aiStateFor, handOver, heChose, heWrote } from "./ai/flow.js";
+import { AI_NAME } from "./ai/words.js";
 import { greet, sendAuto, unreadForPerson } from "./autoMessages.js";
 import { assertMayOpen, holderDetails, mayOpen, mayOpenSql, type Staff, staffOf } from "./access.js";
 import { historyOf } from "./history.js";
@@ -65,6 +68,11 @@ type TicketRow = {
   taken_at?: Date | null;
   feedback_stars?: number | null;
   person_read_n?: string;
+  /** 0.18.323 (migration 0251, ai/flow.ts): who has it, the AI or a person. */
+  ai_state?: AiState | null;
+  handed_at?: Date | null;
+  handed_reason?: string | null;
+  ai_danger?: boolean;
   /** v0.18.299: inbox.ts stageOf, the staff's reads only. */
   stage?: Stage;
 };
@@ -74,10 +82,13 @@ export function ticketView(row: TicketRow, messages?: readonly MessageRow[], opt
   // v0.18.18 (owner "Real name from Team"): the first name set in Team; never an e-mail. The person's apps fall back
   // to the first word of the name only when it is not an e-mail (older accounts).
   // Checker LOW4: without a first name the apps show only "Movera Support" (no word of the old name).
+  const aiState = aiStateFor(row, opts.person === true || opts.toPerson === true);
   const nameOf = (m: MessageRow) => m.admin_first || undefined;
   const messageView = (m: MessageRow) => {
     const name = m.sender === "support" ? nameOf(m) : undefined;
-    return { messageId: m.message_id, from: m.sender, text: m.text, at: m.at.toISOString(), ...(m.auto ? { auto: m.auto } : {}), ...(name ? { adminName: name, ...(opts.person || opts.toPerson ? { supportName: name } : {}) } : {}) };
+    // 0.18.323: the AI has no staff member; its name stands where his would.
+    const ofAi = (m.auto === AI_MESSAGE || m.auto === AI_HANDED) && (opts.person || opts.toPerson);
+    return { messageId: m.message_id, from: m.sender, text: m.text, at: m.at.toISOString(), ...(m.auto ? { auto: m.auto } : {}), ...(name ? { adminName: name, ...(opts.person || opts.toPerson ? { supportName: name } : {}) } : {}), ...(ofAi ? { supportName: AI_NAME } : {}) };
   };
   return {
     ticketId: row.ticket_id,
@@ -98,6 +109,9 @@ export function ticketView(row: TicketRow, messages?: readonly MessageRow[], opt
     // v0.18.202: admin views only: the person wrote last and no support message came after (desk.refreshWaiting).
     ...(opts.person ? {} : { unreadForAdmin: row.waiting_since != null }),
     ...(row.stage ? { stage: row.stage } : {}),
+    // 0.18.323 (contract.json#supportDesk.aiFirst.state): absent = a person's from the start. Why it was handed over: staff only.
+    ...(aiState ? { aiState } : {}),
+    ...(row.handed_at && !opts.person && !opts.toPerson ? { handedAt: row.handed_at.toISOString(), handedReason: row.handed_reason } : {}),
     // v0.18.231 (personUnread): the person's own views only.
     ...(opts.unread === undefined ? {} : { unread: opts.unread }),
     ...(messages ? { messages: messages.map(messageView) } : {}),
@@ -191,7 +205,10 @@ export async function openTicket(trx: Trx, who: Who, body: { tripId?: string; ca
   await limitedSupport(trx, who, now, { newTicket: true });
   const country = await desk.personCountry(trx, who);
   await desk.assertTopicOn(trx, zoneId, body.category, country);
-  const assignee = await desk.autoAssignee(trx, zoneId, body.category, country, (role) => (isAdminRole(role) ? permissionsOf(role) : []));
+  const ticketCountry = (await desk.countryOfZone(trx, zoneId)) ?? country;
+  // 0.18.323: the AI answers first where it is on; then nobody of the staff gets it, waits or is called before the hand-over.
+  const ai = await aiStarts(trx, who, { ...body, country: ticketCountry }, now);
+  const assignee = ai.begin ? null : await desk.autoAssignee(trx, zoneId, body.category, country, (role) => (isAdminRole(role) ? permissionsOf(role) : []));
   const ticketId = newId("tkt", now.getTime());
   const row = await trx
     .insertInto("support_tickets")
@@ -202,7 +219,7 @@ export async function openTicket(trx: Trx, who: Who, body: { tripId?: string; ca
       driver_id: who.actor === "driver" ? who.subjectId : null,
       trip_id: body.tripId ?? null,
       zone_id: zoneId,
-      country: (await desk.countryOfZone(trx, zoneId)) ?? country,
+      country: ticketCountry,
       category: body.category,
       subject: body.subject,
       // A ride dispute or a safety question is looked at first.
@@ -214,8 +231,13 @@ export async function openTicket(trx: Trx, who: Who, body: { tripId?: string; ca
     })
     .returningAll()
     .executeTakeFirstOrThrow();
-  await trx.insertInto("ticket_messages").values({ message_id: newId("tmg", now.getTime()), ticket_id: ticketId, sender: who.actor, admin_id: null, text: body.text, at: now }).execute();
+  const first = await trx.insertInto("ticket_messages").values({ message_id: newId("tmg", now.getTime()), ticket_id: ticketId, sender: who.actor, admin_id: null, text: body.text, at: now }).returning("n").executeTakeFirstOrThrow();
+  if (ai.begin) {
+    await ai.begin(row as TicketRow, first.n);
+    return ownTicket(trx, who, ticketId, now);
+  }
   if (assignee) await audit(trx, { adminId: null, action: "ticket.assign", targetType: "ticket", targetId: ticketId, zoneId, detail: { before: null, after: assignee, reason: "topic" }, at: now });
+  await ai.number?.(row as TicketRow);
   await sendAuto(trx, row as TicketRow, "person_wrote", now);
   await desk.refreshWaiting(trx, ticketId);
   // v0.18.23: the "Support ticket waiting" admin alert at once.
@@ -263,12 +285,24 @@ export async function writeOwnTicket(trx: Trx, who: Who, ticketId: string, text:
   // Owner 2026-11-02 "Can't write": a solved ticket takes no more messages; the person opens a new ticket.
   if (row.status === "resolved") throw new ApiError("invalid_transition", "This ticket is solved. Open a new ticket.", { reason: "ticket_solved" });
   await limitedSupport(trx, who, now, { newTicket: false });
-  await trx.insertInto("ticket_messages").values({ message_id: newId("tmg", now.getTime()), ticket_id: ticketId, sender: who.actor, admin_id: null, text, at: now }).execute();
+  const { n } = await trx.insertInto("ticket_messages").values({ message_id: newId("tmg", now.getTime()), ticket_id: ticketId, sender: who.actor, admin_id: null, text, at: now }).returning("n").executeTakeFirstOrThrow();
   await trx.updateTable("support_tickets").set({ status: "open", updated_at: now, last_message_at: now }).where("ticket_id", "=", ticketId).execute();
+  if (aiHas(row.ai_state)) {
+    await heWrote(trx, row, n, text, now);
+    return ownTicket(trx, who, ticketId, now);
+  }
   await desk.refreshWaiting(trx, ticketId);
   // Plan job 19: the alert sweep at once, as for a new ticket (who is alerted does not change).
   await pokeAlerts(trx, now);
   return ownTicket(trx, who, ticketId);
+}
+
+/** 0.18.323 (contract.json#supportDesk.aiFirst.solvedCall): his answer to the server's open question. */
+export async function answerSolved(trx: Trx, who: Who, ticketId: string, answer: Answer, now: Date) {
+  const row = await trx.selectFrom("support_tickets").selectAll().where("ticket_id", "=", ticketId).where(ownColumn(who), "=", who.subjectId).where((eb) => eb.or([eb("opened_by", "!=", "admin"), eb("visible_to_person", "=", true)])).forUpdate().executeTakeFirst();
+  if (row === undefined) throw notFound("No such ticket.", "ticket_not_found");
+  await heChose(trx, row, answer, now);
+  return ownTicket(trx, who, ticketId, now);
 }
 
 /** v0.18.231 (contract.json#supportDesk.feedback): stars and / or a comment, once, when the conversation is over. */
@@ -439,9 +473,13 @@ async function assertMine(ex: Executor, who: Principal, row: TicketRow): Promise
   await assertMayOpen(ex, who, row);
 }
 
+const TAKES_FROM_AI: ReadonlySet<DeskCommand["verb"]> = new Set(["claim", "assign", "waiting", "solve", "finish"]);
+
 export async function adminDeskCommand(trx: Trx, who: Principal, ticketId: string, command: DeskCommand, now: Date) {
   const row = await ticketForAdmin(trx, who, ticketId, true);
   if (command.verb !== "claim" && command.verb !== "leave") await assertMine(trx, who, row);
+  // 0.18.323: a staff member who takes it or ends it ends the AI's part first.
+  if (command.verb === "reopen" || (aiHas(row.ai_state) && TAKES_FROM_AI.has(command.verb))) await handOver(trx, row, "staff", now);
   const r = { ...row, country: row.country ?? null, assigned_admin_id: row.assigned_admin_id ?? null, incident_id: row.incident_id ?? null };
   switch (command.verb) {
     case "claim":
@@ -457,7 +495,11 @@ export async function adminDeskCommand(trx: Trx, who: Principal, ticketId: strin
       if (command.adminId === null) await pokeAlerts(trx, now);
       else await join(trx, row, command.adminId, now);
       break;
-    case "topic": await desk.setTopic(trx, who, r, command.category, now); break;
+    case "topic":
+      await desk.setTopic(trx, who, r, command.category, now);
+      // 0.18.323: Safety calls staff also while the AI has it.
+      if (aiHas(row.ai_state) && SAFETY_TOPICS.includes(command.category)) await callStaff(trx, { ...row, category: command.category }, now);
+      break;
     case "waiting": await desk.setWaiting(trx, who, r, command.waiting, now); break;
     case "solve": await desk.solve(trx, who, r, command.note, now); break;
     case "note": await desk.saveNote(trx, who, r, command.note, now); break;
@@ -507,6 +549,7 @@ export async function adminReply(trx: Trx, who: Principal, ticketId: string, bod
   const row = await ticketForAdmin(trx, who, ticketId, true);
   await assertMine(trx, who, row);
   if (row.status === "closed") throw new ApiError("invalid_transition", "This ticket is closed.", { reason: "ticket_closed" });
+  await handOver(trx, row, "staff", now);
   const status = body.status ?? "pending";
   await writeAnswer(trx, who, row, body.text, now);
   await trx.updateTable("support_tickets").set({ status, ...(status !== "pending" ? { solved_by: who.subjectId, solved_at: now } : {}), ...(status === "pending" ? {} : CLAIM_OVER) }).where("ticket_id", "=", ticketId).execute();

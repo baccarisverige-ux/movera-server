@@ -13,6 +13,7 @@ import { serverStripeStatus, type StripeOffReason } from "../payments/stripeKeys
 import { settingsOf as supportSettingsOf } from "../support/desk.js";
 import { SUPPORT_FALLBACK_COUNTRY } from "../support/claims.js";
 import { SAFETY_TOPICS } from "../support/inbox.js";
+import { aiDown, type Down } from "../support/ai/down.js";
 import { AlertSettings, hhmm, levelFor, METRIC_UNITS, render, rulesOf, SWEEP_MS, type Level, type Text } from "./kinds.js";
 
 /**
@@ -364,7 +365,7 @@ async function systemCauses(ctx: Ctx): Promise<Cause[]> {
   const parked = await sql<{ kind: string; n: string; refs: string[] }>`
     SELECT kind, count(*) AS n, (array_agg(ref_id ORDER BY ref_id))[1:${sql.lit(PARKED_REFS_SHOWN)}] AS refs
       FROM timers WHERE attempts >= ${MAX_ATTEMPTS} GROUP BY kind ORDER BY kind`.execute(ctx.ex);
-  const late = [...(await laneLateCauses(ctx)), ...(await smsCapCauses(ctx)), ...stripeKeyCauses(ctx), ...(await liveTrafficCauses(ctx)), ...(await googleBudgetCauses(ctx))];
+  const late = [...(await laneLateCauses(ctx)), ...(await smsCapCauses(ctx)), ...stripeKeyCauses(ctx), ...(await liveTrafficCauses(ctx)), ...(await googleBudgetCauses(ctx)), ...(await supportAiCauses(ctx))];
   if (parked.rows.length === 0) return late;
   // No zone: one per country book (Super admins see alerts without a zone).
   const countries = [...new Set([...ctx.zones.values()].map((z) => z.country))];
@@ -490,6 +491,22 @@ function stripeKeyCauses(ctx: Ctx): Cause[] {
     const k = settingsOf(ctx, country).kind("system_health");
     if (!k.on) return [];
     return [{ key: `system_health:stripe_keys:${country}`, kind: "system_health", country, zoneId: null, level: k.level, title: T(title), detail: T("Fix the Stripe keys in the server settings and restart the server"), ref: {} }];
+  });
+}
+
+/** The words wait for the owner. */
+const AI_DOWN: Record<Down, string> = {
+  key: "Reason: the key", credits: "Reason: no credits", slow: "Reason: too slow", error: "Reason: an error", money: "Reason: the money is used up", setting: "Reason: a setting is missing",
+};
+/** 0.18.323 (contract.json#supportDesk.aiFirst.down): solved by itself at the first good answer. */
+async function supportAiCauses(ctx: Ctx): Promise<Cause[]> {
+  const down = await aiDown(ctx.ex, ctx.now);
+  if (down === null) return [];
+  const countries = [...new Set([...ctx.zones.values()].map((z) => z.country))].filter((c) => down.countries === "all" || down.countries.includes(c));
+  return countries.flatMap((country): Cause[] => {
+    const k = settingsOf(ctx, country).kind("system_health");
+    if (!k.on) return [];
+    return [{ key: `system_health:support_ai:${country}`, kind: "system_health", country, zoneId: null, level: k.level, title: T("The support AI does not work: persons answer every chat"), detail: T(AI_DOWN[down.why]), ref: {} }];
   });
 }
 
@@ -715,7 +732,7 @@ async function metricValues(ctx: Ctx): Promise<(metric: string, zoneId: string) 
   const failed = await sql<{ zone_id: string; n: string }>`
     SELECT zone_id, count(*) AS n FROM trips WHERE payment_status = 'failed' AND updated_at >= ${new Date(ctx.now.getTime() - DAY)} GROUP BY zone_id`.execute(ctx.ex);
   const sos = await sql<{ zone_id: string; n: string }>`SELECT zone_id, count(*) AS n FROM incidents WHERE kind = 'sos' AND status = 'open' GROUP BY zone_id`.execute(ctx.ex);
-  const tickets = await sql<{ zone_id: string; n: string }>`SELECT zone_id, count(*) AS n FROM support_tickets WHERE status = 'open' GROUP BY zone_id`.execute(ctx.ex);
+  const tickets = await sql<{ zone_id: string; n: string }>`SELECT zone_id, count(*) AS n FROM support_tickets WHERE status = 'open' AND (ai_danger OR coalesce(ai_state, '') NOT IN ('thinking', 'talking', 'asked', 'offered')) GROUP BY zone_id`.execute(ctx.ex);
   const by = (rows: { zone_id: string; n: string }[]) => new Map(rows.map((r) => [r.zone_id, Number(r.n)]));
   const maps: Record<string, Map<string, number>> = {
     free_drivers: by(free.rows), riders_waiting: by(waiting.rows), failed_payments: by(failed.rows), open_sos: by(sos.rows), open_tickets: by(tickets.rows),

@@ -36,12 +36,12 @@ async function rideChecks({ db }: ReadContext, tripId: string): Promise<Part> {
   })));
 }
 
-async function refunds({ db }: ReadContext, tripId: string): Promise<Part> {
+export async function refunds({ db }: Pick<ReadContext, "db">, tripId: string): Promise<Part> {
   const rows = await db.selectFrom("refunds").select(["refund_id", "amount_minor", "currency", "status", "reason_code", "created_at"]).where("trip_id", "=", tripId).orderBy("created_at", "desc").execute();
   return list(rows.map((r) => known({ refundId: r.refund_id, amount: money(r.amount_minor, r.currency), status: r.status, reasonCode: r.reason_code, at: iso(r.created_at) })));
 }
 
-async function cleaningClaim({ db }: ReadContext, tripId: string): Promise<Part> {
+export async function cleaningClaim({ db }: Pick<ReadContext, "db">, tripId: string): Promise<Part> {
   const r = await db.selectFrom("cleaning_claims").select(["claim_id", "state", "amount_asked_minor", "amount_approved_minor", "currency", "asked_at"]).where("trip_id", "=", tripId).executeTakeFirst();
   if (!r) return NONE;
   return present(known({
@@ -95,7 +95,7 @@ type Change = { changeId: string; status: string; askedAt: string; answeredAt?: 
 const place = (p: Place | undefined) => (p ? known({ address: p.address, lat: p.lat, lng: p.lng }) : undefined);
 
 /** Every change: the ride keeps the last one, the event history the end of each one before it. */
-async function routeChanges({ db }: ReadContext, trip: TripRow): Promise<Part> {
+export async function routeChanges({ db }: Pick<ReadContext, "db">, trip: TripRow): Promise<Part> {
   const rows = await sql<{ change: Change }>`SELECT DISTINCT ON (projection->'routeChange'->>'changeId') projection->'routeChange' AS change FROM trip_events
     WHERE trip_id = ${trip.trip_id} AND projection->'routeChange'->>'changeId' IS NOT NULL ORDER BY projection->'routeChange'->>'changeId', sequence DESC`.execute(db);
   const all = new Map(rows.rows.map((r) => [r.change.changeId, r.change]));
@@ -108,7 +108,7 @@ async function routeChanges({ db }: ReadContext, trip: TripRow): Promise<Part> {
 }
 
 /** contract.json#ticketContext.driven: from the stored positions while they are kept; the booked distance is never sent as driven. */
-async function driven({ db, now }: ReadContext, trip: TripRow): Promise<Part> {
+export async function driven({ db, now }: Pick<ReadContext, "db" | "now">, trip: TripRow): Promise<Part> {
   const since = trip.boarded_at;
   if (!since) return NONE;
   const minutes = Math.round(Math.max(0, (trip.ended_at ?? now).getTime() - since.getTime()) / 6_000) / 10;

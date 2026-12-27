@@ -90,6 +90,12 @@ const schema = z.object({
   OSRM_BREAKER_COOLDOWN_SECONDS: z.coerce.number().int().min(1).max(3600).default(OSRM_BREAKER_COOLDOWN_SECONDS_DEFAULT),
   /** Google Places / Geocoding key for address search (owner decision 4). Unset: address search answers 503. */
   GOOGLE_MAPS_API_KEY: z.string().min(10).optional(),
+  /**
+   * Contract 0.18.323 (contract.json#supportDesk.aiFirst.key): the support chat's AI, filled in Render's dashboard by the
+   * owner (never committed, never logged, never shown). Unset: every chat is a person's, as before. Read leniently: a wrong
+   * value never stops the server; the AI then fails and a person answers.
+   */
+  ANTHROPIC_API_KEY: z.string().optional(),
   // v0.18.196 (contract.json#sentry.server): read-only Sentry API token for Admin › Crashes & errors › Sentry; missing = "not configured".
   SENTRY_API_TOKEN: z.string().min(1).optional(),
   // Set by env, no default (never the slug in code).
