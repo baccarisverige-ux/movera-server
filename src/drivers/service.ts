@@ -403,7 +403,7 @@ export async function setAvailability(trx: Trx, driverId: string, body: { expect
     if (carMissing.length > 0) throw new ApiError("documents_not_approved", "Your car's documents are not all approved.", { reason: "vehicle_documents_not_approved", details: carMissing, projection: await stale(row, trx)() });
     if (vehicle.fleet_id !== null && vehicle.driver_id !== driverId) throw await refuse("Another driver has this car now; pick a car again.", "vehicle_in_use");
     if (row.category_ids.length === 0) throw await refuse("No car type is chosen.", "no_category");
-    // v0.10.0 §19 Legal: new terms published with reaccept must be accepted before going online.
+    // v0.10.0 §19 Legal: terms never stop going online while the terms block is off (owner 26 Dec 2026, legal/termsBlock.ts).
     const fix = await trx.selectFrom("driver_locations").select("zone_id").where("driver_id", "=", driverId).executeTakeFirst();
     const zones = [...row.zone_ids, ...(fix?.zone_id ? [fix.zone_id] : [])];
     if (!(await termsAccepted(trx, "driver", driverId, zones))) throw await refuse("Accept the new terms first.", TERMS_REASON);
