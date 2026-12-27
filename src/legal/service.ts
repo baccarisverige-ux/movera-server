@@ -3,6 +3,7 @@ import type { Executor, Trx } from "../db/db.js";
 import { contract } from "../contract/contract.js";
 import { ApiError, notFound } from "../http/errors.js";
 import { audit } from "../admin/audit.js";
+import { termsBlockOn } from "./termsBlock.js";
 import { waitingRulesText } from "./waitingTerms.js";
 
 /**
@@ -99,14 +100,15 @@ async function waitingValues(ex: Executor, country: string, zoneId: string | und
 export async function legalForApps(ex: Executor, country: string, zoneId?: string) {
   const live = await liveLegal(ex, country);
   const waiting = await waitingValues(ex, country, zoneId);
+  const asks = termsBlockOn(); // off (owner 26 Dec 2026): the apps are never told to ask again; the admin's reads keep the stored mark
   return {
     country: live.country,
     version: live.version,
     source: live.source,
     ...(live.publishedAt ? { publishedAt: live.publishedAt } : {}),
-    reaccept: live.reaccept,
+    reaccept: asks && live.reaccept,
     // Checker finding 6: the newest version published with reaccept; the app asks again until the person accepted it or a later one.
-    reacceptFrom: await reacceptFrom(ex, country),
+    reacceptFrom: asks ? await reacceptFrom(ex, country) : null,
     terms: fillDoc(live.terms, live.company, waiting),
     privacy: fillDoc(live.privacy, live.company),
     // v0.18.14 (g1-g3 M3, "Need help?" on sign-in): the company and support details the admin set in Content › Legal.
