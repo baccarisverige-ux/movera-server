@@ -137,6 +137,24 @@ describe("the trap: 15 minutes, seen only as one repeated GPS fix (both must be 
   });
 });
 
+describe("only rough positions on a trip (LOC-5, Fable order A4)", () => {
+  // A wide position is heard but never replaces the car's place: driver_locations keeps the last good place and its time
+  // while the newest width is stored in accuracy. The same-place reader keys on that frozen place, so only its width rule
+  // (src/safety/rideCheckServer.ts, accuracy over MAX_ACCURACY_M) keeps it from counting a stop that nobody measured.
+  it("16 min of positions 300 m wide, the car standing or not: no long stop is asked", async () => {
+    const tripId = await onTrip();
+    await sends(16 * 60, () => fixAt(STILL, { accuracy: 300 }));
+    expect(await asked(tripId)).toEqual([]);
+  });
+
+  it("16 min of positions 300 m wide that wander around: no long stop and no off route is asked", async () => {
+    const tripId = await onTrip();
+    let n = 0;
+    await sends(16 * 60, () => fixAt({ lat: STILL.lat + ((n++ % 5) - 2) * 0.002, lng: STILL.lng }, { accuracy: 300 }));
+    expect(await asked(tripId)).toEqual([]);
+  });
+});
+
 describe("the phone of a standing car sends an old position: nothing but the ride check changes", () => {
   const silent = async (tripId: string) => (await sim.db.selectFrom("trips").select("driver_silent_alert").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).driver_silent_alert;
 
