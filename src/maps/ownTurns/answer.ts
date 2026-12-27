@@ -9,7 +9,7 @@ import { insideTurnArea } from "./areas.js";
 import { legKey, turnLineOf, type TurnLine, type TurnMaker } from "./leg.js";
 import type { OwnRouteServer } from "./server.js";
 import { ownTurnsOn } from "./settings.js";
-import { stepForDriver } from "./steps.js";
+import { stepsForDriver } from "./steps.js";
 
 /**
  * contract.json#ownTurns (the turns, shape A): GET /routes/driving's answer is made first as before; then, only when
@@ -84,6 +84,6 @@ export async function withOwnTurns(db: Db, server: OwnRouteServer, leg: LegInfo 
   return {
     line: { ...line, points: notTwo(points) },
     routedBy: "own",
-    legs: route.legs.slice(0, upTo).map((steps) => ({ steps: steps.map(stepForDriver) })),
+    legs: route.legs.slice(0, upTo).map((steps) => ({ steps: stepsForDriver(steps) })),
   };
 }
