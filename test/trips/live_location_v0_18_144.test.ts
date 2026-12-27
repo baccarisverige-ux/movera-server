@@ -187,12 +187,13 @@ describe("v0.18.144 live location", () => {
     expect((await share(active, rider, { sharing: true, lat: 1, lng: 1 })).json().reason).toBe("live_location_not_active");
   });
 
-  it("L4 the zone switch: GET /rider/config serves liveLocation (default OFF); share false -> 409 live_location_off; a bad value is 400 invalid_document", async () => {
+  it("L4 the zone switch: GET /rider/config serves liveLocation (default ON since v0.18.338, owner 2026-12-27); share false -> 409 live_location_off; a bad value is 400 invalid_document", async () => {
     const config = (await call(app, "GET", "/rider/config?zoneId=Z001", rider)).json();
     expect(config.document?.liveLocation ?? config.liveLocation).toEqual({ share: true, adjustPickupMeters: 30, sendEverySeconds: 8 });
     await database.db.updateTable("config_live").set({ document: JSON.stringify(sample("rider_app_config")) }).where("doc", "=", "rider_app_config").where("zone_id", "=", "Z001").execute();
     const never = (await call(app, "GET", "/rider/config?zoneId=Z001", rider)).json();
-    expect(never.document?.liveLocation ?? never.liveLocation).toEqual({ share: false, adjustPickupMeters: 30, sendEverySeconds: 8 });
+    // v0.18.338 (owner 2026-12-27 "Rider + all places on"): a zone with no saved share gets the default, now ON.
+    expect(never.document?.liveLocation ?? never.liveLocation).toEqual({ share: true, adjustPickupMeters: 30, sendEverySeconds: 8 });
     const admin = await adminSession(app, database.db, "super", { now: clock.now });
     const draft = (await call(app, "GET", "/admin/config/rider_app_config?zoneId=Z001", admin.headers)).json();
     const bad = await call(app, "PUT", "/admin/config/rider_app_config", admin.headers, { expectedVersion: draft.version, zoneId: "Z001", document: { ...draft.document, liveLocation: { share: "yes" } } });
@@ -205,6 +206,8 @@ describe("v0.18.144 live location", () => {
     const { tripId } = await accepted();
     const served = (await call(app, "GET", "/rider/config?zoneId=Z001", rider)).json();
     expect(served.document?.liveLocation ?? served.liveLocation, "0 = the banner is off").toMatchObject({ adjustPickupMeters: 0 });
+    // v0.18.338: only the default changed; a zone's own saved share false is served unchanged.
+    expect(served.document?.liveLocation ?? served.liveLocation, "own saved share is kept").toEqual({ share: false, adjustPickupMeters: 0, sendEverySeconds: 6 });
     const off = await share(tripId, rider, { sharing: true, lat: 59.3341, lng: 18.0632 });
     expect(off.statusCode).toBe(409);
     expect(off.json().reason).toBe("live_location_off");
