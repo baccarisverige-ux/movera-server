@@ -97,6 +97,14 @@ describe("GET /support/tickets: lastMessage", () => {
     expect(items.find((t) => t.ticketId === ids[1])?.lastMessage).toMatchObject({ text: "first words B" });
   });
 
+  it("the rest of the list item is as before (only lastMessage is added)", async () => {
+    const id = await open(rider);
+    const got = await item(rider, id);
+    expect(Object.keys(got ?? {}).sort()).toEqual(["category", "createdAt", "lastMessage", "lastMessageAt", "openedBy", "origin", "priority", "riderId", "status", "subject", "ticketId", "unread", "unreadForAdmin", "updatedAt", "zoneId"].filter((k) => k in (got ?? {})).sort());
+    expect(got).toHaveProperty("unreadForAdmin");
+    expect(got).not.toHaveProperty("messages");
+  });
+
   it("GET /admin/tickets is not changed: no lastMessage", async () => {
     const id = await open(rider);
     const items = (await agent.get("/admin/tickets?limit=100")).body["items"] as Item[];
