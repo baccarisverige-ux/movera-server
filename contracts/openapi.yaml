@@ -1,11 +1,11 @@
-# Movera API v0.18.335 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.336 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.335
+  version: 0.18.336
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.335 in this folder; this file must agree with them.
+    v0.18.336 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.335
+  version: 0.18.336
   source: contract.json
 paths:
   /auth/otp/request:
@@ -10557,8 +10557,8 @@ paths:
         above_not_last, last_not_above, up_to_out_of_range, up_to_not_increasing); nothing is saved. v0.18.123 (configDocs.keptKeys;
         country_rules: payoutMode, payoutSchedule, maxRiderDebt, driverOwesLimit, calls.adminCallRoles, calls.phoneProvider,
         driverPayRequest, riderFeeStripe, smsSignInOtherCountries, mapCars; dispatch: radar.reaskAfterSeconds, exclusive.reaskAfterSeconds,
-        searchStopAfterMin, reoffer): v0.18.123 (SF-F1-3 safe config saves; owner 2026-11-17 Q-SCS-1 "Keep values, save rest
-        (Rec.)", 2026-11-16 Q-SCS-2 "No, keep current (Rec.)", Rules audits/impact/safe-config-saves.md §3, decisions/session-2026-11-06.md):
+        searchStopAfterMin, reoffer, ownTurns): v0.18.123 (SF-F1-3 safe config saves; owner 2026-11-17 Q-SCS-1 "Keep values,
+        save rest (Rec.)", 2026-11-16 Q-SCS-2 "No, keep current (Rec.)", Rules audits/impact/safe-config-saves.md §3, decisions/session-2026-11-06.md):
         PUT /admin/config/{doc} replaces the draft, except the kept keys of the document listed here (dotted paths). A kept
         key that the stored document (the scope''s draft, else the scope''s own live document) has and the sent document leaves
         out is kept by the server: its stored value is copied into the draft, the rest is saved as sent. The save is never
@@ -11937,7 +11937,43 @@ paths:
         as it is. A straight JOIN of points (two points, or three or more points joined straight: the stops, the waypoints,
         the asked points) is never a road line either: the server sends no geometry for it (POST /routes points [], GET /routes/driving
         coordinates [], GET /trips/{tripId}/path points [] with source estimate) and no client draws one. The only straight
-        piece allowed is the short connector (at most 300 m) from the car to the nearest point of a real road line.'
+        piece allowed is the short connector (at most 300 m) from the car to the nearest point of a real road line. v0.18.336
+        (contract.json#ownTurns): Only GET /routes/driving, only for the caller''s own active leg whose target (or a stop
+        still ahead) he asked (googleRoadLines.navigation). Its answer is made first as before; then, when every condition
+        holds, routes[0].geometry and routes[0].legs[] are replaced by the own route server''s. Up to the asked stop: the
+        legs before it and the line cut at that stop; the whole leg is what is kept. Every asked point (car, stops, target)
+        must lie inside ONE of the three areas of areaList (the real border + 5 km, the exact closed lines [lng, lat] the
+        route server was cut with); one point outside, or points in two areas, = the answer of before and the route server
+        is not asked. Each point also carries a radius of 500 m in the ask: outside its map a route server answers Ok with
+        a wrong short way, so both refusals are needed. routes[0].distance and duration stay the answer''s numbers of before:
+        the kept Google numbers of the leg (trips.eta_route, else the booked line) brought forward from the car. The own route
+        server''s time and distance of the way never reach the driver, the rider, the price, the ETA or any table; a step
+        keeps its own distance in metres (the length of that piece of the line) and has no duration. The own line is never
+        written to trips.eta_route. Google is not asked more often than before. While a leg is on the own line, a car within
+        50 m of it (GET /routes/driving) or within liveTraffic offRouteMeters of it (the ETA tick, offRouteSeconds) is not
+        off the route, so no re-route is asked for a driver who follows the own line one street beside Google''s; leaving
+        both lines asks Google exactly as before, under the same limits (reroutesPerTrip, maxCallsPerTrip, the 60 s spacing,
+        the daily budget). Driving the wrong way is measured as before. A leg on Google''s line: nothing changes. Ride Check
+        is not changed. One leg, one maker of the line, kept on the trip in trips.turn_line (migration 0255, one nullable
+        jsonb column): { leg, maker: own | google, line: the kept own line (encoded polyline, precision 5) or null }. The
+        leg = the accept time, the driver, the target (pickup or drop-off) and its places (the target and the stops), so a
+        new driver, a moved pickup or a changed route is a new leg by itself. Decided at the first answer of a leg that HAS
+        a line, and written once the address is set, also with the switch off. A leg that began on Google''s line stays Google''s,
+        also when the switch goes on in the middle. A leg on the own line can only go to Google''s, once, for good: the route
+        server fails or refuses, a point is outside the areas, the switch goes off, or the guard. An answer without a line
+        (none) decides nothing. Where the own line lies farther than 200 m from Google''s kept line of that leg (the rider
+        map''s own distance, googleRoadLines.rider: a car more than 200 m from the line is not joined to it; no new number),
+        the answer is the one of before, for good, so the rider never sees the car beside his line because of the own line.
+        A fall back always carries a line (the line of before): an answer without a line would leave old steps on the driver''s
+        screen. Never a line of exactly two points with steps. The "not driving to the rider" check (pickupWaiting.headingCheck):
+        on a leg on the own line it measures the metres left along OUR kept line of that leg (trips.turn_line), with Google''s
+        speed of the leg as before, so a driver who follows the own line is not warned and the rider''s cancel does not become
+        free for that; a driver who does not drive to the rider is warned as before. On a leg on Google''s line, and after
+        a leg on the own line fell back to Google''s, exactly as before (Google''s kept line). When the line it measures along
+        changes, that check starts a new start line and keeps its answer and its clock. The ask waits at most 500 ms, then
+        the answer of before. Breaker: after 5 failures in a row the route server is not asked for 60 s, then one ask tries
+        again. "No road near this point" (a 4xx answer with a code) is an answer, not a failure. A failure is logged without
+        a place, a person, a street name or the address, and never reaches the driver: the answer stays 200, code Ok.'
       tags:
       - Maps
       x-actor:
@@ -35173,7 +35209,9 @@ components:
           - estimate
           description: 'v0.18.163 (contract.json#liveTraffic): Every route says where it came from: google (live traffic)
             or estimate (straight line x roadFactor at pickupKmh); osrm stays a known value for older stored quotes only (the
-            server no longer asks OSRM). quotes.route_source keeps it (migration 0138 adds google). Absent from an older server.'
+            server no longer asks OSRM). quotes.route_source keeps it (migration 0138 adds google). v0.18.336 (contract.json#ownTurns):
+            the driver''s line in GET /routes/driving says who made it in routedBy (google, own, none); the route sources
+            above are unchanged and the own route server''s line is never stored as a route. Absent from an older server.'
         routePolyline:
           type: string
           minLength: 1
@@ -43969,6 +44007,26 @@ components:
               maximum: 600
               description: Seconds since his last pass before it may come back; 0 = no wait.
               default: 0
+        ownTurns:
+          type: object
+          description: 'v0.18.336 (contract.json#ownTurns): DispatchDocument.ownTurns { on } per zone, or per country as the
+            country standard, beside liveTraffic (admin Dispatch > the zone > Rides, the card "Directions for the driver"
+            directly under Live traffic). Missing = ON (the owner 2026-12-26: start on); only { on: false } switches it off.
+            What holds the turns back is the route server''s address: without OWN_ROUTES_URL everything is as before in every
+            zone. A save or publish with ownTurns that is not { on: true | false } is refused (400 invalid_document). A kept
+            key of the dispatch document (configDocs.keptKeys.dispatch): another screen''s save that leaves it out keeps it.
+            No database step for the switch. Admin Dispatch > the zone > Rides: the card "Directions for the driver" directly
+            under "Live traffic (Google)", with the text "Turn right, turn left, roundabouts, in the driver app. Off: only
+            the line on the map, no turns. The price does not change." and one switch (On / Off), on when the document has
+            no ownTurns. Saving Off writes { on: false }.'
+          required:
+          - 'on'
+          properties:
+            'on':
+              type: boolean
+              description: 'v0.18.336 (contract.json#ownTurns): true: in the three areas the driver''s line and turn steps
+                in GET /routes/driving may come from Movera''s own route server; false = off; missing = on.'
+          additionalProperties: false
       x-server-only: true
       x-ranges:
         radar.drivers:
@@ -44897,6 +44955,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/OsrmIntersection'
+        geometry:
+          type: object
+          description: 'v0.18.336 (contract.json#ownTurns): the piece of the line this step stands for.'
+          required:
+          - coordinates
+          properties:
+            type:
+              type: string
+              const: LineString
+            coordinates:
+              type: array
+              items:
+                type: array
+                items:
+                  type: number
+                minItems: 2
+                maxItems: 2
+              description: '[lng, lat] pairs'
+      description: 'v0.18.336 (contract.json#ownTurns): Street names are never sent in Arabic letters (French, English or
+        Swedish only): in that one function every text of a step a driver could read (name, ref, destinations, exits) that
+        holds a letter outside the Latin script, or an Arabic-Indic digit (U+0660-0669, U+06F0-06F9), is emptied whole; the
+        step, its maneuver and its distance stay. Latin letters with accents, Latin digits and punctuation are kept; a mixed
+        name is emptied whole. The route server''s kit and the driver app have the same guard; all three stay.'
     OsrmRoute:
       type: object
       required:
@@ -44949,6 +45030,16 @@ components:
                 type: number
               duration:
                 type: number
+          description: 'v0.18.336 (contract.json#ownTurns): routes[0].legs[] = one leg per asked piece (car to the next asked
+            point), each { steps[] }. A step: name, distance (metres of its piece), geometry (GeoJSON LineString, [lng, lat]),
+            maneuver { type, modifier, exit, location, bearing_before, bearing_after }, driving_side, intersections[] with
+            only classes and lanes; ref, destinations and exits only when the route server sent them. No duration, weight
+            or pronunciation. Every step passes through ONE function on the server before it goes out. Before they go out,
+            the steps of a leg are checked (contract.json#ownTurns.wrongSteps): a few may be silenced, and a step may be cut
+            in two. routes[0].distance and duration stay the answer''s numbers of before: the kept Google numbers of the leg
+            (trips.eta_route, else the booked line) brought forward from the car. The own route server''s time and distance
+            of the way never reach the driver, the rider, the price, the ETA or any table; a step keeps its own distance in
+            metres (the length of that piece of the line) and has no duration. The own line is never written to trips.eta_route.'
     OsrmRouteResponse:
       type: object
       description: OSRM v5 route response passed through from Movera's OSRM; only the documented subset is contract, other
@@ -44983,6 +45074,16 @@ components:
             an older server: the apps treat the answer as before. Owner 2026-11-27 (Q1): code stays Ok on every 200 answer,
             also the straight line, so driver builds from before v0.18.171 (which treat any other code as no route) still
             draw a line; source estimate marks it.'
+        routedBy:
+          type: string
+          enum:
+          - google
+          - own
+          - none
+          description: 'v0.18.336 (contract.json#ownTurns): OsrmRouteResponse.routedBy, in EVERY answer of GET /routes/driving,
+            beside source: google (the line of before, also every fall back), own (the own route server''s line and steps),
+            none (the answer has no line). source keeps its three values (google, stored, estimate) unchanged; only routedBy
+            says who made the line. Absent from an older server: the apps treat the answer as before.'
     TelemetryLog:
       type: object
       required:
@@ -48072,6 +48173,7 @@ components:
             - maxRiderDebt
             - offers.autoOffline.silentExcludeSeconds
             - offers.autoOffline.silentPushSeconds
+            - ownTurns
             - payoutMode
             - payoutSchedule
             - radar.reaskAfterSeconds
@@ -48081,7 +48183,7 @@ components:
             - riderFeeStripe
             - searchStopAfterMin
             - smsSignInOtherCountries
-          maxItems: 21
+          maxItems: 22
           description: 'v0.18.123 (configDocs.keptKeys.removeKeys): ConfigDraftUpdate.removeKeys (optional, array of dotted
             paths): each must be a kept key of that document, else 400 invalid_request, reason unknown_kept_key, details ["key:<path>"],
             nothing saved. A named key that the sent document carries is saved as sent (removeKeys only stops the keep).'
