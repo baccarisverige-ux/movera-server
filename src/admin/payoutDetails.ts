@@ -226,6 +226,10 @@ export async function payoutDetails(ex: Executor, rows: readonly PayoutDetailsRo
     else if (e.kind === "paid_to_movera") s.paidToMovera += amount;
     // v0.18.263 (contract.json#cleaningClaims.payoutViews): a paid cleaning fee is its own part, never under rides.
     else if ((e.kind as string) === "cleaning_fee") s.cleaningFee += amount;
+    // v0.18.291 (contract.json#driverPayoutDetails.breakdown): what Movera paid of a cash fare is already inside the trip's
+    // earnings and its cash (the full fare); it was never in his hand and is no ride pay: off the cash, not into rides. A
+    // credit taken back (below 0, older servers) stays in rides: his cash of that week does not change.
+    else if (e.kind === "movera_credit" && amount > 0) s.cash -= amount;
     else if (!asItem.has(e.entry_id)) s.rides += amount;
     if (e.kind === "trip" || e.kind === "tip") s.cash += Number(e.cash_minor ?? 0);
   }
