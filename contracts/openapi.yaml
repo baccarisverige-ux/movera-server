@@ -1,11 +1,11 @@
-# Movera API v0.18.336 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.337 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.336
+  version: 0.18.337
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.336 in this folder; this file must agree with them.
+    v0.18.337 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.336
+  version: 0.18.337
   source: contract.json
 paths:
   /auth/otp/request:
@@ -6491,6 +6491,21 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      description: 'v0.18.337 (M24, R14): the optional driverBonus of POST /admin/trips/{tripId}/assign, POST /admin/trips/{tripId}/radar-group,
+        POST /admin/trips/{tripId}/cancel and POST /admin/trips/{tripId}/reassign meets the same gate as the Driver bonus
+        button (approval action money.driver_bonus, permission trips.intervene, the trip''s zone) and all bonuses of one trip,
+        given either way, add up. The version, the trip and the bonus rules (limit, currency, a driver to pay) are checked
+        first, as before. The trip action never waits for a money approval: when a second admin must decide, the action runs
+        at once without the bonus and answers 200 with its normal body plus bonusApproval (PendingApproval: status pending_approval,
+        approvalId, action money.driver_bonus, targetId, requestedAt); the bonus waits alone in GET /admin/approvals. Priority
+        chosen with a bonus that waits, waits with it. Approved: an assign / radar-group bonus goes on the trip for the kind
+        it was asked for (applyTo) and sends no offer; a cancel / reassign bonus is paid to the driver who LOST the trip (moneyBase.lostDriverPaid),
+        whoever has the trip now and also when it ended. Rejected or expired: no bonus, the action stays done. approvalAware
+        and secondFactor are read as on driver-bonus: without approvalAware an amount over the maximum = 409 conflict reason
+        admin_update_required, nothing filed and the action does not run (send it again without the bonus, or reload); no
+        other admin who could approve = 403 second_factor_required / totp_not_enrolled, nothing moves; with the right fresh
+        code the action runs with the bonus. within the maximum (or with the switch OFF): the action runs with the bonus at
+        once, as before.'
   /admin/trips/{tripId}/reassign:
     post:
       operationId: adminReassignTrip
@@ -6547,7 +6562,21 @@ paths:
         §73: contract.json#transitions: admin reassign from accepted is split by trip kind — { reassign, admin, [accepted]
         → searching, when live } (as before) and { reassign, admin, [accepted] → requested, when scheduled } (new) — and the
         general reassign row keeps offered, driver_to_pickup and arrived; no two rows match the same input. The scheduled
-        row is the transition the server makes since v0.18.50 §72 L6 (lifecycle0_18_50.l6).'
+        row is the transition the server makes since v0.18.50 §72 L6 (lifecycle0_18_50.l6). v0.18.337 (M24, R14): the optional
+        driverBonus of POST /admin/trips/{tripId}/assign, POST /admin/trips/{tripId}/radar-group, POST /admin/trips/{tripId}/cancel
+        and POST /admin/trips/{tripId}/reassign meets the same gate as the Driver bonus button (approval action money.driver_bonus,
+        permission trips.intervene, the trip''s zone) and all bonuses of one trip, given either way, add up. The version,
+        the trip and the bonus rules (limit, currency, a driver to pay) are checked first, as before. The trip action never
+        waits for a money approval: when a second admin must decide, the action runs at once without the bonus and answers
+        200 with its normal body plus bonusApproval (PendingApproval: status pending_approval, approvalId, action money.driver_bonus,
+        targetId, requestedAt); the bonus waits alone in GET /admin/approvals. Priority chosen with a bonus that waits, waits
+        with it. Approved: an assign / radar-group bonus goes on the trip for the kind it was asked for (applyTo) and sends
+        no offer; a cancel / reassign bonus is paid to the driver who LOST the trip (moneyBase.lostDriverPaid), whoever has
+        the trip now and also when it ended. Rejected or expired: no bonus, the action stays done. approvalAware and secondFactor
+        are read as on driver-bonus: without approvalAware an amount over the maximum = 409 conflict reason admin_update_required,
+        nothing filed and the action does not run (send it again without the bonus, or reload); no other admin who could approve
+        = 403 second_factor_required / totp_not_enrolled, nothing moves; with the right fresh code the action runs with the
+        bonus. within the maximum (or with the switch OFF): the action runs with the bonus at once, as before.'
   /admin/trips/{tripId}/assign:
     post:
       operationId: adminAssignTrip
@@ -6607,6 +6636,21 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      description: 'v0.18.337 (M24, R14): the optional driverBonus of POST /admin/trips/{tripId}/assign, POST /admin/trips/{tripId}/radar-group,
+        POST /admin/trips/{tripId}/cancel and POST /admin/trips/{tripId}/reassign meets the same gate as the Driver bonus
+        button (approval action money.driver_bonus, permission trips.intervene, the trip''s zone) and all bonuses of one trip,
+        given either way, add up. The version, the trip and the bonus rules (limit, currency, a driver to pay) are checked
+        first, as before. The trip action never waits for a money approval: when a second admin must decide, the action runs
+        at once without the bonus and answers 200 with its normal body plus bonusApproval (PendingApproval: status pending_approval,
+        approvalId, action money.driver_bonus, targetId, requestedAt); the bonus waits alone in GET /admin/approvals. Priority
+        chosen with a bonus that waits, waits with it. Approved: an assign / radar-group bonus goes on the trip for the kind
+        it was asked for (applyTo) and sends no offer; a cancel / reassign bonus is paid to the driver who LOST the trip (moneyBase.lostDriverPaid),
+        whoever has the trip now and also when it ended. Rejected or expired: no bonus, the action stays done. approvalAware
+        and secondFactor are read as on driver-bonus: without approvalAware an amount over the maximum = 409 conflict reason
+        admin_update_required, nothing filed and the action does not run (send it again without the bonus, or reload); no
+        other admin who could approve = 403 second_factor_required / totp_not_enrolled, nothing moves; with the right fresh
+        code the action runs with the bonus. within the maximum (or with the switch OFF): the action runs with the bonus at
+        once, as before.'
   /admin/trips/{tripId}/radar-group:
     post:
       operationId: adminSendRadarGroup
@@ -6655,6 +6699,21 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      description: 'v0.18.337 (M24, R14): the optional driverBonus of POST /admin/trips/{tripId}/assign, POST /admin/trips/{tripId}/radar-group,
+        POST /admin/trips/{tripId}/cancel and POST /admin/trips/{tripId}/reassign meets the same gate as the Driver bonus
+        button (approval action money.driver_bonus, permission trips.intervene, the trip''s zone) and all bonuses of one trip,
+        given either way, add up. The version, the trip and the bonus rules (limit, currency, a driver to pay) are checked
+        first, as before. The trip action never waits for a money approval: when a second admin must decide, the action runs
+        at once without the bonus and answers 200 with its normal body plus bonusApproval (PendingApproval: status pending_approval,
+        approvalId, action money.driver_bonus, targetId, requestedAt); the bonus waits alone in GET /admin/approvals. Priority
+        chosen with a bonus that waits, waits with it. Approved: an assign / radar-group bonus goes on the trip for the kind
+        it was asked for (applyTo) and sends no offer; a cancel / reassign bonus is paid to the driver who LOST the trip (moneyBase.lostDriverPaid),
+        whoever has the trip now and also when it ended. Rejected or expired: no bonus, the action stays done. approvalAware
+        and secondFactor are read as on driver-bonus: without approvalAware an amount over the maximum = 409 conflict reason
+        admin_update_required, nothing filed and the action does not run (send it again without the bonus, or reload); no
+        other admin who could approve = 403 second_factor_required / totp_not_enrolled, nothing moves; with the right fresh
+        code the action runs with the bonus. within the maximum (or with the switch OFF): the action runs with the bonus at
+        once, as before.'
   /admin/trips/{tripId}/no-show:
     post:
       operationId: adminMarkNoShow
@@ -6988,8 +7047,9 @@ paths:
       summary: Add money to the trip for the driver (paid by Movera)
       description: 'Not a lifecycle transition (status unchanged; paymentStatus/fare change and emit payment_updated / trip_projection).
         v0.18.226 (contract.json#adminApproval.partB): POST /admin/trips/{tripId}/driver-bonus (money.driver_bonus): the bonus;
-        all bonuses of one trip add up; zone = the trip''s zone. Held (202) only for a panel that sends approvalAware: true
-        in the body of these routes and the three refund routes; an older panel is told to reload: over the maximum without
+        all bonuses of one trip add up; zone = the trip''s zone. v0.18.337: a bonus inside assign, radar-group, cancel and
+        reassign counts and is held the same way (partB.bonusInside). Held (202) only for a panel that sends approvalAware:
+        true in the body of these routes and the three refund routes; an older panel is told to reload: over the maximum without
         it = 409 conflict reason admin_update_required, nothing filed or moved; within the maximum everything runs as before.
         (The flag is retired later, when the admin panel''s contract-version header exists; nothing to do now.)'
       tags:
@@ -34933,6 +34993,11 @@ components:
               type: string
               format: date-time
               description: 'The pickup time less 2 hours: without a hold by then the ride becomes pay in the car.'
+        bonusApproval:
+          allOf:
+          - $ref: '#/components/schemas/PendingApproval'
+          description: 'v0.18.337 (contract.json#adminApproval.partB.bonusInside): only in the answer of these admin actions,
+            when the action ran without the bonus and the bonus waits for a second admin.'
     DriverSilentAlert:
       type: object
       description: 'v0.7.0: documents the server''s alert of 2026-10-26: no position for 30 min with the rider on board; the
@@ -47292,6 +47357,19 @@ components:
           type: string
           minLength: 1
           maxLength: 1000
+        driverBonus:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Movera-paid money for the driver who loses the trip, in the trip's currency (contract.json#moneyBase.lostDriverPaid).
+        approvalAware:
+          type: boolean
+          description: 'v0.18.337 (contract.json#adminApproval.partB.bonusInside): the panel shows a bonus that waits (bonusApproval).
+            Without it a bonus over the maximum = 409 admin_update_required and nothing moves.'
+        secondFactor:
+          allOf:
+          - $ref: '#/components/schemas/AdminSecondFactor'
+          description: 'v0.18.337 (contract.json#adminApproval.partB.bonusInside): only for a single admin''s own approval
+            of a bonus over the maximum.'
     AdminReassignCommand:
       type: object
       required:
@@ -47309,6 +47387,19 @@ components:
           type: string
           minLength: 1
           maxLength: 1000
+        driverBonus:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Movera-paid money for the driver who loses the trip, in the trip's currency (contract.json#moneyBase.lostDriverPaid).
+        approvalAware:
+          type: boolean
+          description: 'v0.18.337 (contract.json#adminApproval.partB.bonusInside): the panel shows a bonus that waits (bonusApproval).
+            Without it a bonus over the maximum = 409 admin_update_required and nothing moves.'
+        secondFactor:
+          allOf:
+          - $ref: '#/components/schemas/AdminSecondFactor'
+          description: 'v0.18.337 (contract.json#adminApproval.partB.bonusInside): only for a single admin''s own approval
+            of a bonus over the maximum.'
     AdminAssignCommand:
       type: object
       description: 'Direct assign: an exclusive offer to one driver (offer kind=assigned, source=admin); the driver accepts
@@ -47365,6 +47456,15 @@ components:
             follow the zone''s dispatch settings: in-zone drivers first, drivers of same-country neighbour zones (neighbours
             on) only when no in-zone driver is free; never beyond the widest step of that kind (exclusive.steps / radar.steps,
             else radius.steps), limits.maxPickupKm or limits.maxPickupEtaMin (km / 24 km/h).'
+        approvalAware:
+          type: boolean
+          description: 'v0.18.337 (contract.json#adminApproval.partB.bonusInside): the panel shows a bonus that waits (bonusApproval).
+            Without it a bonus over the maximum = 409 admin_update_required and nothing moves.'
+        secondFactor:
+          allOf:
+          - $ref: '#/components/schemas/AdminSecondFactor'
+          description: 'v0.18.337 (contract.json#adminApproval.partB.bonusInside): only for a single admin''s own approval
+            of a bonus over the maximum.'
     AdminRadarGroupCommand:
       type: object
       description: 'Radar group: one radar offer per chosen driver on the zone''s normal timer; the first to accept wins.
@@ -47433,6 +47533,15 @@ components:
           $ref: '#/components/schemas/Id'
         ruleId:
           $ref: '#/components/schemas/Id'
+        approvalAware:
+          type: boolean
+          description: 'v0.18.337 (contract.json#adminApproval.partB.bonusInside): the panel shows a bonus that waits (bonusApproval).
+            Without it a bonus over the maximum = 409 admin_update_required and nothing moves.'
+        secondFactor:
+          allOf:
+          - $ref: '#/components/schemas/AdminSecondFactor'
+          description: 'v0.18.337 (contract.json#adminApproval.partB.bonusInside): only for a single admin''s own approval
+            of a bonus over the maximum.'
     AdminRadarGroup:
       type: object
       required:
@@ -47464,6 +47573,11 @@ components:
           - radar_zone
         radarZoneSend:
           $ref: '#/components/schemas/RadarZoneSend'
+        bonusApproval:
+          allOf:
+          - $ref: '#/components/schemas/PendingApproval'
+          description: 'v0.18.337 (contract.json#adminApproval.partB.bonusInside): only in the answer of these admin actions,
+            when the action ran without the bonus and the bonus waits for a second admin.'
     AdminDriverBonusCommand:
       type: object
       description: Add money to the trip for the driver (paid by Movera). Open offers are updated (offer_updated) with the
@@ -64506,15 +64620,23 @@ components:
         tips included). ridesAndTips = rides + tips. other = the sum of adjustments[].amount (signed); absent when the payout
         has no adjustments. cashReceived = the cash he collected in the car on its trip and tip entries, 0 or above (the apps
         show it with a minus). moveraGets = Payout.summary.moveraGets of the same viewer (priceDisplay.payoutSummary; 0 without
-        a summary). For a payout whose adjustments are all inside it: Payout.amount = ridesAndTips + other - cashReceived
-        + (debt.amount when debt.state is settled). The lost-dispute part held out of this payout''s card transfer (heldPart)
-        is the one exception: it was inside Payout.amount when the payout was made and was never sent; other shows it once,
-        here. Fable round 3 (2026-12-15): what the driver is shown as paid / to be paid for a payout (driver app: Wallet week
-        card ''Utbetalas / Utbetalt'' and the week detail total; admin: the driver page''s Payout column and Payments › Payouts
-        ''Driver gets'' when the payout has a breakdown) = Payout.amount + breakdown.debt.amount when breakdown.debt.state
-        is fromLastWeek (negative) + the sum of adjustments[].amount whose adjustmentId ends with ''_held'' (the lost-dispute
-        part held out of the card transfer, negative), only amounts in the payout''s currency. This is what the transfer sends
-        (debt: ''the transfer is Payout.amount - fromLastWeek - held shares''). It replaces Payout.amount in driverPayoutDetails.apps.driver
+        a summary). v0.18.337 (it replaces ''Movera credit'' in the parts of rides and ''the cash he collected in the car
+        on its trip and tip entries''): the trip entry of a pay-in-car ride with a discount paid by Movera holds the cash
+        of the full fare, and Movera''s credit is an entry of its own (moveraCredit.rule). That credit was never in his hand
+        and is no extra income (moveraCredit.settlement), so it is in neither number: cashReceived = the cash of the trip
+        and tip entries less the payout''s Movera credits (movera_credit entries above 0), i.e. what he really took in the
+        car; rides is without them, and ridesAndTips follows. A credit taken back (a movera_credit entry below 0, written
+        by older servers only) stays in rides. Payout.amount, Payout.lines, driverPayoutDetails.sum and moveraGets do not
+        change. Example: fare 200, Movera pays 60, cash taken 140, earnings 160: rides 160, cashReceived 140, amount 20. For
+        a payout whose adjustments are all inside it: Payout.amount = ridesAndTips + other - cashReceived + (debt.amount when
+        debt.state is settled). The lost-dispute part held out of this payout''s card transfer (heldPart) is the one exception:
+        it was inside Payout.amount when the payout was made and was never sent; other shows it once, here. Fable round 3
+        (2026-12-15): what the driver is shown as paid / to be paid for a payout (driver app: Wallet week card ''Utbetalas
+        / Utbetalt'' and the week detail total; admin: the driver page''s Payout column and Payments › Payouts ''Driver gets''
+        when the payout has a breakdown) = Payout.amount + breakdown.debt.amount when breakdown.debt.state is fromLastWeek
+        (negative) + the sum of adjustments[].amount whose adjustmentId ends with ''_held'' (the lost-dispute part held out
+        of the card transfer, negative), only amounts in the payout''s currency. This is what the transfer sends (debt: ''the
+        transfer is Payout.amount - fromLastWeek - held shares''). It replaces Payout.amount in driverPayoutDetails.apps.driver
         and Payout.summary.driverGets in priceDisplay.payoutSummary for those places (those texts are kept, Rule 21); a payout
         with no breakdown (an older server) keeps them. Payout.amount itself is unchanged. Fable round 4 (2026-12-15): shownAmount
         also takes off breakdown.held.amount while breakdown.held.state is held, so ''Paid X'' is what reached the driver''s
@@ -64530,7 +64652,8 @@ components:
           allOf:
           - $ref: '#/components/schemas/Money'
           description: 'Trips, waiting, pickup pay, bonuses, fee shares, Movera credit and pay changes of the payout (adjustments[]
-            items excluded). v0.18.263: without the cleaning_fee entries (PayoutBreakdown.cleaningFee).'
+            items excluded). v0.18.263: without the cleaning_fee entries (PayoutBreakdown.cleaningFee). v0.18.337: without
+            the Movera credits (above 0).'
         tips:
           allOf:
           - $ref: '#/components/schemas/Money'
@@ -64546,7 +64669,8 @@ components:
         cashReceived:
           allOf:
           - $ref: '#/components/schemas/Money'
-          description: Cash he collected in the car on its trips and tips; 0 or above (shown with a minus).
+          description: 'Cash he collected in the car on its trips and tips; 0 or above (shown with a minus). v0.18.337: less
+            the Movera credits: what he really took in the car.'
         debt:
           allOf:
           - $ref: '#/components/schemas/PayoutDebt'
