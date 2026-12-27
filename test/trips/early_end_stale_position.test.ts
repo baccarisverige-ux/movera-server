@@ -108,3 +108,48 @@ describe("ended before the drop-off: an old position counts as no position", () 
     expect(end.fare).toBeLessThan(booked);
   });
 });
+
+/**
+ * LOC-5 second head (BOSS-READING 1 and 2, PRIORITY line 3: an old place never changes a price; the server judges places).
+ * The early-end price reads the PLACE's age from heard_at (received - ageAtSendMs, contract.json#sendAge), never from
+ * received_at when the app sent the age; a wide place (over 100 m, or accuracy 0 = unknown) counts as no position: not
+ * early, the booked price stays. Old apps without the age: received_at as before.
+ */
+describe("LOC-5: the early-end price judges the place by its own age and width", () => {
+  const eastOf = (p: To, km: number) => ({ lat: p.lat, lng: p.lng + km / (111.32 * Math.cos((p.lat * Math.PI) / 180)) });
+
+  it("a place kept 8 min in the phone and sent late (ageAtSendMs 480000), 15 km before the drop-off: old, the booked price stays", async () => {
+    const { tripId, booked } = await ride(FAR, 0, 40);
+    passSeconds(9 * 60);
+    const sent = await driver.post("/driver/location", { fixes: [{ ...eastOf(FAR, 15), accuracy: 5, measuredAt: new Date(sim.clock.now.getTime() - 480_000).toISOString(), ageAtSendMs: 480_000 }] });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+    const end = await complete(tripId);
+    expect(end.fare).toBe(booked);
+    expect(end.info).toMatchObject({ endedEarly: false, positionOld: { ageSeconds: 480 } });
+  });
+
+  for (const [what, accuracy] of [["wider than 100 m (500 m)", 500], ["with no width (accuracy 0 = unknown)", 0]] as const) {
+    it(`a fresh place ${what}, 5 km before the drop-off: no position, not early, the booked price stays`, async () => {
+      const { tripId, booked } = await ride(FAR, 0, 40);
+      passSeconds(240);
+      const sent = await driver.post("/driver/location", { fixes: [{ ...eastOf(FAR, 5), accuracy, measuredAt: sim.clock.now.toISOString(), ageAtSendMs: 1_000 }] });
+      expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+      const end = await complete(tripId);
+      expect(end.fare).toBe(booked);
+      expect(end.info).toMatchObject({ endedEarly: false });
+      expect(end.info).not.toHaveProperty("repriced");
+    });
+  }
+
+  for (const [what, skewMs] of [["2 min SLOW", -120_000], ["2 min FAST", 120_000]] as const) {
+    it(`stays: a phone ${what} sends a fresh good place (age 2 s), 5 km before the drop-off: priced as driven`, async () => {
+      const { tripId, booked } = await ride(FAR, 0, 40);
+      passSeconds(240);
+      const sent = await driver.post("/driver/location", { fixes: [{ ...eastOf(FAR, 5), accuracy: 5, measuredAt: new Date(sim.clock.now.getTime() - 2_000 + skewMs).toISOString(), ageAtSendMs: 2_000 }] });
+      expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+      const end = await complete(tripId);
+      expect(end.info).toMatchObject({ endedEarly: true, repriced: true });
+      expect(end.fare).toBeLessThan(booked / 2);
+    });
+  }
+});

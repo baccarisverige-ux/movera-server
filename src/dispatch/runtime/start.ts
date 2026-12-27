@@ -4,7 +4,7 @@ import type { TripRow } from "../../db/tripLog.js";
 import { scheduleTimer } from "../../jobs/timers.js";
 import { liveDocument } from "../../config/service.js";
 import { STALE_AFTER_SECONDS } from "../../drivers/service.js";
-import { positionCounts } from "../../drivers/fixAge.js";
+import { offerCounts, offerPlace } from "../../drivers/fixAge.js";
 
 import { busyOf, newSearch, noDriverNearbyOf, searchEndSec, startOf, waitingSteps, type DispatchDoc, type SearchState } from "../engine.js";
 import { searchStopAfterMinOf } from "../searchStop.js";
@@ -80,9 +80,11 @@ async function freeDriversInZone(ex: Executor, zoneId: string, now: Date): Promi
     .innerJoin("driver_locations", "driver_locations.driver_id", "drivers.driver_id")
     .select((eb) => eb.fn.countAll<string>().as("n"))
     .where("drivers.online_status", "=", "online")
-    .where("driver_locations.zone_id", "=", zoneId)
+    // Owner 26 Dec (answers.md:15, :17): counted where offers are made (the good place, else the newest rough one).
+    .where((eb) => eb.or([eb("driver_locations.zone_id", "=", zoneId), eb.and([eb("driver_locations.heard_zone_id", "=", zoneId), eb("driver_locations.wide", "=", true)])]))
+    .where(offerPlace(now).zoneId, "=", zoneId)
     .where("driver_locations.received_at", ">", new Date(now.getTime() - STALE_AFTER_SECONDS * 1000))
-    .where(positionCounts(now))
+    .where(offerCounts(now))
     .executeTakeFirstOrThrow();
   return Number(row.n);
 }
