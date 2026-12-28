@@ -1,6 +1,6 @@
 import { driversWithCategoryOff } from "../../accounts/phoneData.js";
 import { overOwesLimit, owesDetails, owesLimitOf } from "../../drivers/owes.js";
-import { aheadOf, notifyOffered, currentTripOf } from "../../reservations/service.js";
+import { aheadOf, notifyOffered, currentTripOf, driversWithClashingBooking } from "../../reservations/service.js";
 import { scopeCovers, sideOfKind, type BonusScope } from "../bonusScope.js";
 import type { Trx } from "../../db/db.js";
 import type { TripRow } from "../../db/tripLog.js";
@@ -109,14 +109,20 @@ export async function sendAdminOffers(trx: Trx, trip: TripRow, driverIds: string
       skipped.push({ driverId, name: d.first_name || driverId, reason: busy ? "driver_on_trip" : "driver_not_available" });
       continue;
     }
+    const km = fix ? dispatchKm(fix, trip.pickup as Place) : 0;
+    const etaSeconds = Math.max(60, Math.round((km / PICKUP_KMH) * 3600));
+    // L-CLASH-WORDS (release session 2026-12-23): a live ride that would clash with a booked ride he holds is not sent to
+    // him (the automatic search leaves him out the same way, driversWithClashingBooking); the admin sees the reason.
+    if (trip.kind !== "scheduled" && (await driversWithClashingBooking(trx, trip, [driverId], () => etaSeconds, now)).has(driverId)) {
+      skipped.push({ driverId, name: d.first_name || driverId, reason: "reservation_clash" });
+      continue;
+    }
     if (already) {
       // An exclusive assign replaces the driver's open (automatic) offer: withdrawn, then the admin's exclusive one.
       const old = (await loadOffer(trx, already.offer_id, true))!;
       await trx.updateTable("offers").set({ status: "withdrawn", version: old.version + 1, answered_at: now }).where("offer_id", "=", old.offer_id).execute();
       queue.push(driverId, "offer_withdrawn", offerView({ ...old, status: "withdrawn", version: old.version + 1 }, trip));
     }
-    const km = fix ? dispatchKm(fix, trip.pickup as Place) : 0;
-    const etaSeconds = Math.max(60, Math.round((km / PICKUP_KMH) * 3600));
     const pickupPay = rate ? pickupPayMinor(rate, kinds, kind, km, etaSeconds / 60) : 0;
     const offer = {
       offer_id: newId("ofr", now.getTime()),
@@ -147,7 +153,7 @@ export async function sendAdminOffers(trx: Trx, trip: TripRow, driverIds: string
   }
   if (made.length === 0 && kept.length === 0) {
     const first = skipped[0]!;
-    throw new ApiError("conflict", first.reason === "driver_owes_movera" ? `${first.name} owes Movera over the limit and gets no pay-in-car trips.` : `${first.name} cannot take a ride now.`, { reason: first.reason, ...(first.details ? { details: first.details } : {}) });
+    throw new ApiError("conflict", first.reason === "driver_owes_movera" ? `${first.name} owes Movera over the limit and gets no pay-in-car trips.` : first.reason === "reservation_clash" ? `${first.name} has a booked ride that clashes with this ride.` : `${first.name} cannot take a ride now.`, { reason: first.reason, ...(first.details ? { details: first.details } : {}) });
   }
   await queue.flush(trx, now);
   // The round timer expires these offers (and lets the search go on) when they run out.
