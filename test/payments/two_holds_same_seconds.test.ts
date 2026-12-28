@@ -3,6 +3,7 @@ import { extraHoldForChange } from "../../src/payments/extraHold.js";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { drive, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * L-TWO-HOLDS: a card ride Movera credit covered has no hold. When its price rises, the card job holds the card part; a
@@ -49,6 +50,7 @@ const during = (other: () => Promise<unknown>) => {
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   driver = await sim.driver(0, PLACES.nearSergels);
   owner = await sim.owner();

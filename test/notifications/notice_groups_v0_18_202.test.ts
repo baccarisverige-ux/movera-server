@@ -31,8 +31,9 @@ const DRIVER_BELL_KINDS = [
 /**
  * Kinds added to the table after migration 0156's backfill: no row of them is older than notify() setting the group, so
  * the (applied, never edited) backfill does not list them. v0.18.226: bank_changed (payoutHold.bankChange).
+ * v0.18.332: bank_approved and bank_refused (driverBankDetails.review).
  */
-const AFTER_BACKFILL = ["bank_changed"];
+const AFTER_BACKFILL = ["bank_changed", "bank_approved", "bank_refused"];
 /** Push only (bell false): never in the list or the counts, so they need no group. */
 // v0.18.220 (contract.json#silentWhileOnline.push): + still_online, the one push to a driver who went silent while online.
 // v0.18.246 (bookedRide.cancelledByBlock): + reservation_rider_blocked, to the rider, push only.

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { drive, fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * A raised offer (contract.json#dispatch.raisePrice: the fare and the driver's pay grow by the raise, Movera's share does
@@ -26,6 +27,7 @@ const version = async (id: string) => (await owner.trip(id))["version"] as numbe
 beforeEach(async () => {
   osrm = await fakeOsrm(BOOKED);
   sim = await Sim.start({ osrmUrl: osrm.url, stripe: F.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   F.reset();
   other = null;
   rider = await sim.rider(0);

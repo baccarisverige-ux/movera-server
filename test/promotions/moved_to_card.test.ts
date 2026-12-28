@@ -7,6 +7,7 @@ import { sweepPromotions } from "../../src/promotions/wire.js";
 import { creditWallet } from "../../src/riders/wallet.js";
 import { bookAndAccept, drive, fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 import { cardFake } from "../payments/cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * Plan job 3, moved to card (owner 2026-12-22: the discount is kept): a ride booked "pay in the car" with a promotion and
@@ -74,6 +75,7 @@ async function movedRide() {
 beforeAll(async () => {
   osrm = await fakeOsrm({ distance: 8000, duration: 1080 });
   sim = await Sim.start({ osrmUrl: osrm.url, stripe: F.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   driver = await sim.driver(1, PLACES.nearSergels);
   owner = await sim.owner();

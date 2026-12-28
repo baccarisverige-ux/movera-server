@@ -1,4 +1,5 @@
 import type { Executor } from "../db/db.js";
+import { asRead, BANK_STATEMENT } from "./bankReviewState.js";
 import { PHOTO_TYPES, onboardingSettings, requiredOf } from "./onboardingSettings.js";
 
 /**
@@ -14,7 +15,7 @@ async function missing(ex: Executor, ownerKind: "driver" | "vehicle", ownerId: s
   const rows = await ex.selectFrom("documents").select(["type", "status", "expires_at"])
     .where("owner_kind", "=", ownerKind).where("owner_id", "=", ownerId).where("status", "in", ["approved", "expired"])
     .where("type", "in", required).execute();
-  const have = new Set(rows.filter((r) => (r.status === "approved" && (r.expires_at === null || r.expires_at > now)) || (expiredIsFine && (r.status === "expired" || r.status === "approved"))).map((r) => r.type));
+  const have = new Set(rows.map(asRead).filter((r) => (r.status === "approved" && (r.expires_at === null || r.expires_at > now)) || (expiredIsFine && (r.status === "expired" || r.status === "approved"))).map((r) => r.type));
   return required.filter((t) => !have.has(t)).map((t) => `${scope}:${t}`);
 }
 
@@ -43,7 +44,7 @@ export async function expiredBlockers(ex: Executor, driver: { driver_id: string;
     if (required.length === 0) continue;
     // v0.18.5 (G2-D1): the approved document's own row decides; an upload waits apart as a renewal
     // (document_renewals), so uploading never unblocks: expired, or approved but past its end date, blocks.
-    const rows = await ex.selectFrom("documents").select(["type"]).where("owner_kind", "=", "driver").where("owner_id", "=", driver.driver_id).where("type", "in", required)
+    const rows = await ex.selectFrom("documents").select(["type"]).where("owner_kind", "=", "driver").where("owner_id", "=", driver.driver_id).where("type", "in", required).where("type", "<>", BANK_STATEMENT)
       .where((eb) => eb.or([eb("status", "=", "expired"), eb.and([eb("status", "=", "approved"), eb("expires_at", "<=", now)])])).execute();
     out.push(...rows.map((r) => `${scope}:${r.type}`));
   }

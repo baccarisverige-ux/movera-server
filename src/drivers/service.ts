@@ -1,3 +1,4 @@
+import { appLanguageOf, isReport, saveReport } from "../notifications/appLanguage.js";
 import { sql } from "kysely";
 import { adminBankHoldView, adminBankHoldViews } from "../payments/bankChange.js";
 import { resolveCarNames } from "../carCatalogue/service.js";
@@ -18,6 +19,8 @@ import { scheduleTimer } from "../jobs/timers.js";
 import { CLEAR_OFFLINE_REASON } from "./offlineReason.js";
 import { availabilityOnTrip, noteFixAfterOutage, offlineAfterTripView } from "./presence.js";
 import { documentSummaries, documentSummariesOf } from "../documents/service.js";
+import { withBankStatement } from "./bankDetails.js";
+import { bankReviewsOf, type AdminBankReview } from "./bankReviewState.js";
 import { EXTRA_CATEGORIES, carRuleProblems, categoryProblem, liveRequiredDocuments, onboardingSettings, onboardingSettingsOf, requiredOf, type Fuel, type OnboardingSettings } from "./onboardingSettings.js";
 import { expiredBlockers, pickableCars, vehicleCountry, vehicleDocumentBlockers } from "./readiness.js";
 import { signUpOf } from "./reminders.js";
@@ -103,6 +106,7 @@ export type DriverRow = {
   country: string | null;
   city_id: string | null;
   language: string | null;
+  app_language?: string | null;
   terms_accepted_at: Date | null;
   fleet_id: string | null;
   fleet_linked_at: Date | null;
@@ -135,7 +139,7 @@ type FleetRow = { fleet_id: string; name: string; status: string; owner_driver_i
 type Summaries = Awaited<ReturnType<typeof documentSummariesOf>> extends Map<string, infer V> ? V : never;
 
 /** What driverView reads besides the driver row, per driver. */
-type ViewParts = { location: LocationRow | undefined; active: { trip_id: string } | undefined; fleet: FleetRow | undefined; documents: Summaries; pendingInvitations: number; settings: OnboardingSettings; signUp: Record<string, unknown> };
+type ViewParts = { location: LocationRow | undefined; active: { trip_id: string } | undefined; fleet: FleetRow | undefined; documents: Summaries; bankReview?: AdminBankReview | undefined; pendingInvitations: number; settings: OnboardingSettings; signUp: Record<string, unknown> };
 
 const firstBy = <T,>(list: T[], key: (t: T) => string | null) => {
   const m = new Map<string, T>();
@@ -164,7 +168,9 @@ async function viewParts(ex: Executor, rows: DriverRow[], viewer: "driver" | "ad
   // v0.18.17 (contract.json#bookLater): a booked ride held for later (scheduled, accepted) is not the current trip.
   const active = await ex.selectFrom("trips").select(["trip_id", "driver_id"]).where("driver_id", "in", ids).where("status", "in", [...DRIVER_ASSIGNED]).where(NOT_HELD).execute();
   const fleets = fleetIds.length ? await ex.selectFrom("fleets").select(["fleet_id", "name", "status", "owner_driver_id", "created_at"]).where("fleet_id", "in", fleetIds).execute() : [];
-  const documents = await documentSummariesOf(ex, "driver", ids);
+  const documents = await documentSummariesOf(ex, "driver", ids, viewer);
+  // v0.18.332 (driverBankDetails.review.adminViews): how far each driver's bank is, staff only.
+  const banks = viewer === "admin" ? await bankReviewsOf(ex, ids) : undefined;
   // v0.5.3: invitations waiting for this account's answer (a driver's incoming invites, an owner's incoming requests),
   // by the command's clock, not the database's (a test clock or a slow request must not change the answer).
   const memberInvites = members.length
@@ -196,6 +202,7 @@ async function viewParts(ex: Executor, rows: DriverRow[], viewer: "driver" | "ad
       active: activeOf.get(row.driver_id),
       fleet: row.fleet_id ? (fleetOf.get(row.fleet_id) as FleetRow | undefined) : undefined,
       documents: documents.get(row.driver_id) ?? [],
+      bankReview: banks?.get(row.driver_id),
       pendingInvitations: invites.get(row.driver_id) ?? 0,
       settings: rowSettings,
       signUp: signingUpIds.has(row.driver_id) && createdAt ? signUpOf(createdAt, rowSettings, sentOf.get(row.driver_id) ?? [], now) : {},
@@ -215,7 +222,7 @@ export async function driverViews(ex: Executor, rows: DriverRow[], viewer: "driv
 }
 
 export async function driverView(ex: Executor, row: DriverRow, viewer: "driver" | "admin", now: Date = new Date(), parts?: ViewParts, bankHolds?: Map<string, Record<string, unknown>>): Promise<Record<string, unknown>> {
-  const { location, active, fleet, documents, pendingInvitations, settings, signUp } = parts ?? (await viewParts(ex, [row], viewer, now)).get(row.driver_id)!;
+  const { location, active, fleet, documents, bankReview, pendingInvitations, settings, signUp } = parts ?? (await viewParts(ex, [row], viewer, now)).get(row.driver_id)!;
   const dob = row.date_of_birth;
   return {
     driverId: row.driver_id,
@@ -237,6 +244,7 @@ export async function driverView(ex: Executor, row: DriverRow, viewer: "driver" 
     categoryIds: row.category_ids,
     ...(row.vehicle_id ? { vehicleId: row.vehicle_id } : {}),
     documents,
+    ...(viewer === "admin" && bankReview ? { bankReview } : {}),
     // v0.5.3 (§14): the sign-up details, the fleet and the documents this account needs.
     ...(row.account_type ? { accountType: row.account_type } : {}),
     ...(row.last_name ? { lastName: row.last_name } : {}),
@@ -251,6 +259,8 @@ export async function driverView(ex: Executor, row: DriverRow, viewer: "driver" 
     ...(row.country ? { country: row.country } : {}),
     ...(row.city_id ? { cityId: row.city_id } : {}),
     ...(row.language ? { language: row.language } : {}),
+    // contract.json#noticeLanguage.appLanguage: always sent; null = no app reported one.
+    appLanguage: row.app_language ?? null,
     ...(row.terms_accepted_at ? { termsAcceptedAt: row.terms_accepted_at.toISOString() } : {}),
     ...(fleet
       ? { fleet: { fleetId: fleet.fleet_id, name: fleet.name, role: fleet.owner_driver_id === row.driver_id ? "owner" : "member", status: fleet.status, linkedAt: (row.fleet_linked_at ?? fleet.created_at).toISOString() } }
@@ -260,7 +270,7 @@ export async function driverView(ex: Executor, row: DriverRow, viewer: "driver" 
     ...(row.account_type === "fleet" ? { payoutTo: "self" } : row.account_type === "driver" && fleet ? { payoutTo: "fleet" } : {}),
     ...(row.account_type ? { pendingFleetInvitations: pendingInvitations } : {}),
     // v0.18.0 (§27): the lists of the country's onboarding settings (the admin's), else the contract defaults.
-    requiredDocuments: row.country ? requiredOf(settings, "driver") : [],
+    requiredDocuments: !row.country ? [] : viewer === "driver" ? await withBankStatement(ex, row, requiredOf(settings, "driver")) : requiredOf(settings, "driver"),
     ...(row.account_type === "fleet" ? { requiredFleetDocuments: row.country ? requiredOf(settings, "fleet") : [] } : {}),
     ...(active ? { activeTripId: active.trip_id } : {}),
     // v0.18.17 (owner BL-Q4): the driver's home area, set in the driver app; admins see it too.
@@ -310,7 +320,11 @@ function stale(row: DriverRow, ex: Executor) {
 export async function updateDriverProfile(trx: Trx, driverId: string, body: unknown, now: Date) {
   const problem = schemaProblem("DriverProfileUpdate", body);
   if (problem !== null) throw badRequest(`The profile change is not valid: ${problem}.`, "invalid_body");
-  const update = body as { expectedVersion: number; firstName?: string; vehicleId?: string; categoryIds?: string[]; language?: "sv" | "fr" | "en" };
+  const update = body as { expectedVersion: number; firstName?: string; vehicleId?: string; categoryIds?: string[]; language?: "sv" | "fr" | "en"; appLanguage?: string };
+  if (isReport(update)) {
+    await saveReport(trx, "driver", driverId, update);
+    return driverView(trx, await loadDriver(trx, driverId), "driver", now);
+  }
   const row = await loadDriver(trx, driverId, true);
   if (row.version !== update.expectedVersion) throw new ApiError("version_mismatch", "Your profile changed since you last saw it.", { projection: await stale(row, trx)() });
   let categoryIds = update.categoryIds;
@@ -350,6 +364,7 @@ export async function updateDriverProfile(trx: Trx, driverId: string, body: unkn
       ...(update.firstName !== undefined ? { first_name: update.firstName.trim() } : {}),
       // v0.18.12: the app language, saved to the account so server notices follow it (G9 live 2026-11-02).
       ...(update.language !== undefined ? { language: update.language } : {}),
+      ...appLanguageOf(update, row.language),
       ...(update.vehicleId !== undefined ? { vehicle_id: update.vehicleId } : {}),
       ...(categoryIds !== undefined ? { category_ids: categoryIds } : {}),
       version: row.version + 1,

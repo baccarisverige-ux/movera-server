@@ -1,11 +1,15 @@
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { closePeriods } from "../../src/admin/payouts.js";
 import { newId } from "../../src/ids.js";
 import { cardJobRun } from "../../src/jobs/cardSweep.js";
 import { setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Admin, type Driver } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
+
+// Set-up: the bank of every driver here is approved.
+vi.mock("../../src/drivers/bankApproved.js", () => import("../support/bankApproved.js"));
 
 /**
  * L-COMPANY-PAY, release 1a (supervisor NO on #486; leading 2026-12-23 08:53): each new earnings entry is stamped with
@@ -59,6 +63,7 @@ const companyOwner = (d: Driver) => db().updateTable("fleets").set({ owner_drive
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   boss = await sim.driver(0, PLACES.nearSergels);
   member = await sim.driver(1, PLACES.nearSergels);
   admin = await sim.owner();

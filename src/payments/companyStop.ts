@@ -2,6 +2,7 @@ import { sql, type RawBuilder } from "kysely";
 import { audit } from "../admin/audit.js";
 import type { Db, Executor, Trx } from "../db/db.js";
 import { ApiError } from "../http/errors.js";
+import { cardJobPaysPayout } from "../config/bankDetailsMode.js";
 import { CARD_JOB_LOCK, recordOp, solveRefusedAlert, withRunLock } from "./cardOps.js";
 import "./cardSchema.js";
 import type { StripeCardApi } from "./stripe.js";
@@ -43,7 +44,7 @@ export const companyPayoutSql = (payoutId: RawBuilder<unknown>) =>
  */
 /** The leavings of a company with money there (holdLeavingMember's audit lines), for the driver `driverId`. */
 const leavingsOf = (driverId: RawBuilder<unknown>) =>
-  sql`SELECT la.at, (la.detail->>'joinedAt')::timestamptz AS joined_at FROM admin_audit la
+  sql`SELECT la.at, (la.detail->>'joinedAt')::timestamptz AS joined_at, la.detail->>'fleetId' AS fleet_id FROM admin_audit la
        WHERE la.action = 'payout.hold' AND la.target_type = 'driver' AND la.target_id = ${driverId} AND la.admin_id IS NULL AND la.detail->>'fleetId' IS NOT NULL`;
 
 /** SQL: the earnings entry `e` was earned inside a stay the driver left (from the joining, unknown = always, to the leaving). */
@@ -73,8 +74,39 @@ export const leftStayMoneySql = (driverId: RawBuilder<unknown>) => sql<boolean>`
 /** SQL: nothing of the payout `payoutId` may be sent to the driver: the company's now (companyPayoutSql) or of a company they left. */
 export const companySendStopSql = (payoutId: RawBuilder<unknown>) => sql<boolean>`(${companyPayoutSql(payoutId)} OR ${leftCompanyPayoutSql(payoutId)})`;
 
-export async function isCompanySendStopped(ex: Executor, payoutId: string): Promise<boolean> {
-  return (await sql<{ stop: boolean }>`SELECT ${companySendStopSql(sql`${payoutId}`)} AS stop`.execute(ex)).rows[0]!.stop;
+/**
+ * SQL: the company (fleet id) the payout `payoutId` is paid to: one split to it, its driver a member now, or earned in a
+ * company the driver left; null: it is the driver's own.
+ */
+export const companyPaidSql = (payoutId: RawBuilder<unknown>) => sql<string | null>`(SELECT CASE
+    WHEN pp.payee_split AND pp.payee_fleet_id IS NOT NULL THEN pp.payee_fleet_id
+    WHEN ${companyPayoutSql(sql.ref("pp.payout_id"))} THEN (SELECT m.fleet_id FROM drivers m WHERE m.driver_id = pp.driver_id)
+    WHEN ${leftCompanyPayoutSql(sql.ref("pp.payout_id"))} THEN (
+      SELECT s.fleet_id FROM (${leavingsOf(sql.ref("pp.driver_id"))}) s
+       WHERE CASE WHEN EXISTS (SELECT 1 FROM earnings_entries pe WHERE pe.payout_id = pp.payout_id)
+                  THEN EXISTS (SELECT 1 FROM earnings_entries pe WHERE pe.payout_id = pp.payout_id AND pe.at < s.at AND (s.joined_at IS NULL OR pe.at >= s.joined_at))
+                  ELSE pp.period_start < s.at AND (s.joined_at IS NULL OR pp.period_end > s.joined_at) END
+       ORDER BY s.at LIMIT 1)
+    END FROM payouts pp WHERE pp.payout_id = ${payoutId})`;
+
+/** SQL: the driver who is PAID by the payout `payoutId`: the owner of the company it is paid to, null when it has none; else the driver. */
+export const payeeOfPayoutSql = (payoutId: RawBuilder<unknown>) => sql<string | null>`(SELECT CASE
+    WHEN pc.fleet_id IS NOT NULL THEN (SELECT f.owner_driver_id FROM fleets f WHERE f.fleet_id = pc.fleet_id) ELSE pc.driver_id END
+    FROM (SELECT po.driver_id, ${companyPaidSql(sql.ref("po.payout_id"))} AS fleet_id FROM payouts po WHERE po.payout_id = ${payoutId}) pc)`;
+
+export type PayoutPayee = { kind: "driver" | "company"; fleetId?: string; name: string };
+/**
+ * Payout.payee (contract.json#companyPay.payee) of these payouts: the company one is paid to, else the driver. One of 0 or
+ * less pays nobody: it is the driver's own debt, as for "Mark as paid".
+ */
+export async function payeesOf(ex: Executor, payoutIds: string[]): Promise<Map<string, PayoutPayee>> {
+  if (payoutIds.length === 0) return new Map();
+  const { rows } = await sql<{ payout_id: string; fleet_id: string | null; company: string | null; first_name: string | null; last_name: string | null }>`
+    SELECT c.payout_id, c.fleet_id, f.name AS company, c.first_name, c.last_name
+      FROM (SELECT p.payout_id, d.first_name, d.last_name, CASE WHEN p.amount_minor > 0 THEN ${companyPaidSql(sql.ref("p.payout_id"))} END AS fleet_id
+              FROM payouts p JOIN drivers d ON d.driver_id = p.driver_id WHERE p.payout_id = ANY(${payoutIds}::text[])) c
+      LEFT JOIN fleets f ON f.fleet_id = c.fleet_id`.execute(ex);
+  return new Map(rows.map((r) => [r.payout_id, r.fleet_id !== null ? { kind: "company", fleetId: r.fleet_id, name: r.company ?? "" } : { kind: "driver", name: [r.first_name, r.last_name].filter(Boolean).join(" ") }]));
 }
 
 export async function isCompanyPayout(ex: Executor, payoutId: string): Promise<boolean> {
@@ -296,14 +328,15 @@ export async function payoutPauseView(ex: Executor, driverId: string): Promise<{
 
 /**
  * Before "Mark as paid" (admin/payouts.ts), with no transaction open: Stripe is asked, at every such click, whether it has a
- * transfer for this payout, when its claim was refused, or waits and the company was paid outside. Under the card job's own
+ * transfer for this payout, when its claim was refused, or waits and the card job sends
+ * nothing for it (a company was left, or bank payouts are off for it). Under the card job's own
  * lock, so nothing is sent meanwhile. Found: it is recorded and the payout is refused as sent. Not there: the claim may be
  * closed. No answer: the claim keeps no answer and the payout is refused.
  */
 export async function askBeforePaidByHand(db: Db, card: StripeCardApi | null, payoutId: string, now: Date): Promise<void> {
   const key = `card_payout:${payoutId}`;
   const row = await db.selectFrom("payouts as p").innerJoin("card_ops as o", (j) => j.on("o.op_key", "=", key)).select(["p.driver_id", "o.refusals"]).where("p.payout_id", "=", payoutId).where("p.status", "=", "pending").where("o.status", "=", "pending").executeTakeFirst();
-  if (!row || (!row.refusals && (await leftCompaniesOf(db, row.driver_id)).length === 0)) return;
+  if (!row || (!row.refusals && (await leftCompaniesOf(db, row.driver_id)).length === 0 && (await cardJobPaysPayout(db, payoutId)))) return;
   const asked = await withRunLock(db, CARD_JOB_LOCK, async () => {
     await forgetNotSent(db, key);
     if (card) await sentBefore(db, card, key, now).catch(() => null);

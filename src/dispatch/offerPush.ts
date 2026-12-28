@@ -1,7 +1,7 @@
 import type { Executor, Trx } from "../db/db.js";
 import { contract } from "../contract/contract.js";
 import { notify } from "../notifications/service.js";
-import { ownLanguage, pickNoticeLanguage } from "../notifications/noticeLanguage.js";
+import { ownLanguage, pickNoticeLanguage, TEXT_LANGUAGE } from "../notifications/noticeLanguage.js";
 
 /**
  * Contract v0.18.6 §31 (owner G4 decision 1 "Push + sound + vibration", E6 "Sound + vibration",
@@ -37,7 +37,7 @@ export async function queueOfferPush(trx: Trx, driverId: string, offer: Record<s
   const expiresAt = String(offer["expiresAt"]);
   // v0.18.66 §87: the one notice-language rule (his language, else the trip country's, TN fr, else en).
   // The trip's country is read only when he has no language (an offer push is on the dispatch path).
-  const driver = await trx.selectFrom("drivers").select("language").where("driver_id", "=", driverId).executeTakeFirst();
+  const driver = await trx.selectFrom("drivers").select(TEXT_LANGUAGE).where("driver_id", "=", driverId).executeTakeFirst();
   const language: Lang = ownLanguage(driver?.language)
     ?? pickNoticeLanguage(null, (await trx.selectFrom("trips").innerJoin("zones", "zones.zone_id", "trips.zone_id").select("zones.country").where("trips.trip_id", "=", tripId).executeTakeFirst())?.country);
   const { sound, vibrate } = offerSound(kind);

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { CONTRACTS_DIR } from "../../src/contract/contract.js";
 import { payoutLines } from "../../src/admin/payouts.js";
 import { nightlyHandler, NIGHTLY, nextNightly } from "../../src/jobs/maintenance.js";
@@ -7,6 +7,9 @@ import { PAYOUT_CLOSE, PAYOUT_DRIVER, payoutHandlers } from "../../src/jobs/payo
 import { TimerWorker } from "../../src/jobs/timers.js";
 import { summarize } from "../../src/admin/kpis.js";
 import { bookAndAccept, drive, fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "./harness.js";
+
+// Set-up: the bank of every driver here is approved.
+vi.mock("../../src/drivers/bankApproved.js", () => import("../support/bankApproved.js"));
 
 /**
  * Real data for the admin (contract v0.9.0 §16, owner real-data decisions part 3, 2026-10-27): payouts with lines

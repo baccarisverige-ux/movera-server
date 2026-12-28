@@ -7,6 +7,7 @@ import { cancelOrphanHolds, ORPHAN_AFTER_MS, placeCardHold, setCardStripe } from
 import { StripeRefused, stripeFromEnv } from "../../src/payments/stripe.js";
 import { PLACES, Sim, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * Fable security M7 / M8 / M11 / M13 (2026-12-15, plan step 14, hygiene):
@@ -37,6 +38,7 @@ const hold = { amountMinor: 100, currency: "SEK", customerId: "cus_1", paymentMe
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   await sim.driver(0, PLACES.nearSergels);
 });

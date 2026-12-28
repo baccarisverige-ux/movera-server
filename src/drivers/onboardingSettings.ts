@@ -1,5 +1,6 @@
 import type { Executor } from "../db/db.js";
 import { contract } from "../contract/contract.js";
+import { BANK_STATEMENT } from "./bankReviewState.js";
 import { ONBOARDING, type DocumentScope } from "./onboardingRules.js";
 
 /**
@@ -231,6 +232,8 @@ export function settingsProblems(document: unknown): string[] {
   }
   if (ONBOARDING.countries[d.country]?.open && !d.documents.driver.includes("driving_license")) problems.push("documents.driver: the driving licence is always needed");
   for (const type of d.expiringTypes) if (types[type] === undefined && !ids.has(type)) problems.push(`expiringTypes: unknown type ${type}`);
+  // v0.18.332 (contract.json#driverBankDetails.review.step1): the bank statement has no end date.
+  if (d.expiringTypes.includes(BANK_STATEMENT) || d.validMonths?.[BANK_STATEMENT] !== undefined) problems.push("expiringTypes: the bank statement has no end date");
   const stepIds = d.steps.map((s) => s.id);
   if (stepIds.length !== SETTINGS.stepIds.length || SETTINGS.stepIds.some((id) => !stepIds.includes(id))) problems.push(`steps: list each of ${SETTINGS.stepIds.join(", ")} once`);
   if (!d.steps.some((s) => s.on)) problems.push("steps: keep at least one step on");

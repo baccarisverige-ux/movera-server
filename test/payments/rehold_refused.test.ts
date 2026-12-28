@@ -7,6 +7,7 @@ import { PLACEHOLDER_CARD_ID } from "../../src/promotions/cards.js";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * Owner decision 122 (row L-REHOLD-SILENT, money): a booked card ride gets ONE new hold about a day before pickup. When the
@@ -62,6 +63,7 @@ const choose = async (id: string, pm: string) => rider.send("PATCH", `/trips/${i
 beforeAll(async () => {
   setLaterRideCards(true);
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   owner = await sim.owner();
   driver = await sim.driver(0, PLACES.nearSergels);

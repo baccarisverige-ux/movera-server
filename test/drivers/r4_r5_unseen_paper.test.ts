@@ -166,9 +166,14 @@ describe("A 2 (owner 2026-12-25): a paper with a file is approved only by an adm
 
   it("the bank paper: refused until opened; Reject needs no opening", async () => {
     const other = await adminSession(app, database.db, "super", { now: clock.now });
-    const bank = (decision: string) => call(app, "POST", `/admin/drivers/${driverId}/bank/review`, other.headers, { decision, note: "n" });
-    const id = (await upload("bank_statement", "a2-key-n-00000014", 8)).json().documentId as string;
+    // v0.18.332 (driverBankDetails.review): the bank statement alone is marked clear (an older page's "approved" makes it
+    // clear); the bank itself is decided with the typed details in a second step, which needs the statement clear first.
+    let id = "";
+    const bank = (decision: string) => call(app, "POST", `/admin/documents/${id}/review`, other.headers, { decision, note: "n" });
+    id = (await upload("bank_statement", "a2-key-n-00000014", 8)).json().documentId as string;
     expect((await bank("approved")).json().reason).toBe("not_opened");
+    expect((await bank("clear")).json().reason).toBe("not_opened");
+    expect((await call(app, "POST", `/admin/drivers/${driverId}/bank/review`, other.headers, { decision: "approved" })).json().reason).toBe("bank_details_missing");
     expect((await bank("rejected")).statusCode).toBe(200);
     expect(await statusOf(id)).toBe("rejected");
     expect((await upload("bank_statement", "a2-key-o-00000015", 9)).statusCode).toBe(201);

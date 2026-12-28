@@ -11,6 +11,7 @@ import { setCardStripe } from "../../src/payments/rideCard.js";
 import { Sim, type Admin } from "../e2e/harness.js";
 import { insertDriver, insertRider, insertTrip } from "../support/seed.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * v0.18.230 L-ERASED-DEBT-WRITEOFF (contract.json#debtWallet.erasedRider; spec Rules audits/erased-debt-writeoff-spec-
@@ -58,6 +59,7 @@ async function settings(s: { enabled?: boolean; triesPerDay?: number; maxTries?:
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   owner = await sim.owner();
 });
 afterAll(async () => {

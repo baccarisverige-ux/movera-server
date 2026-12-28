@@ -6,6 +6,7 @@ import type { PushMessage } from "../../src/push/fcm.js";
 import { PLACES, Sim, type Admin, type Driver, type Rider } from "../e2e/harness.js";
 import { cardFake } from "../payments/cardFake.js";
 import { insertTrip } from "../support/seed.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * Rider notices in every language (the driver ones: driver_notices_reader_language.test.ts): a notice written while the
@@ -101,6 +102,7 @@ const text = (n: { title: string; body: string }) => ({ title: n.title, body: n.
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   owner = await sim.owner();
   driver = await sim.driver(0, PLACES.nearSergels);

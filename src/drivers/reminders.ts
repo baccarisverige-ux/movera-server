@@ -9,7 +9,8 @@ import { PHOTO_TYPES, daysLeft, largestWarnDays, onboardingSettings, publishedOn
 import { expiredBlockers, isTestDriver, pickableCars, vehicleDocumentBlockers } from "./readiness.js";
 import { markSetOffline } from "./offlineReason.js";
 import { scheduleTimer } from "../jobs/timers.js";
-import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
+import { asRead, BANK_STATEMENT, bankReviewOf, shownStatus } from "./bankReviewState.js";
+import { pickNoticeLanguage, TEXT_LANGUAGE } from "../notifications/noticeLanguage.js";
 
 /**
  * Contract v0.18.0 §27 (owner decisions of 2026-10-29, driver group 2, items 1, 2, 3, 8, 9 and the note check):
@@ -83,14 +84,16 @@ function documentLines(required: string[], docs: DocRow[], scope: Scope, setting
     const fix = { target: "document", documentType: type, scope, ...(vehicleId ? { vehicleId } : {}) };
     const base = { scope, documentType: type, ...(vehicleId ? { vehicleId } : {}), ...(doc ? { documentId: doc.document_id } : {}) };
     const kind = typeInfo(settings, type)?.kind;
+    // v0.18.332 (driverBankDetails.review.driverView): the bank statement never stops a driver from going online.
+    const todo: Level = type === BANK_STATEMENT ? "due_soon" : "blocks_online";
     if (kind === "admin_check" && doc?.status !== "approved" && doc?.status !== "rejected") {
       // The info session has its "How to book" page; an admin_check type of the admin's own only waits (item 14).
       if (type === INFO.type) out.push({ kind: "info_session_waiting", level: "waiting", ...base, status: INFO.status, fix: { target: "info_session", contentSlot: INFO.contentSlot } });
       else out.push({ kind: "admin_check_waiting", level: "waiting", ...base, status: INFO.status });
       continue;
     }
-    if (doc === undefined || doc.status === "missing") out.push({ kind: "document_needed", level: "blocks_online", ...base, status: "needed", fix });
-    else if (doc.status === "rejected") out.push({ kind: "document_rejected", level: "blocks_online", ...base, status: "rejected", ...(doc.review_note ? { reviewNote: doc.review_note } : {}), fix });
+    if (doc === undefined || doc.status === "missing") out.push({ kind: "document_needed", level: todo, ...base, status: "needed", fix });
+    else if (doc.status === "rejected") out.push({ kind: "document_rejected", level: todo, ...base, status: "rejected", ...(doc.review_note ? { reviewNote: doc.review_note } : {}), fix });
     else if (doc.status === "in_review") out.push({ kind: "document_in_review", level: "waiting", ...base, status: "in_review" });
     else if (doc.expires_at !== null) {
       const left = daysLeft(doc.expires_at, now);
@@ -103,15 +106,23 @@ function documentLines(required: string[], docs: DocRow[], scope: Scope, setting
   return out;
 }
 
+/** The driver's own documents; the bank statement as they may see it: approved only with the whole bank, never a reason. */
+async function ownDocs(ex: Executor, driverId: string): Promise<DocRow[]> {
+  const docs = await docsOf(ex, "driver", [driverId]);
+  if (!docs.some((d) => d.type === BANK_STATEMENT)) return docs;
+  const review = await bankReviewOf(ex, driverId);
+  return docs.map((d) => (d.type === BANK_STATEMENT ? { ...d, status: shownStatus(d, d.renewal_status ?? undefined, review), review_note: null, renewal_note: null } : d));
+}
+
 async function docsOf(ex: Executor, ownerKind: "driver" | "vehicle", ownerIds: string[]): Promise<DocRow[]> {
   if (ownerIds.length === 0) return [];
-  return (await ex
+  return ((await ex
     .selectFrom("documents")
     .leftJoin("document_renewals", "document_renewals.document_id", "documents.document_id")
     .select(["documents.document_id", "documents.type", "documents.status", "documents.expires_at", "documents.review_note", "documents.owner_id", "document_renewals.status as renewal_status", "document_renewals.review_note as renewal_note"])
     .where("documents.owner_kind", "=", ownerKind)
     .where("documents.owner_id", "in", ownerIds)
-    .execute()) as DocRow[];
+    .execute()) as DocRow[]).map(asRead);
 }
 
 /** GET /driver/reminders (contract.json#driverOnboarding.reminders). */
@@ -121,7 +132,7 @@ export async function listReminders(ex: Executor, driver: DriverLike, now: Date,
   let countrySettings: OnboardingSettings | undefined;
   if (driver.country) {
     const settings = (countrySettings = await onboardingSettings(ex, driver.country));
-    const own = await docsOf(ex, "driver", [driver.driver_id]);
+    const own = await ownDocs(ex, driver.driver_id);
     items.push(...documentLines(requiredOf(settings, "driver"), own, "driver", settings, now));
     if (driver.account_type === "fleet") items.push(...documentLines(requiredOf(settings, "fleet"), own, "fleet", settings, now));
     // The cars: an owner sees every car of his fleet; a member the one he picked.
@@ -214,10 +225,10 @@ export async function sweepDocumentExpiry(ex: Executor, now: Date): Promise<void
   // S05 A4: only documents a warning (or the expiry) can reach now, and the lookups each in one query, not ~4 per document.
   const published = await publishedOnboarding(ex);
   const horizon = new Date(now.getTime() + largestWarnDays(published.values()) * 86_400_000);
-  const due = await ex.selectFrom("documents").select(["document_id", "driver_id", "owner_kind", "owner_id", "type", "status", "expires_at"]).where("status", "=", "approved").where("expires_at", "is not", null).where("expires_at", "<=", horizon).execute();
+  const due = await ex.selectFrom("documents").select(["document_id", "driver_id", "owner_kind", "owner_id", "type", "status", "expires_at"]).where("status", "=", "approved").where("type", "<>", BANK_STATEMENT).where("expires_at", "is not", null).where("expires_at", "<=", horizon).execute();
   const driverIds = [...new Set(due.map((d) => d.driver_id))];
   const carIds = [...new Set(due.filter((d) => d.owner_kind === "vehicle").map((d) => d.owner_id))];
-  const drivers = new Map(driverIds.length ? (await ex.selectFrom("drivers").select(["driver_id", "country", "language"]).where("driver_id", "in", driverIds).execute()).map((d) => [d.driver_id, d]) : []);
+  const drivers = new Map(driverIds.length ? (await ex.selectFrom("drivers").select(["driver_id", "country", TEXT_LANGUAGE]).where("driver_id", "in", driverIds).execute()).map((d) => [d.driver_id, d]) : []);
   const cars = new Map(carIds.length ? (await ex.selectFrom("vehicles").select(["vehicle_id", "fleet_id"]).where("vehicle_id", "in", carIds).execute()).map((c) => [c.vehicle_id, c]) : []);
   const fleetIds = [...new Set([...cars.values()].flatMap((c) => (c.fleet_id ? [c.fleet_id] : [])))];
   const fleets = new Map(fleetIds.length ? (await ex.selectFrom("fleets").select(["fleet_id", "country"]).where("fleet_id", "in", fleetIds).execute()).map((f) => [f.fleet_id, f.country]) : []);
@@ -283,7 +294,7 @@ async function waitsOnItself(ex: Executor, d: DriverLike, settings: OnboardingSe
 
 /** 'Finish your sign-up' every everyDays days from sign-up, then from the last one (note check). */
 export async function sweepSignUpReminders(ex: Executor, now: Date): Promise<void> {
-  const rows = await ex.selectFrom("drivers").select(["driver_id", "country", "account_type", "account_status", "fleet_id", "vehicle_id", "language", "created_at"]).where("account_status", "in", ["pending", "on_hold"]).where("account_type", "is not", null).execute();
+  const rows = await ex.selectFrom("drivers").select(["driver_id", "country", "account_type", "account_status", "fleet_id", "vehicle_id", TEXT_LANGUAGE, "created_at"]).where("account_status", "in", ["pending", "on_hold"]).where("account_type", "is not", null).execute();
   for (const d of rows as DriverLike[]) {
     const settings = await onboardingSettings(ex, d.country);
     if (!d.country || !settings.signUpReminders.on) continue;
