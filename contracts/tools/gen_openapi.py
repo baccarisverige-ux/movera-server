@@ -305,7 +305,7 @@ S["Driver"]["properties"].update({
     "fleet": {"allOf": [ref("FleetLink")], "description": "v0.5.3: the fleet this driver belongs to; missing = none (a driver account waits for a fleet)."},
     "payoutTo": s("v0.5.3: who Movera pays (contract.json#driverOnboarding.payouts): fleet for a driver linked to a fleet, self for a fleet account.",
                   enum=["self", "fleet"]),
-    "requiredDocuments": arr(ref("DocumentType"), description="v0.5.3: the person's documents this account must have approved (contract.json#driverOnboarding.documents.required[country].driver)."),
+    "requiredDocuments": arr(ref("DocumentType"), description="v0.5.3: the person's documents this account must have approved (contract.json#driverOnboarding.documents.required[country].driver). v0.18.332: in the driver's own answer, for a driver without a company who types a bank, bank_statement is the last entry; it is not needed for the activation (contract.json#driverBankDetails.review.statementFile)."),
     "requiredFleetDocuments": arr(ref("DocumentType"), description="v0.5.3: fleet accounts only: the company's documents (…required[country].fleet)."),
     "pendingFleetInvitations": i("v0.5.3: pending invitations waiting for this account's answer (a driver's incoming invites, or an owner's incoming requests), for the badge.", minimum=0),
 })
