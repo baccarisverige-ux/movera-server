@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Json, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * L-HOLD-CANCEL-REFUSED-RELEASED (Fable L 2026-12-23, money): the release queue (trip_card_holds to_release) cancels a hold
@@ -32,6 +33,7 @@ const stripeHold = (pi: string) => fake.holds.find((h: { id: string }) => h.id =
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   const owner = await sim.owner();
   await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, paymentMethods: ["cash", "card"], cardPayments: { on: true, holdPercent: 20 } }));

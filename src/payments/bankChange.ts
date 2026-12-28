@@ -3,7 +3,9 @@ import { sql, type ColumnType, type RawBuilder } from "kysely";
 import { z } from "zod";
 import { audit } from "../admin/audit.js";
 import { countryTimeZone } from "../admin/payouts.js";
-import { adminCoversZone, authenticateAdmin } from "../auth/guard.js";
+import { requireFreshSecondFactor, withSecondFactorFailures, type SecondFactorProof } from "../admin/secondFactor.js";
+import { enrolledAt } from "../admin/totp.js";
+import { adminCoversZone, authenticateAdmin, type Principal } from "../auth/guard.js";
 import { contract } from "../contract/contract.js";
 import type { Db, Executor, Trx } from "../db/db.js";
 import type { EmailSender } from "../email/resend.js";
@@ -11,7 +13,7 @@ import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { runIdempotent } from "../http/idempotency.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
-import { noticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
+import { type Lang, noticeLanguage, TEXT_LANGUAGE } from "../notifications/noticeLanguage.js";
 import { noticeTexts } from "../notifications/noticeTexts.js";
 import { notify } from "../notifications/service.js";
 import type { SmsProvider } from "../sms/sms.js";
@@ -156,6 +158,22 @@ export async function externalAccountEvent(trx: Trx, event: { id: string; type: 
   return String(hold.hold_id);
 }
 
+/**
+ * v0.18.281 (contract.json#driverBankDetails.hold): a bank typed in the app is a second source of the same pause: the same
+ * hours, notices and Release early. It says nothing about a Stripe account, so Stripe's own payouts are left alone.
+ */
+export async function startTypedBankHold(trx: Trx, driverId: string, bank: { historyId: string; currency: string; oldLast4: string | null; newLast4: string; bankName: string | null }, now: Date): Promise<void> {
+  const { hours } = await bankHoldHours(trx);
+  if (hours <= 0) return;
+  const until = new Date(now.getTime() + hours * HOUR);
+  const hold = await trx
+    .insertInto("driver_bank_holds")
+    .values({ driver_id: driverId, since: now, until, event_id: `typed:${bank.historyId}`, currency: bank.currency, old_last4: bank.oldLast4, new_last4: bank.newLast4, bank_name: bank.bankName })
+    .returning("hold_id")
+    .executeTakeFirstOrThrow();
+  await queueBankNotices(trx, driverId, String(hold.hold_id), bank.newLast4, until, now);
+}
+
 /** account.updated turned the account active: its default external accounts are the baseline (no pause). */
 export async function baselineFromAccount(trx: Trx, object: Record<string, unknown>, now: Date): Promise<void> {
   const accountId = typeof object["id"] === "string" ? object["id"] : "";
@@ -193,7 +211,7 @@ export function setBankNoticeSenders(next: { sms?: SmsProvider | undefined; emai
 }
 
 async function queueBankNotices(trx: Trx, driverId: string, holdId: string, last4: string, until: Date, now: Date): Promise<void> {
-  const driver = await trx.selectFrom("drivers").select(["phone", "email", "email_verified_at", "language"]).where("driver_id", "=", driverId).executeTakeFirstOrThrow();
+  const driver = await trx.selectFrom("drivers").select(["phone", "email", "email_verified_at", TEXT_LANGUAGE]).where("driver_id", "=", driverId).executeTakeFirstOrThrow();
   const lang = await noticeLanguage(trx, { actor: "driver", id: driverId, language: driver.language });
   const at = await localUntil(trx, driverId, until);
   const body = (l: Lang) => BC.noticeTexts.body[l].replace("{last4}", last4).replace("{until}", at[l]);
@@ -284,6 +302,21 @@ const needReason = (raw: unknown): string => {
   return r.data;
 };
 
+/**
+ * v0.18.301 (contract.json#payoutHold.bankChange.whoMayShorten / freshCode, the rule of the bank payouts switch): the pause
+ * is made shorter, or ended early for one driver, only by a Super admin with a fresh second factor (missing = wrong).
+ */
+const SecondFactor = { totpCode: z.string().regex(/^[0-9]{6}$/).optional(), recoveryCode: z.string().min(10).max(20).optional() };
+const ReleaseProof = z.object(SecondFactor);
+const requireSuper = (who: Principal): void => {
+  if (who.role !== "super") throw new ApiError("forbidden", "Only a super admin can make the payout pause shorter or end it early.", { reason: "super_admin_only" });
+};
+async function requireSuperCode(trx: Trx, who: Principal, proof: SecondFactorProof, at: Date): Promise<void> {
+  requireSuper(who);
+  if (!(await enrolledAt(trx, who.subjectId))) throw new ApiError("forbidden", "Set up two-step sign-in to make the payout pause shorter or end it early.", { reason: "totp_not_enrolled" });
+  await requireFreshSecondFactor(trx, who.subjectId, { totpCode: proof.totpCode, recoveryCode: proof.recoveryCode }, at);
+}
+
 export async function bankChangeRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret: string; clock?: () => Date }): Promise<void> {
   const guard = { db: deps.db, jwtSecret: deps.jwtSecret, ...(deps.clock ? { clock: deps.clock } : {}) };
   const now = () => deps.clock?.() ?? new Date();
@@ -300,35 +333,42 @@ export async function bankChangeRoutes(app: FastifyInstance, deps: { db: Db; jwt
   });
   app.put(`${API_PREFIX}/admin/payments/bank-change-hold`, async (request) => {
     const who = await authenticateAdmin(request, guard, "settings.publish");
-    const body = parseBody(z.object({ hours: z.number().int().min(BC.defaults.hoursMin).max(BC.defaults.hoursMax), reason: z.string().optional() }), request.body ?? {});
+    const body = parseBody(z.object({ hours: z.number().int().min(BC.defaults.hoursMin).max(BC.defaults.hoursMax), reason: z.string().optional(), ...SecondFactor }), request.body ?? {});
     const reason = needReason(body.reason);
     return (
-      await runIdempotent(deps.db, idem(request, who.subjectId), async (trx) => {
+      await withSecondFactorFailures(deps.db, who.subjectId, request.ip, now(), () => runIdempotent(deps.db, idem(request, who.subjectId), async (trx) => {
         const at = now();
-        const before = await bankHoldHours(trx);
+        // The setting's row is locked first, so "shorter" is measured against the hours that stand when this one is saved.
+        await trx.insertInto("bank_change_settings").values({ id: 1, hours: BC.defaults.hours, updated_at: at, updated_by: who.subjectId }).onConflict((oc) => oc.column("id").doNothing()).execute();
+        const before = await trx.selectFrom("bank_change_settings").select("hours").where("id", "=", 1).forUpdate().executeTakeFirstOrThrow();
+        if (body.hours < before.hours) await requireSuperCode(trx, who, body, at);
         const values = { hours: body.hours, updated_at: at, updated_by: who.subjectId };
         await trx.insertInto("bank_change_settings").values({ id: 1, ...values }).onConflict((oc) => oc.column("id").doUpdateSet(values)).execute();
         await audit(trx, { adminId: who.subjectId, action: "payout.bank_hold_setting", targetType: "bank_change_settings", targetId: "1", detail: { before: { hours: before.hours }, after: { hours: body.hours }, reason }, at });
         return { status: 200, body: view(await bankHoldHours(trx), at) };
-      })
+      }))
     ).body;
   });
   app.post(`${API_PREFIX}/admin/drivers/:driverId/bank-hold/release`, async (request, reply) => {
     const who = await authenticateAdmin(request, guard, "finance.edit");
     const { driverId } = parseBody(z.object({ driverId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) }), request.params);
+    requireSuper(who);
     const reason = needReason((request.body as { reason?: unknown } | null)?.["reason"]);
-    await runIdempotent(deps.db, idem(request, who.subjectId), async (trx) => {
+    const proof = parseBody(ReleaseProof, request.body ?? {});
+    await withSecondFactorFailures(deps.db, who.subjectId, request.ip, now(), () => runIdempotent(deps.db, idem(request, who.subjectId), async (trx) => {
       const at = now();
       const driver = await trx.selectFrom("drivers").select(["driver_id", "zone_ids"]).where("driver_id", "=", driverId).forUpdate().executeTakeFirst();
       if (!driver) throw notFound("No such driver.", "driver_not_found");
       const zone = driver.zone_ids[0];
-      if (zone && !adminCoversZone(who, zone)) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
+      // The lists' rule: a driver without a zone is a Super admin's of all zones.
+      if (!who.zones.includes("*") && !(zone && adminCoversZone(who, zone))) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
       const hold = await runningBankHold(trx, driverId, at);
       if (!hold) throw new ApiError("conflict", "No bank change pause is running for this driver.", { reason: "bank_hold_not_found" });
+      await requireSuperCode(trx, who, proof, at);
       await trx.updateTable("driver_bank_holds").set({ released_at: at, released_by: who.subjectId, release_reason: reason }).where("driver_id", "=", driverId).where("released_at", "is", null).where("until", ">", at).execute();
       await audit(trx, { adminId: who.subjectId, action: "payout.bank_hold_release", targetType: "driver", targetId: driverId, zoneId: zone ?? null, detail: { reason, until: hold.until.toISOString() }, at });
       return { status: 204, body: null };
-    });
+    }));
     // Fable step 2b: after commit, Stripe's payout schedule is set back at once (a failure stays for the card job).
     await runPayoutSchedules(deps.db, now(), driverId).catch(() => 0);
     return reply.code(204).send();

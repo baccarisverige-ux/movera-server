@@ -5,6 +5,7 @@ import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACEHOLDER_CARD_ID } from "../../src/promotions/cards.js";
 import { drive, fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Res, type Rider } from "../e2e/harness.js";
 import { cardFake } from "../payments/cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /** A ride with a promotion whose route is changed: whole rides over the HTTP API with the Stripe fake (setup as discount_every_method.test.ts). */
 const F = cardFake();
@@ -73,6 +74,7 @@ const budget = (minorLeft: number) => sql`UPDATE promotions SET budget_minor = p
 beforeAll(async () => {
   osrm = await fakeOsrm({ distance: 8000, duration: 1080 });
   sim = await Sim.start({ osrmUrl: osrm.url, stripe: F.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   driver = await sim.driver(1, PLACES.nearSergels);
   owner = await sim.owner();

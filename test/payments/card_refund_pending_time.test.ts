@@ -3,6 +3,7 @@ import { cardJobRun } from "../../src/jobs/cardSweep.js";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Admin, type Json, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * L-REFUND-PENDING-TIME: a card refund that Stripe answered with "pending" was learned only from Stripe's event; without
@@ -47,6 +48,7 @@ const told = async (id: string) => (((await rider.get("/rider/refunds")).body["i
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   await sim.driver(0, PLACES.nearSergels);
   owner = await sim.owner();

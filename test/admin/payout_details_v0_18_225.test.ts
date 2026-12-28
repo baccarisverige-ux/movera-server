@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Principal } from "../../src/auth/guard.js";
 import { TEST_PHONES } from "../../src/auth/testPhones.js";
 import { driverPaidMovera } from "../../src/admin/driversOwing.js";
@@ -11,6 +11,9 @@ import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { insertRider, insertTrip } from "../support/seed.js";
 import { call, signIn, testWorld } from "../support/world.js";
+
+// Set-up: the bank of every driver here is approved.
+vi.mock("../../src/drivers/bankApproved.js", () => import("../support/bankApproved.js"));
 
 /**
  * v0.18.225 DRIVER-WALLET-PAYOUT-DETAILS (owner 2026-12-14; contract.json#driverPayoutDetails; driver PR

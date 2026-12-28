@@ -1,3 +1,4 @@
+import { noteContactChange } from "../drivers/contactChanges.js";
 import { sessionsRevoked } from "./sessionCache.js";
 import { revokeKeptBiometricOnChange } from "./biometric.js";
 import { createHash, randomInt, timingSafeEqual } from "node:crypto";
@@ -9,7 +10,7 @@ import { emailTakenByOther } from "./emailTaken.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { notify } from "../notifications/service.js";
-import { noticeLanguage } from "../notifications/noticeLanguage.js";
+import { noticeLanguage, TEXT_LANGUAGE, textLanguage } from "../notifications/noticeLanguage.js";
 import { OTP, PHONE, checkCodeShape, otpCodeMatches, requestOtp, silentSmsWait, type AuthDeps, type ClientInfo } from "./service.js";
 
 /**
@@ -46,7 +47,7 @@ const table = (actor: Who["actor"]) => (actor === "rider" ? "riders" : "drivers"
 const idCol = (actor: Who["actor"]) => (actor === "rider" ? "rider_id" : "driver_id");
 const hourAgo = (now: Date) => new Date(now.getTime() - 3_600_000);
 
-async function recentSignIn(ex: Executor, who: Who, now: Date): Promise<void> {
+export async function recentSignIn(ex: Executor, who: Who, now: Date): Promise<void> {
   const session = await ex.selectFrom("auth_sessions").select("created_at").where("session_id", "=", who.sessionId).executeTakeFirst();
   if (!session || now.getTime() - session.created_at.getTime() > RECENT_SIGN_IN_MS) {
     throw new ApiError("forbidden", "Sign in again on this phone, then change it within 10 minutes.", { reason: "reauth_required" });
@@ -202,7 +203,7 @@ const CODE_TEXT = {
 export async function startEmailChange(db: Db, who: Who, email: string, now: Date, options: EmailStartOptions = {}) {
   const value = email.trim().toLowerCase();
   if (!EMAIL.test(value) || value.length > 200) throw badRequest("The e-mail is not valid.", "invalid_email");
-  const account = await db.selectFrom(table(who.actor) as "drivers").select(["email", "language"]).where(idCol(who.actor) as "driver_id", "=", who.subjectId).executeTakeFirst();
+  const account = await db.selectFrom(table(who.actor) as "drivers").select(["email", TEXT_LANGUAGE]).where(idCol(who.actor) as "driver_id", "=", who.subjectId).executeTakeFirst();
   // emailVerified.verifyCurrent: checking the address the account already has changes nothing, so no 10-minute rule.
   const own = account?.email != null && account.email.trim().toLowerCase() === value;
   if (!own) await recentSignIn(db, who, now);
@@ -317,12 +318,14 @@ const TEXT = {
 
 /** The notice to the OLD number / address (pending until a provider sends it), the in-app notice, other sessions end. */
 async function afterChange(trx: Trx, who: Who, what: "phone" | "email", old: string | null, now: Date) {
-  const row = await trx.selectFrom(table(who.actor) as "drivers").select("language").where(idCol(who.actor) as "driver_id", "=", who.subjectId).executeTakeFirst();
+  // v0.18.281 (contract.json#driverBankDetails.recentContactChange): no typed bank for 72 hours after it.
+  if (who.actor === "driver") await noteContactChange(trx, who.subjectId, what, old, now);
+  const row = await trx.selectFrom(table(who.actor) as "drivers").select(["language", "app_language"]).where(idCol(who.actor) as "driver_id", "=", who.subjectId).executeTakeFirst();
   const l = row?.language === "sv" || row?.language === "fr" ? row.language : "en";
   if (old) await trx.insertInto("outbound_notices").values({ channel: what === "phone" ? "sms" : "email", to_address: old, kind: `${what}_changed`, language: l, status: "pending_provider", created_at: now, actor: who.actor, subject_id: who.subjectId }).execute();
   // v0.18.66 §87: the bell + push follow the one notice-language rule (own → country → en); the SMS / e-mail to the OLD
   // address keeps its own language rule above (supervisor answer 13, owner to review).
-  const n = await noticeLanguage(trx, { actor: who.actor, id: who.subjectId, language: row?.language ?? null });
+  const n = await noticeLanguage(trx, { actor: who.actor, id: who.subjectId, ...(row ? { language: textLanguage(row) } : {}) });
   await notify(trx, { audience: who.actor, subjectId: who.subjectId, kind: `${what}_changed`, title: TEXT[what][n], body: TEXT.body[n], data: { texts: { title: TEXT[what], body: TEXT.body } } }, now);
   const ended = await trx.updateTable("auth_sessions").set({ revoked_at: now, revoked_reason: "account_changed" }).where("actor", "=", who.actor).where("subject_id", "=", who.subjectId).where("session_id", "!=", who.sessionId).where("revoked_at", "is", null).returning("session_id").execute();
   // S4c fix 3: refused at once on every copy (session check cache).

@@ -11,6 +11,12 @@ export interface RidersTable {
   email_verified_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   status: Generated<"active" | "suspended">;
   language: string | null;
+  /** Migration 0254 (contract.json#noticeLanguage.appLanguage): sv, fr or en as the app last reported it. */
+  app_language: ColumnType<string | null, string | null | undefined, string | null>;
+  /** Migration 0254: the consent texts of the last card setups (payments/consentShown.ts). */
+  card_consent_shown: ColumnType<unknown, string | null | undefined, string | null>;
+  /** Migration 0254: the language the wallet agreement was last read in (payments/walletAgreement.ts). */
+  wallet_agreement_shown: ColumnType<string | null, string | null | undefined, string | null>;
   outstanding_minor: ColumnType<string, number | string | undefined, number | string>;
   outstanding_source_trip_id: ColumnType<string | null, string | null | undefined, string | null>;
   /** v0.18.7 (Q3): the currency of outstanding_minor (the oldest owed fee's); null when nothing is owed. */

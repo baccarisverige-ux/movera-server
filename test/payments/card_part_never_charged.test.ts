@@ -4,6 +4,7 @@ import { cardStillToCharge } from "../../src/payments/cardOnReceipt.js";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Admin, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * F22 5D (ANSWERS-F 19:52), row L-INVOICE-HELD-FOREVER point 5. The 7-day rule stays (a ride with nothing held is never
@@ -39,6 +40,7 @@ const deployedAt = (d: Date) => sql`UPDATE schema_migrations SET applied_at = ${
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   owner = await sim.owner();
   await sim.driver(0, PLACES.nearSergels);

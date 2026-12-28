@@ -6,6 +6,7 @@ import type { Executor, Trx } from "../db/db.js";
 import { ApiError } from "../http/errors.js";
 import { TERMINAL, type TripStatus } from "../rules/transitions.js";
 import { owedByDriver } from "../drivers/owes.js";
+import { BANK_DETAILS_ERASE_SQL } from "../drivers/bankDetailsStore.js";
 import { BANK_ERASE_SQL } from "../payments/bankChange.js";
 import { COUNTRY_CURRENCY } from "../drivers/onboardingRules.js";
 import { outstandingByCurrency } from "../riders/service.js";
@@ -294,7 +295,7 @@ async function eraseOne(trx: Trx, a: Due, now: Date): Promise<Record<string, num
     await run("driver_reviews_name", sql`UPDATE driver_reviews SET name = NULL WHERE name IS NOT NULL AND trip_id IN (SELECT trip_id FROM trips WHERE rider_id = ${a.id})`);
     await trx
       .updateTable("riders")
-      .set({ phone: placeholder, first_name: "", email: null, email_verified_at: null, language: null, consents: JSON.stringify({}), moderation_reason: null, last_seen_zone_id: null, erased_at: now, updated_at: now })
+      .set({ phone: placeholder, first_name: "", email: null, email_verified_at: null, language: null, app_language: null, card_consent_shown: null, wallet_agreement_shown: null, consents: JSON.stringify({}), moderation_reason: null, last_seen_zone_id: null, erased_at: now, updated_at: now })
       .where("rider_id", "=", a.id)
       .where("erased_at", "is", null)
       .execute();
@@ -304,6 +305,8 @@ async function eraseOne(trx: Trx, a: Due, now: Date): Promise<Record<string, num
     await run("documents", sql`DELETE FROM documents WHERE driver_id = ${a.id}`);
     // v0.18.226 (contract.json#payoutHold.bankChange.storage): bank fingerprints go; notice addresses and texts blanked.
     for (const [name, q] of BANK_ERASE_SQL(a.id)) await run(name, q);
+    // v0.18.281 (contract.json#driverBankDetails.erase): the typed bank, its history and the old contacts.
+    for (const [name, q] of BANK_DETAILS_ERASE_SQL(a.id)) await run(name, q);
     // v0.18.226 (contract.json#documentNumbers.erase): a one-person company loses its licence number and its history numbers.
     await eraseFleetDocumentNumbers(trx, a.id);
     // Supervisor MUST: his own cars (no fleet) are anonymised in place, so trips keep their vehicle_id but the plate is
@@ -316,7 +319,7 @@ async function eraseOne(trx: Trx, a: Due, now: Date): Promise<Record<string, num
     // Privacy Q2 open (FLAGGED): first_name / last_name stay for the money records (payouts, earnings point at the id).
     await trx
       .updateTable("drivers")
-      .set({ phone: placeholder, email: null, email_verified_at: null, date_of_birth: null, personal_number: null, taxi_license_number: null, address_street: null, address_postal_code: null, address_city: null, home_area: null, offline_note: null, online_status: "offline", online_since: null, erased_at: now, updated_at: now })
+      .set({ phone: placeholder, email: null, email_verified_at: null, date_of_birth: null, personal_number: null, taxi_license_number: null, address_street: null, address_postal_code: null, address_city: null, home_area: null, app_language: null, offline_note: null, online_status: "offline", online_since: null, erased_at: now, updated_at: now })
       .where("driver_id", "=", a.id)
       .where("erased_at", "is", null)
       .execute();

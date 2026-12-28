@@ -1,3 +1,4 @@
+import { appLanguageOf, isReport, saveReport } from "../notifications/appLanguage.js";
 import { debtsByCurrency } from "./debt.js";
 import { feesPayableByCard } from "./feeStripe.js";
 import type { Executor, Trx } from "../db/db.js";
@@ -16,6 +17,7 @@ type RiderRow = {
   email_verified_at?: Date | null;
   status: "active" | "suspended";
   language: string | null;
+  app_language: string | null;
   rating_sum: number;
   rating_count: number;
   version: number;
@@ -50,6 +52,8 @@ export function riderView(row: RiderRow, currency: string, byCurrency?: Array<{ 
     outstanding: outstanding > 0 ? { amountMinor: outstanding, currency: row.outstanding_currency ?? currency } : null,
     ...(byCurrency !== undefined ? { outstandingByCurrency: byCurrency } : {}),
     ...(row.language ? { language: row.language } : {}),
+    // contract.json#noticeLanguage.appLanguage: always sent; null = no app reported one.
+    appLanguage: row.app_language ?? null,
     consents: row.consents ?? {},
     // v0.18.175 (contract.json#pinPerZone.riderChoice): the rider's own PIN choice, always sent (default off).
     safety: { pinAlways: row.pin_always === true },
@@ -81,7 +85,11 @@ export async function updateRiderProfile(trx: Trx, riderId: string, body: unknow
   }
   const problem = schemaProblem("RiderProfileUpdate", body);
   if (problem !== null) throw badRequest(`The profile change is not valid: ${problem}.`, "invalid_body");
-  const update = body as { expectedVersion: number; firstName?: string; language?: string; consents?: Record<string, boolean>; safety?: { pinAlways: boolean } };
+  const update = body as { expectedVersion: number; firstName?: string; language?: string; appLanguage?: string; consents?: Record<string, boolean>; safety?: { pinAlways: boolean } };
+  if (isReport(update)) {
+    await saveReport(trx, "rider", riderId, update);
+    return riderView(await loadRider(trx, riderId), currency, await outstandingByCurrency(trx, riderId));
+  }
   const row = await loadRider(trx, riderId, true);
   if (row.version !== update.expectedVersion) {
     throw new ApiError("version_mismatch", "Your profile changed since you last saw it.", { projection: riderView(row, currency) });
@@ -92,6 +100,7 @@ export async function updateRiderProfile(trx: Trx, riderId: string, body: unknow
     .set({
       ...(update.firstName !== undefined ? { first_name: update.firstName.trim() } : {}),
       ...(update.language !== undefined ? { language: update.language } : {}),
+      ...appLanguageOf(update, row.language),
       ...(update.consents !== undefined ? { consents: JSON.stringify({ ...((row.consents as object) ?? {}), ...update.consents }) } : {}),
       ...(update.safety !== undefined ? { pin_always: update.safety.pinAlways } : {}),
       version: row.version + 1,

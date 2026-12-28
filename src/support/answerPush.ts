@@ -1,7 +1,7 @@
 import { contract } from "../contract/contract.js";
 import type { Executor } from "../db/db.js";
 import { notify } from "../notifications/service.js";
-import { ownLanguage, personCountry, pickNoticeLanguage, zoneCountry } from "../notifications/noticeLanguage.js";
+import { ownLanguage, personCountry, pickNoticeLanguage, TEXT_LANGUAGE, zoneCountry } from "../notifications/noticeLanguage.js";
 
 /**
  * v0.18.53 §75 (owner Q39 2026-11-09, contract.json#support.answerPush): an admin's answer on a ticket (POST
@@ -38,8 +38,8 @@ export async function answerLanguage(ex: Executor, ticket: Pick<Ticket, "rider_i
   if (to === null) return null;
   const person =
     to.audience === "rider"
-      ? await ex.selectFrom("riders").select("language").where("rider_id", "=", to.subjectId).executeTakeFirst()
-      : await ex.selectFrom("drivers").select("language").where("driver_id", "=", to.subjectId).executeTakeFirst();
+      ? await ex.selectFrom("riders").select(TEXT_LANGUAGE).where("rider_id", "=", to.subjectId).executeTakeFirst()
+      : await ex.selectFrom("drivers").select(TEXT_LANGUAGE).where("driver_id", "=", to.subjectId).executeTakeFirst();
   if (!person) return null;
   return ownLanguage(person.language)
     ?? pickNoticeLanguage(null, (await zoneCountry(ex, ticket.zone_id)) ?? ticket.country ?? (await personCountry(ex, to.audience, to.subjectId)));

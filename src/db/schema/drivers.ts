@@ -51,6 +51,8 @@ export interface DriversTable {
   country: ColumnType<string | null, string | null | undefined, string | null>;
   city_id: ColumnType<string | null, string | null | undefined, string | null>;
   language: ColumnType<string | null, string | null | undefined, string | null>;
+  /** Migration 0254 (contract.json#noticeLanguage.appLanguage): sv, fr or en as the app last reported it. */
+  app_language: ColumnType<string | null, string | null | undefined, string | null>;
   /** v0.18.17 (owner BL-Q4): HomeArea { lat, lng, label? }. */
   home_area: ColumnType<unknown, string | null | undefined, string | null>;
   /** v0.18.172 (contract.json#preferredAreas, migration 0141): area ids; order only, never visibility. */

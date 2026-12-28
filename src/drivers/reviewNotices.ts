@@ -3,7 +3,8 @@ import { contract } from "../contract/contract.js";
 import { noticeTexts } from "../notifications/noticeTexts.js";
 import { notify } from "../notifications/service.js";
 import { onboardingSettings, typeInfo } from "./onboardingSettings.js";
-import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
+import { BANK_STATEMENT } from "./bankReviewState.js";
+import { pickNoticeLanguage, TEXT_LANGUAGE } from "../notifications/noticeLanguage.js";
 
 /**
  * Contract v0.18.3 §28 (contract.json#driverOnboarding.reviewNotices, owner R6 "Update + notice (Recommended)"): every
@@ -38,9 +39,12 @@ export async function noticeDocumentReview(
   ex: Executor,
   doc: { document_id: string; driver_id: string; owner_kind: "driver" | "vehicle"; owner_id: string; type: string },
   decision: "approved" | "rejected",
-  note: string | null,
+  reason: string | null,
   now: Date,
 ): Promise<void> {
+  // v0.18.332 (driverBankDetails.review.notices): a clear statement is not told; a rejected one is, without the reason.
+  if (doc.type === BANK_STATEMENT && decision === "approved") return;
+  const note = doc.type === BANK_STATEMENT ? null : reason;
   let to = doc.driver_id;
   let country: string | null = null;
   if (doc.owner_kind === "vehicle") {
@@ -48,7 +52,7 @@ export async function noticeDocumentReview(
     const account = car ? await carAccount(ex, car) : null;
     if (account) ({ driverId: to, country } = account);
   }
-  const driver = await ex.selectFrom("drivers").select(["language", "country"]).where("driver_id", "=", to).executeTakeFirst();
+  const driver = await ex.selectFrom("drivers").select([TEXT_LANGUAGE, "country"]).where("driver_id", "=", to).executeTakeFirst();
   if (driver === undefined) return;
   const settings = await onboardingSettings(ex, country ?? driver.country);
   const language = lang(driver.language, country ?? driver.country);
@@ -76,7 +80,7 @@ export async function noticeVehicleReview(
 ): Promise<void> {
   const account = await carAccount(ex, car);
   if (account === null) return;
-  const driver = await ex.selectFrom("drivers").select(["language", "country"]).where("driver_id", "=", account.driverId).executeTakeFirst();
+  const driver = await ex.selectFrom("drivers").select([TEXT_LANGUAGE, "country"]).where("driver_id", "=", account.driverId).executeTakeFirst();
   if (driver === undefined) return;
   const kind = `vehicle_${decision}`;
   const { texts, ...text } = noticeTexts(lang(driver.language, account.country ?? driver.country), (l) => words(kind, l, { plate: car.plate }, note));

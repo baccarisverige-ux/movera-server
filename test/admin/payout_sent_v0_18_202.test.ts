@@ -1,8 +1,11 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Principal } from "../../src/auth/guard.js";
 import { makePayouts, markPayoutPaid } from "../../src/admin/payouts.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { insertDriver } from "../support/seed.js";
+
+// Set-up: the bank of every driver here is approved.
+vi.mock("../../src/drivers/bankApproved.js", () => import("../support/bankApproved.js"));
 
 /**
  * v0.18.202 step 4c (contract.json#driverNoticeGroups.payoutSent; Fable 2026-12-05): marking a payout paid writes one

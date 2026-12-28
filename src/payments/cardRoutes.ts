@@ -11,6 +11,7 @@ import { cardFlows, cardServer, customerOf, riderCardDebts } from "./rideCard.js
 import { contract } from "../contract/contract.js";
 import { noticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
 import "./cardSchema.js";
+import { consentShown, keepConsentShown } from "./consentShown.js";
 import { StripeRefused } from "./stripe.js";
 import { cardAttempt, cardLimitRoutes, knownPaymentMethod, markRefusal } from "./cardLimits.js";
 import { bankChangeRoutes } from "./bankChange.js";
@@ -97,14 +98,16 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
       const session = await card.createCustomerSession({ customerId });
       return { customerId, si, session };
     });
-    const lang = await noticeLanguage(deps.db, { actor: "rider", id: who.subjectId });
-    return { setupIntentId: si.id, clientSecret: si.clientSecret, customerId, customerSessionClientSecret: session.clientSecret, publishableKey: server.publishableKey, consentText: consentTextOf(lang) };
+    const consentText = consentTextOf(await noticeLanguage(deps.db, { actor: "rider", id: who.subjectId }));
+    await keepConsentShown(deps.db, who.subjectId, si.id, consentText);
+    return { setupIntentId: si.id, clientSecret: si.clientSecret, customerId, customerSessionClientSecret: session.clientSecret, publishableKey: server.publishableKey, consentText };
   });
   // The card the PaymentSheet saved: read from Stripe (it must be on this rider's customer); only id, brand, last 4 kept.
   app.post(`${API_PREFIX}/rider/cards`, async (request, reply) => {
     const who = await authenticate(request, guard, ["rider"]);
-    // consent: the rider accepted the consent text (Fable security 9); stored with the card, in her language (M7).
-    const { paymentMethodId } = parseBody(z.object({ paymentMethodId: z.string().regex(/^pm_[A-Za-z0-9_]{1,120}$/), consent: z.literal(true) }), request.body);
+    // consent: the rider accepted the consent text (Fable security 9); stored with the card as she was shown it (M7,
+    // contract.json#cardPayments.consentStored).
+    const { paymentMethodId, setupIntentId } = parseBody(z.object({ paymentMethodId: z.string().regex(/^pm_[A-Za-z0-9_]{1,120}$/), consent: z.literal(true), setupIntentId: z.string().max(200).optional() }), request.body);
     const { card } = needCard();
     // v0.18.226 (cardTestingLimits; Fable step 1 M1): reserved before the Stripe read; another customer's pm counts (card_save).
     const pm = await cardAttempt(deps.db, who.subjectId, "card_save", now(), true, async () => {
@@ -116,7 +119,7 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
       return pm;
     });
     const last4 = /^[0-9]{4}$/.test(pm.last4) ? pm.last4 : "0000";
-    const consent = consentTextOf(await noticeLanguage(deps.db, { actor: "rider", id: who.subjectId }));
+    const consent = (await consentShown(deps.db, who.subjectId, setupIntentId)) ?? consentTextOf(await noticeLanguage(deps.db, { actor: "rider", id: who.subjectId }));
     const exp = { exp_month: pm.expMonth ?? null, exp_year: pm.expYear ?? null };
     await deps.db
       .insertInto("rider_cards")

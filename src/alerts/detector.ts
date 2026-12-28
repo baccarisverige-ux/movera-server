@@ -7,6 +7,7 @@ import "./schema.js";
 import { LANE_LATE_LIMITS, LOUD_PARKED_KINDS } from "../jobs/parkedKinds.js";
 import { OTHER_HOME, callingCodeOfPhone, nearCap, otherSmsLastDay, servedCountries, callingCodeOf, smsLastMinute, signInSmsLastDay, smsSignInFor, smsSignInOtherFor } from "../auth/smsSignIn.js";
 import { LIVE_TRAFFIC_ALERT_WINDOW_MS, liveTrafficConfigured } from "../maps/googleRoutes.js";
+import { BANK_STATEMENT } from "../drivers/bankReviewState.js";
 import { liveTrafficOn } from "../maps/liveTraffic.js";
 import { googleUse, readGoogleBudget } from "../maps/googleBudget.js";
 import { serverStripeStatus, type StripeOffReason } from "../payments/stripeKeys.js";
@@ -245,7 +246,7 @@ async function driverCauses(ctx: Ctx): Promise<Cause[]> {
   const docs = horizon === null ? { rows: [] } : await sql<{ document_id: string; driver_id: string; type: string; expires_at: Date; first_name: string; zone_id: string | null; country: string | null }>`
     SELECT doc.document_id, doc.driver_id, doc.type, doc.expires_at, d.first_name, d.zone_ids[1] AS zone_id, d.country
       FROM documents doc JOIN drivers d ON d.driver_id = doc.driver_id
-     WHERE doc.status IN ('approved', 'expired') AND doc.expires_at IS NOT NULL AND d.account_status IN ('active', 'on_hold')
+     WHERE doc.status IN ('approved', 'expired') AND doc.type <> ${BANK_STATEMENT} AND doc.expires_at IS NOT NULL AND d.account_status IN ('active', 'on_hold')
        AND doc.expires_at <= ${new Date(ctx.now.getTime() + horizon * DAY)}`.execute(ctx.ex);
   for (const d of docs.rows) {
     const country = countryOf(ctx, d.zone_id, d.country ?? "SE");

@@ -18,7 +18,7 @@ import { contract } from "../contract/contract.js";
 import { notify } from "../notifications/service.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
 import { noticeTexts } from "../notifications/noticeTexts.js";
-import { checkWalletAgreement, isWalletMethod, recordWalletAgreement, tripWalletOffSessionAllowed, type WalletAgreementInput, type WalletType } from "./walletAgreement.js";
+import { checkWalletAgreement, isWalletMethod, recordWalletAgreement, tripWalletOffSessionAllowed, walletAgreementLanguage, type WalletAgreementInput, type WalletType } from "./walletAgreement.js";
 import { healCreditPaysCardDebt, payCardDebtWithCredit } from "./cardDebtWallet.js";
 import { dropSmallDebt, dropSmallDebts } from "./cardDebtSmall.js";
 import { dailyCardDebtTries } from "./cardDebtRetry.js";
@@ -236,8 +236,8 @@ export async function recordCardHold(trx: Trx, tripId: string, placed: PlacedHol
   // v0.18.226 P1 step 6 (cardPayments.walletAgreement): the agreement is stored in the booking's / switch's transaction
   // (a rollback leaves no row); never for a card.
   if (placed.walletAgreement) {
-    // Fable W1/W2: ONE language resolution with the route (hers, else the zone's country, else en) and the caller's clock.
-    const lang = await noticeLanguage(trx, { actor: "rider", id: placed.walletAgreement.riderId }, placed.walletAgreement.zoneId);
+    // Fable W1/W2: the language the route answered in (hers, else the zone's country, else en) and the caller's clock.
+    const lang = await walletAgreementLanguage(trx, placed.walletAgreement.riderId, placed.walletAgreement.zoneId);
     await recordWalletAgreement(trx, { riderId: placed.walletAgreement.riderId, wallet: placed.walletAgreement.wallet, lang, tripId }, placed.walletAgreement.at);
   }
 }

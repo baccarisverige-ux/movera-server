@@ -4,6 +4,7 @@ import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { Sim, type Admin, type Json, type Rider } from "../e2e/harness.js";
 import { insertTrip } from "../support/seed.js";
 import { cardFake } from "./cardFake.js";
+import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 
 /**
  * CardDebt.nextRetryAt (contract.json#debtWallet): "the next daily try; null when none is planned". It was always null
@@ -43,6 +44,7 @@ async function told(tripId: string): Promise<string | null> {
 
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
+  await bankPayoutsOnEverywhere(sim.database.db);
   rider = await sim.rider(0);
   owner = await sim.owner();
   await db().insertInto("rider_cards").values({ payment_method_id: `pm_card__${rider.id}`, rider_id: rider.id, brand: "visa", last4: "4242", created_at: sim.clock.now, removed_at: null, consent_at: sim.clock.now }).execute();

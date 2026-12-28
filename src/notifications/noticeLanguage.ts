@@ -1,10 +1,12 @@
+import { sql } from "kysely";
 import { contract } from "../contract/contract.js";
 import type { Executor } from "../db/db.js";
 
 /**
  * v0.18.66 §87 (contract.json#noticeLanguage, owner 2026-11-11 "French for TN"): ONE language rule for every push and
- * every Notifications-list notice (bell) the server writes: the person's own language (account language) when set;
- * else the language of the country (configDefaults.countries.<country>.defaultLanguage: SE sv, FR fr, TN fr); else en.
+ * every Notifications-list notice (bell) the server writes, and (owner 2026-12-26, #noticeLanguage.appLanguage) for SMS,
+ * e-mails and consent texts: the language his app shows (app_language) when it reported one; else the person's own
+ * language (account language) when set; else the language of the country (configDefaults.countries.<country>.defaultLanguage: SE sv, FR fr, TN fr); else en.
  * The country is the trip zone's country for a trip notice, otherwise the person's zone's country.
  *
  * It replaces the shorter "SE sv, FR fr, else en" lists (Tunisian notices were English) and the receipt / wallet
@@ -28,7 +30,15 @@ export function ownLanguage(value: unknown): Lang | undefined {
   return isLang(two) ? two : undefined;
 }
 
-/** The rule itself, for a caller that already has both facts: own language, else the country's, else en. */
+/**
+ * The first half of the rule, for a caller that reads the person's row itself: the language his app shows, else the
+ * account's, under the name `language`. Never the column `language` alone: that one does not know what the app shows.
+ */
+export const TEXT_LANGUAGE = sql<string | null>`coalesce(app_language, language)`.as("language");
+/** The same for a caller that has the whole row. */
+export const textLanguage = (row: { app_language?: string | null; language: string | null }): string | null => row.app_language ?? row.language;
+
+/** The rule itself, for a caller that already has both facts: own language (textLanguage), else the country's, else en. */
 export function pickNoticeLanguage(own: unknown, country: string | null | undefined): Lang {
   return ownLanguage(own) ?? countryLanguage(country) ?? "en";
 }
@@ -55,14 +65,14 @@ export async function personCountry(ex: Executor, actor: "rider" | "driver", id:
 
 async function storedLanguage(ex: Executor, actor: "rider" | "driver", id: string): Promise<string | null> {
   const row = actor === "rider"
-    ? await ex.selectFrom("riders").select("language").where("rider_id", "=", id).executeTakeFirst()
-    : await ex.selectFrom("drivers").select("language").where("driver_id", "=", id).executeTakeFirst();
+    ? await ex.selectFrom("riders").select(TEXT_LANGUAGE).where("rider_id", "=", id).executeTakeFirst()
+    : await ex.selectFrom("drivers").select(TEXT_LANGUAGE).where("driver_id", "=", id).executeTakeFirst();
   return row?.language ?? null;
 }
 
 /**
- * The notice language of a rider or driver. `language`: the account language when the caller already read the row
- * (null = none set); left out, it is read here. `zoneId`: the trip's zone for a trip notice; left out (or null), the
+ * The notice language of a rider or driver. `language`: TEXT_LANGUAGE / textLanguage when the caller already read the row
+ * (null = none); left out, it is read here. `zoneId`: the trip's zone for a trip notice; left out (or null), the
  * person's own zone's country is used.
  */
 export async function noticeLanguage(ex: Executor, to: { actor: "rider" | "driver"; id: string; language?: string | null }, zoneId?: string | null): Promise<Lang> {

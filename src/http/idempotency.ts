@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { sql } from "kysely";
 import type { Db, Executor, Trx } from "../db/db.js";
 import { ApiError, badRequest } from "./errors.js";
@@ -32,6 +32,8 @@ export type IdempotencyRequest = {
   /** The concrete path without the query string, e.g. /api/v1/trips/trp_…/cancel. */
   route: string;
   body: unknown;
+  /** contract.json#driverBankDetails.beforeTyped.keyedHash: the body's stored hash is an HMAC with this key (a body that holds a bank number). */
+  hashKey?: Buffer;
 };
 
 export type CommandResult<T> = { status: number; body: T };
@@ -57,8 +59,8 @@ export function canonicalJson(value: unknown): string {
   return `{${entries.map(([name, item]) => `${JSON.stringify(name)}:${canonicalJson(item)}`).join(",")}}`;
 }
 
-export function bodyHash(body: unknown): string {
-  return createHash("sha256").update(canonicalJson(body)).digest("hex");
+export function bodyHash(body: unknown, key?: Buffer): string {
+  return (key ? createHmac("sha256", key) : createHash("sha256")).update(canonicalJson(body)).digest("hex");
 }
 
 /**
@@ -72,7 +74,7 @@ export async function runIdempotent<T>(
 ): Promise<CommandResult<T> & { replayed: boolean }> {
   const key = readIdempotencyKey(request.key);
   const method = request.method.toUpperCase();
-  const hash = bodyHash(request.body);
+  const hash = bodyHash(request.body, request.hashKey);
 
   return db.transaction().execute(async (trx) => {
     // status_code 0 marks "in progress"; the row only survives a commit with the real answer written in.

@@ -4,6 +4,8 @@ import { writeOffErasedDebts } from "../payments/cardDebtWriteOff.js";
 import type { Db, Executor } from "../db/db.js";
 import { CARD_JOB_LOCK, withRunLock } from "../payments/cardOps.js";
 import { releaseHeldShares, transferRunLocked } from "../payments/connect.js";
+import { reencryptBankDetails } from "../drivers/bankDetailsStore.js";
+import { forgetOldContacts } from "../drivers/contactChanges.js";
 import { sendBankNotices } from "../payments/bankChange.js";
 import { runPayoutSchedules } from "../payments/bankPayoutSchedule.js";
 import { sendApprovedFeeRefunds } from "../admin/secondApproval.js";
@@ -73,6 +75,8 @@ async function cardJobParts(db: Db, now: Date): Promise<void> {
     ["cleaningClaims", () => cleaningClaimsJob(db, cardFlows(), now)],
     // v0.18.226 (contract.json#payoutHold.bankChange.notices): bank change SMS / e-mails that failed are tried again (3 tries).
     ["bankNotices", () => sendBankNotices(db, now)],
+    // v0.18.281 (contract.json#driverBankDetails.key): typed banks sealed with an older key get the newest; old contacts go.
+    ["bankDetails", async () => (await reencryptBankDetails(db)) + (await forgetOldContacts(db, now))],
     // Fable step 2b (contract.json#payoutHold.bankChange.stripePayouts): Stripe's own payouts held / set back.
     ["payoutSchedules", () => runPayoutSchedules(db, now)],
     // v0.18.226 (contract.json#adminApproval): fee refunds a second admin approved, through the outbox (once each).
