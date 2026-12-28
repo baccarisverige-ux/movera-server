@@ -124,15 +124,17 @@ export async function applyIntentEvent(trx: Trx, uses: Partial<Record<StripePurp
       // table of Stripe words already handled: no new column, no database step. refund_id stays readable (Refund again
       // keys after it, ":after:<old refund>").
       // Way (b) (L's NO on 71ffb98b, release session 11:32): before undoing, the payment's refunds are read at Stripe; when
-      // ANY other refund of it succeeded (e.g. hand refund B after this failed A), the money really went back: nothing is
+      // the OTHER refunds of it that succeeded reach the amount together (e.g. hand refund B after this failed A), the money really went back: nothing is
       // undone, and this refund is not marked spent. A read that fails throws: nothing changes, Stripe sends its word again
       // (the card job tries again next round). Only a read; nothing is sent to Stripe.
       const marked = await trx.selectFrom("stripe_events").select("event_id").where("event_id", "=", `refund_spent:${failedId}`).executeTakeFirst();
       if (marked) return;
       const lister = cardStripeApi()?.refundsOf;
       if (lister) {
-        const others = (await lister.call(cardStripeApi(), intentId)).filter((r) => r.id !== failedId && r.status === "succeeded");
-        if (others.length > 0) {
+        // The sum (boss 2026-12-24 13:55): the others TOGETHER must reach the amount that was given back; a smaller part
+        // given back by hand leaves the rest owed to her, so the failure is recorded and Refund can be asked again.
+        const others = (await lister.call(cardStripeApi(), intentId)).filter((r) => r.id !== failedId && r.status === "succeeded").reduce((sum, r) => sum + r.amountMinor, 0);
+        if (others >= asked) {
           log("stripe: a refund failed, but another refund of the payment succeeded; nothing undone", { paymentIntentId: intentId, refundId: failedId });
           return;
         }
