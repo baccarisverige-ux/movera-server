@@ -125,6 +125,9 @@ describe("the app shows French, the country is Sweden", () => {
   });
   it("the list of notices is read in the language the app shows now", async () => {
     await notice();
+    // Join with the rider's Notification page (owner 2026-12-25): a ride moment stays out of the rider's list, so this
+    // notice is given a kind the list shows ("refund"). What is tested stays: the list reads in the language of the app now.
+    await db().updateTable("notifications").set({ kind: "refund" }).where("subject_id", "=", rider.id).execute();
     await reported(rider, "rider", "fr");
     expect((await rider.get("/notifications?limit=1")).body["items"][0].title).toBe(RIDER_TRIP_PUSH.texts.driver_found.title.fr);
   });
