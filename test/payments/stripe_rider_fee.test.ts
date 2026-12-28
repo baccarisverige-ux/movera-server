@@ -309,6 +309,25 @@ describe("POST /webhooks/stripe: signed, once, the server's amount only", () => 
     expect(await payment(), "B gave it back; A's last word does not undo it").toBe("refunded");
   });
 
+  // The sum (boss 2026-12-24 13:55, job 13): the other refunds that succeeded must TOGETHER reach the amount that was given
+  // back; a smaller part given back by hand does not make a failed refund good.
+  it.each([
+    ["a part by hand (20,00 of 65,00): the failed refund is undone, paid again", [2000], ["succeeded", "paid"]],
+    ["two by hand that reach it (30,00 + 35,00): it stays refunded", [3000, 3500], ["refunded", "refunded"]],
+    ["one cent short (30,00 + 34,99): the failed refund is undone, paid again", [3000, 3499], ["succeeded", "paid"]],
+  ] as Array<[string, number[], string[]]>)("the sum of the other refunds: %s", async (_name, others, want) => {
+    const tripId = await owedFee(6500);
+    const pi = (await pay(tripId)).json().paymentIntentId;
+    await hook("payment_intent.succeeded", succeeded(pi));
+    await hook("charge.refunded", { id: `ch_sum_${pi}`, object: "charge", payment_intent: pi, amount_refunded: 6500, currency: "sek" }, { id: `evt_sum_ok_${pi}` });
+    const failed = { id: `re_sum_${pi}`, object: "refund", payment_intent: pi, amount: 6500, currency: "sek", status: "failed" };
+    refundList.set(pi, [{ id: failed.id, status: "failed", amountMinor: 6500 }, ...others.map((amountMinor, i) => ({ id: `re_sum_${pi}_${i}`, status: "succeeded", amountMinor }))]);
+    await hook("refund.failed", failed, { id: `evt_sum_failed_${pi}` });
+    const payment = (await database.db.selectFrom("stripe_payments").select("status").where("payment_intent_id", "=", pi).executeTakeFirstOrThrow()).status;
+    const fee = (await database.db.selectFrom("rider_fees").select("status").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).status;
+    expect([payment, fee]).toEqual(want);
+  });
+
   it("way (b): the refund list cannot be read: nothing changes and Stripe's word is tried again", async () => {
     const tripId = await owedFee(6500);
     const pi = (await pay(tripId)).json().paymentIntentId;
