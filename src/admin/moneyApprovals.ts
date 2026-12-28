@@ -5,11 +5,12 @@ import { ApiError } from "../http/errors.js";
 import { creditRiderWallet } from "../riders/walletCredit.js";
 import { riderPlace } from "../riders/place.js";
 import { adminDriverPay } from "../trips/finish.js";
-import { registerApprovalHandler, runOrRequest, type PendingApproval } from "./approvals.js";
+import { fileApproval, registerApprovalHandler, runOrRequest, type PendingApproval } from "./approvals.js";
+import { audit } from "./audit.js";
 import { createPayoutAdjustment, type PayoutAdjustmentBody } from "./payoutDetails.js";
 import { approvePayoutRun, createPayout, makePayouts } from "./payouts.js";
 import type { SecondFactorProof } from "./secondFactor.js";
-import { adminDriverBonus, adminReverseNoShow } from "./trips.js";
+import { adminDriverBonus, adminLostDriverBonus, adminReverseNoShow, type BonusGate } from "./trips.js";
 import { insideCompany } from "../payments/companyStop.js";
 
 /**
@@ -216,8 +217,39 @@ registerApprovalHandler(DRIVER_BONUS_ACTION, async (trx, payload, approvedBy, re
   const { tripId, _requester, gateMinor, gateCurrency, ...body } = payload as Record<string, unknown> & { tripId: string };
   void _requester; void gateMinor; void gateCurrency;
   const version = (laterApproval(approvedBy, requestedBy) ? await tripVersion(trx, tripId) : undefined) ?? (body as BonusBody).expectedVersion;
+  const { lostDriverId } = body as { lostDriverId?: string };
+  if (lostDriverId) return adminLostDriverBonus(trx, requester(payload, requestedBy), tripId, { expectedVersion: version, amount: (body as BonusBody).amount, lostDriverId }, now);
   return adminDriverBonus(trx, requester(payload, requestedBy), tripId, { ...(body as BonusBody), expectedVersion: version }, now);
 });
+
+/**
+ * v0.18.298 (contract.json#adminApproval.partB.bonusInside; M24, R14): a driver bonus INSIDE assign, radar group, cancel or
+ * reassign: the same action name, so the same per-trip count, maximum and approver as the Driver bonus button. The trip
+ * action never waits: when a second admin must decide, it runs without the bonus and the bonus waits alone (bonusApproval
+ * in the answer). An older panel (no approvalAware) gets 409 admin_update_required and nothing moves.
+ */
+export type BonusInside = "assign" | "radar-group" | "cancel" | "reassign";
+export async function withBonusGate<T>(trx: Trx, who: Principal, tripId: string, inside: BonusInside, gate: Gate, now: Date, run: (bonusGate: BonusGate) => Promise<T>): Promise<{ result: T; bonusApproval?: PendingApproval }> {
+  let bonusApproval: PendingApproval | undefined;
+  const bonusGate: BonusGate = async (trip, bonus) => {
+    const { amountMinor, currency } = bonus.amount;
+    const money = { amountMinor, currency, totalMinor: (await doneAndWaiting(trx, [DRIVER_BONUS_ACTION], tripId, currency, null, now)) + amountMinor, aware: gate.aware === true, secondFactor: gate.secondFactor };
+    const { moneyGate } = await import("./secondApproval.js");
+    const decision = await moneyGate(trx, who, "trips.intervene", trip.zone_id, money, now);
+    const detail = { ...bonus, expectedVersion: trip.version, tripId, inside, gateMinor: amountMinor, gateCurrency: currency };
+    const target = { targetType: "trip" as const, targetId: tripId, zoneId: trip.zone_id };
+    if (decision === "file") {
+      bonusApproval = await fileApproval(trx, who, { action: DRIVER_BONUS_ACTION, ...target, payload: asPayload(who, { ...detail, ...(bonus.lostDriverId ? {} : { moneyOnly: true }) }), approvePermission: "trips.intervene", money }, now);
+      return false;
+    }
+    // The line the per-trip count reads, as the Driver bonus button writes it (runOrRequest).
+    const own = decision === "self_approved";
+    await audit(trx, { adminId: who.subjectId, action: own ? `${DRIVER_BONUS_ACTION}.self_approved_2fa` : DRIVER_BONUS_ACTION, ...target, detail: own ? { ...detail, amountMinor, totalMinor: money.totalMinor, currency } : { direct: true, ...detail }, at: now });
+    return true;
+  };
+  const result = await run(bonusGate);
+  return { result, ...(bonusApproval ? { bonusApproval } : {}) };
+}
 
 /* ---- (13) no-show reversal that gives the fee back (with or without the driver's share): the fee, once per trip */
 type ReverseBody = Parameters<typeof adminReverseNoShow>[3];
