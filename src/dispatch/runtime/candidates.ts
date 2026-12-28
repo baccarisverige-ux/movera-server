@@ -295,7 +295,7 @@ export async function candidatesFrom(trx: Trx, trip: TripRow, now: Date, base: P
 const metaOf = (km: number) => ({ km, etaSeconds: Math.max(60, Math.round((km / PICKUP_KMH) * 3600)), meters: Math.round(km * 1000) });
 
 /** The per-driver checks of a round, each one query for all `drivers`. */
-async function roundFacts(trx: Trx, trip: TripRow, drivers: Array<{ driver_id: string; zone_ids: string[]; driving_since: Date | null; country: string | null; account_type: string | null; vehicle_id: string | null; km: number; moving: boolean; measured_at: Date }>, now: Date, onTrip: Set<string> = new Set()) {
+async function roundFacts(trx: Trx, trip: TripRow, drivers: Array<{ driver_id: string; zone_ids: string[]; driving_since: Date | null; country: string | null; account_type: string | null; vehicle_id: string | null; km: number; moving: boolean; measured_at: Date; lat: number; lng: number }>, now: Date, onTrip: Set<string> = new Set()) {
   const ids = drivers.map((d) => d.driver_id);
   const out = new Set<string>();
   const radarFull = new Set<string>();
@@ -316,7 +316,9 @@ async function roundFacts(trx: Trx, trip: TripRow, drivers: Array<{ driver_id: s
     for (const id of await driversWithCurrentTrip(trx, ids)) if (!onTrip.has(id)) out.add(id);
     // Job 1 (fix plan R10): a driver holding a booked ride gets no live ride that would clash with it.
     const etaOf = new Map(drivers.map((d) => [d.driver_id, metaOf(d.km).etaSeconds]));
-    for (const id of await driversWithClashingBooking(trx, trip, ids, (id) => etaOf.get(id) ?? 0, now)) out.add(id);
+    // W1-12 (v0.18.289): and, close to that booked pickup, only a ride that leads toward it, seen from his last position.
+    const at = new Map(drivers.map((d) => [d.driver_id, { lat: d.lat, lng: d.lng }]));
+    for (const id of await driversWithClashingBooking(trx, trip, ids, (id) => etaOf.get(id) ?? 0, now, (id) => at.get(id))) out.add(id);
     // Deep fix 2026-11-02 (g1-g3 H1, checker MED 8): no offer while one of his REQUIRED papers, or of the car he drives,
     // is past its end date — the very rule of the offline sweep. Only drivers with such a paper at all are checked one by one.
     const left = drivers.filter((d) => !out.has(d.driver_id));
