@@ -1,11 +1,11 @@
-# Movera API v0.18.339 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.340 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.339
+  version: 0.18.340
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.339 in this folder; this file must agree with them.
+    v0.18.340 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.339
+  version: 0.18.340
   source: contract.json
 paths:
   /auth/otp/request:
@@ -3654,6 +3654,10 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      description: 'v0.18.286 (W1-14; only added): the generic step POST /trips/{tripId}/head-to-pickup of a booked ride kept
+        for later (kind scheduled, status accepted, reservation.held true) follows the same rule as POST /driver/reservations/{tripId}/start:
+        before scheduledAt − onlineBeforeMin it answers 409 conflict, reason reservation_too_early, with the driver''s projection;
+        from then on it is that start. A live ride and a booked ride not kept for later: unchanged.'
   /trips/{tripId}/arrive:
     post:
       operationId: arriveAtPickup
@@ -18201,8 +18205,12 @@ paths:
     post:
       operationId: startReservation
       summary: Start driving to a booked ride's pickup
-      description: v0.18.17. POST /driver/reservations/{tripId}/start → TripProjection (head_to_pickup, accepted → driver_to_pickup),
-        from scheduledAt − onlineBeforeMin of the ride type; earlier → 409 conflict, reason reservation_too_early.
+      description: 'v0.18.17. POST /driver/reservations/{tripId}/start → TripProjection (head_to_pickup, accepted → driver_to_pickup),
+        from scheduledAt − onlineBeforeMin of the ride type; earlier → 409 conflict, reason reservation_too_early. v0.18.286
+        (W1-14; only added): the generic step POST /trips/{tripId}/head-to-pickup of a booked ride kept for later (kind scheduled,
+        status accepted, reservation.held true) follows this same rule: before scheduledAt − onlineBeforeMin it answers 409
+        conflict, reason reservation_too_early, with the driver''s projection; from then on it is this start. A live ride
+        and a booked ride not kept for later: unchanged.'
       tags:
       - Driver · Offers
       x-actor:
@@ -41485,13 +41493,26 @@ components:
           default: true
         towardPickup:
           type: boolean
-          description: Before the ride, offers head toward the scheduled pickup.
+          description: 'Before the ride, offers head toward the scheduled pickup. v0.18.289 (W1-12; DriverAppConfig.reservations.towardPickup
+            and towardPickupBeforeMin, defaults on and 60, 15 to 240; the server now reads them too): close to the pickup
+            of a booked ride he holds, a driver gets only rides that lead toward that pickup. A dispatch round (Exclusive
+            and Radar) leaves out a driver who holds a booked ride (kind scheduled, status accepted) when towardPickup is
+            on, now is later than scheduledAt − towardPickupBeforeMin of his next booked ride, and the offered ride''s drop-off
+            does not lead toward that booked pickup. The formula, the same in the driver app and on the server: from = the
+            driver''s last position, target = the booked pickup, drop = the offered ride''s drop-off; k = cos(from.lat in
+            radians); t = ((target.lng − from.lng) × k, target.lat − from.lat); o = ((drop.lng − from.lng) × k, drop.lat −
+            from.lat); it leads toward the pickup when (t · o) / (|t| × |o|) ≥ 0.45, and also when |t| or |o| is 0. It comes
+            on top of dispatchRuntime heldBookingClash and like it needs no query of its own. Not for an offer an admin sends
+            to one driver by hand, and an accept of an offer the driver already has is not refused for it. The driver app
+            answers an Exclusive offer it does not show for this rule or the smart gap with the existing POST /offers/{offerId}/decline
+            at once, once per offer; a Radar offer is only not shown.'
           default: true
         towardPickupBeforeMin:
           type: integer
           minimum: 15
           maximum: 240
           default: 60
+          description: 'v0.18.289: see towardPickup; read by the server too.'
         longTripKm:
           type: number
           minimum: 10
