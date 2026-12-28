@@ -1,7 +1,8 @@
-import { sql } from "kysely";
+import { sql, type Selectable } from "kysely";
 import { audit } from "../admin/audit.js";
 import { adminCoversZone, type Principal } from "../auth/guard.js";
 import type { Db, Executor, Trx } from "../db/db.js";
+import type { RefundsTable } from "../db/schema/payments.js";
 import { ApiError } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
@@ -22,6 +23,8 @@ import "./cardSchema.js";
  *     choose (letRiderChoose). Never by itself.
  *   - Stripe says succeeded after all: still waiting for her choice = back to sent; already chosen = a loud alert, nothing by
  *     itself; and "Mark as paid" is refused (markRefundPaid).
+ *   - v0.18.293: an admin marked a failed one as given back outside Movera = given_back, never sent: it did not reach her
+ *     card through Movera, and nobody is told that it did.
  */
 type Payload = { paymentIntentId?: string; amountMinor?: number; refundId?: string };
 type Result = { stripeStatus?: string; succeededAt?: string; closed?: boolean; reason?: string | null; closedAt?: string; paidTwice?: boolean; givenBack?: boolean };
@@ -31,7 +34,7 @@ const asOp = (r: Record<string, unknown>) => ({ ...r, payload: r["payload"] ?? {
 /** What Stripe says of a refund it took and could not give. */
 export const REFUND_FINAL_NO: readonly string[] = ["failed", "canceled"];
 
-export type CardRefund = { state: "on_its_way" | "sent" | "failed" | "not_charged"; sentAt?: string; amount?: { amountMinor: number; currency: string } };
+export type CardRefund = { state: "on_its_way" | "sent" | "failed" | "not_charged" | "given_back"; sentAt?: string; givenBackAt?: string; amount?: { amountMinor: number; currency: string } };
 /** RiderRefund.cardRefund / Refund.cardRefund of these refund rows; a row that is not in the map: not known (or no card part). */
 export async function cardRefundStates(ex: Executor, rows: ReadonlyArray<{ refund_id: string; card_tracked?: boolean; amount_minor: string | number; currency: string }>): Promise<Map<string, CardRefund>> {
   const out = new Map<string, CardRefund>();
@@ -48,8 +51,9 @@ export async function cardRefundStates(ex: Executor, rows: ReadonlyArray<{ refun
     if (mine.length === 0) out.set(id, { state: "not_charged" });
     else if (mine.some((o) => o.status === "declined" && o.result.closed)) out.set(id, { state: "failed" });
     else if (mine.every((o) => o.status === "done" && (o.result.stripeStatus ?? "succeeded") === "succeeded")) {
-      const sentAt = mine.map((o) => o.result.succeededAt ?? o.done_at!.toISOString()).sort().at(-1)!;
-      out.set(id, { state: "sent", sentAt, ...part });
+      const at = mine.map((o) => o.result.succeededAt ?? o.done_at!.toISOString()).sort().at(-1)!;
+      // setGivenBack gives such money a row of its own, so this never speaks for money that did go to the card.
+      out.set(id, mine.some((o) => o.result.givenBack) ? { state: "given_back", givenBackAt: at, ...part } : { state: "sent", sentAt: at, ...part });
     } else out.set(id, { state: "on_its_way", ...part });
   }
   return out;
@@ -60,6 +64,15 @@ const TEXT = {
   sv: { title: "Ditt kort kunde inte ta emot återbetalningen", body: "Vi kunde inte betala tillbaka {amount} till ditt kort. Välj i Plånbok vart pengarna ska gå." },
   fr: { title: "Votre carte n'a pas accepté le remboursement", body: "Nous n'avons pas pu rembourser {amount} sur votre carte. Choisissez dans Portefeuille où envoyer l'argent." },
 } as const;
+
+/** A part of a card refund row becomes a row of its own (the same trip, rider and reason; together they stay the refund). */
+async function splitRow(trx: Trx, row: Selectable<RefundsTable>, amount: number, destination: "card" | null, now: Date): Promise<string> {
+  const id = newId("rfd", now.getTime());
+  await trx.updateTable("refunds").set({ amount_minor: Number(row.amount_minor) - amount }).where("refund_id", "=", row.refund_id).execute();
+  // The driver's share stays on the first row; from_driver goes with the money, so what he carries keeps its sum.
+  await trx.insertInto("refunds").values({ refund_id: id, trip_id: row.trip_id, rider_id: row.rider_id, currency: row.currency, amount_minor: amount, reason: row.reason, status: "done", approval_id: null, from_driver: row.from_driver, reason_code: row.reason_code, destination, payout_to: null, payout_status: null, created_by: row.created_by, created_at: row.created_at, card_tracked: true, split_of: row.refund_id }).execute();
+  return id;
+}
 
 /**
  * The flip: this Stripe refund is over for good (never sent again, by the job or by an admin) and its money is hers to
@@ -75,13 +88,7 @@ export async function closeFailedRefund(trx: Trx, opKey: string, reason: string 
   let payload = op.payload;
   if (row && row.destination === "card" && amount > 0 && amount <= Number(row.amount_minor)) {
     if (amount === Number(row.amount_minor)) await trx.updateTable("refunds").set({ destination: null, card_tracked: true }).where("refund_id", "=", row.refund_id).execute();
-    else {
-      const id = newId("rfd", now.getTime());
-      await trx.updateTable("refunds").set({ amount_minor: Number(row.amount_minor) - amount }).where("refund_id", "=", row.refund_id).execute();
-      // The driver's share stays on the first row; from_driver goes with the money, so what he carries keeps its sum.
-      await trx.insertInto("refunds").values({ refund_id: id, trip_id: row.trip_id, rider_id: row.rider_id, currency: row.currency, amount_minor: amount, reason: row.reason, status: "done", approval_id: null, from_driver: row.from_driver, reason_code: row.reason_code, destination: null, payout_to: null, payout_status: null, created_by: row.created_by, created_at: row.created_at, card_tracked: true, split_of: row.refund_id }).execute();
-      payload = { ...payload, refundId: id };
-    }
+    else payload = { ...payload, refundId: await splitRow(trx, row, amount, null, now) };
   }
   await trx.updateTable("card_ops").set({ status: "declined", done_at: now, result: JSON.stringify(result), payload: JSON.stringify(payload) }).where("op_key", "=", opKey).execute();
   if (!row || row.destination !== "card") return true;
@@ -242,7 +249,7 @@ export async function givenBackCheck(db: Db, server: StripeApi | null, who: Prin
 
 /**
  * The money already reached the rider outside Movera: the row leaves the list, its alerts are solved, her card refund
- * reads sent (sentAt = now); the gate writes audit refund.given_back. Runs in the transaction (directly, or when a second admin approves).
+ * reads given_back (givenBackAt = now, v0.18.293), a part of a row as a row of its own; the gate writes audit refund.given_back. Runs in the transaction (directly, or when a second admin approves).
  */
 export async function setGivenBack(trx: Trx, failureId: string, note: string, adminId: string, now: Date): Promise<Record<string, unknown>> {
   await trx.selectFrom("card_ops").select("op_key").where("op_key", "=", failureId).forUpdate().executeTakeFirst();
@@ -252,10 +259,13 @@ export async function setGivenBack(trx: Trx, failureId: string, note: string, ad
     throw known ? settled() : noFailure();
   }
   const amountMinor = Number(f.op.payload.amountMinor ?? 0);
-  const row = await rowFor(trx, f.op, amountMinor);
-  if (row) await trx.updateTable("refunds").set({ card_tracked: true }).where("refund_id", "=", row.refund_id).execute();
+  const found = await rowFor(trx, f.op, amountMinor);
+  const row = found ? await trx.selectFrom("refunds").selectAll().where("refund_id", "=", found.refund_id).forUpdate().executeTakeFirst() : undefined;
+  let refundId = row?.refund_id;
+  if (row && amountMinor > 0 && amountMinor < Number(row.amount_minor)) refundId = await splitRow(trx, row, amountMinor, "card", now);
+  else if (row) await trx.updateTable("refunds").set({ card_tracked: true }).where("refund_id", "=", row.refund_id).execute();
   const result: Result = { ...f.op.result, stripeStatus: "succeeded", succeededAt: now.toISOString(), closed: true, reason: "given_back", closedAt: now.toISOString(), givenBack: true };
-  const payload = row ? { ...f.op.payload, refundId: row.refund_id } : f.op.payload;
+  const payload = refundId ? { ...f.op.payload, refundId } : f.op.payload;
   await trx.updateTable("card_ops").set({ status: "done", done_at: now, result: JSON.stringify(result), payload: JSON.stringify(payload) }).where("op_key", "=", failureId).execute();
   await trx.updateTable("card_alerts").set({ solved_at: now, solved_by: adminId }).where("alert_key", "in", [`refund_failed:${f.op.stripe_id ?? ""}`, `refund_refused:${failureId}`]).where("solved_at", "is", null).execute();
   void note; // audited by the money gate (runOrRequest) with the payload, once
