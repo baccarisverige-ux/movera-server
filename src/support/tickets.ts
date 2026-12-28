@@ -65,11 +65,15 @@ type TicketRow = {
 type MessageRow = { message_id: string; sender: "rider" | "driver" | "support"; text: string; at: Date; n?: string; auto?: string | null; admin_name?: string | null; admin_first?: string | null };
 
 /** v0.18.15: `person` = the rider's / driver's own view (support names = first name only, QO-2); `extra` = admin desk fields. */
-export function ticketView(row: TicketRow, messages?: readonly MessageRow[], opts: { person?: boolean; unread?: boolean; extra?: Record<string, unknown> | undefined } = {}) {
+export function ticketView(row: TicketRow, messages?: readonly MessageRow[], opts: { person?: boolean; unread?: boolean; lastMessage?: MessageRow | undefined; extra?: Record<string, unknown> | undefined } = {}) {
   // v0.18.18 (owner "Real name from Team"): the first name set in Team; never an e-mail. The person's apps fall back
   // to the first word of the name only when it is not an e-mail (older accounts).
   // Checker LOW4: without a first name the apps show only "Movera Support" (no word of the old name).
   const nameOf = (m: MessageRow) => m.admin_first || undefined;
+  const messageView = (m: MessageRow, person = opts.person) => {
+    const name = m.sender === "support" ? nameOf(m) : undefined;
+    return { messageId: m.message_id, from: m.sender, text: m.text, at: m.at.toISOString(), ...(m.auto ? { auto: m.auto } : {}), ...(name ? { adminName: name, ...(person ? { supportName: name } : {}) } : {}) };
+  };
   return {
     ticketId: row.ticket_id,
     ...(row.trip_id ? { tripId: row.trip_id } : {}),
@@ -90,14 +94,9 @@ export function ticketView(row: TicketRow, messages?: readonly MessageRow[], opt
     ...(opts.person ? {} : { unreadForAdmin: row.waiting_since != null }),
     // v0.18.231 (personUnread): the person's own views only.
     ...(opts.unread === undefined ? {} : { unread: opts.unread }),
-    ...(messages
-      ? {
-          messages: messages.map((m) => {
-            const name = m.sender === "support" ? nameOf(m) : undefined;
-            return { messageId: m.message_id, from: m.sender, text: m.text, at: m.at.toISOString(), ...(m.auto ? { auto: m.auto } : {}), ...(name ? { adminName: name, ...(opts.person ? { supportName: name } : {}) } : {}) };
-          }),
-        }
-      : {}),
+    ...(messages ? { messages: messages.map((m) => messageView(m)) } : {}),
+    // v0.18.268 (contract.json#supportDesk.lastWords): the person's own list only; the same shape as one chat message.
+    ...(opts.lastMessage ? { lastMessage: messageView(opts.lastMessage, true) } : {}),
     // v0.18.231: text is "" when the person gave only stars (older admins read it).
     ...(row.feedback_at ? { feedback: { ...(row.feedback_stars ? { stars: row.feedback_stars } : {}), text: row.feedback_text ?? "", at: row.feedback_at.toISOString() } } : {}),
     ...(opts.extra ?? {}),
@@ -112,6 +111,24 @@ async function messagesOf(ex: Executor, ticketId: string): Promise<MessageRow[]>
     .where("ticket_messages.ticket_id", "=", ticketId)
     .orderBy("ticket_messages.n")
     .execute();
+}
+
+/**
+ * v0.18.268 (contract.json#supportDesk.lastWords): the newest message of each ticket, in one query; the same messages
+ * and names as messagesOf (what the person sees in the chat). Reads only: no read mark, no notice.
+ */
+async function newestMessagesOf(ex: Executor, ticketIds: readonly string[]): Promise<Map<string, MessageRow>> {
+  if (ticketIds.length === 0) return new Map();
+  const rows = await ex
+    .selectFrom("ticket_messages")
+    .leftJoin("admins", "admins.admin_id", "ticket_messages.admin_id")
+    .distinctOn("ticket_messages.ticket_id")
+    .select(["ticket_messages.ticket_id", "ticket_messages.n", "ticket_messages.auto", "ticket_messages.message_id", "ticket_messages.sender", "ticket_messages.text", "ticket_messages.at", "admins.first_name as admin_first", "admins.name as admin_name"])
+    .where("ticket_messages.ticket_id", "in", ticketIds)
+    .orderBy("ticket_messages.ticket_id")
+    .orderBy("ticket_messages.n", "desc")
+    .execute();
+  return new Map(rows.map(({ ticket_id, ...m }) => [ticket_id, m as MessageRow]));
 }
 
 /** Plan job 19: how long the same ticket sent again (with another key) gives the first one back. */
@@ -239,7 +256,8 @@ export async function ownTickets(ex: Executor, who: Who, input: { cursor?: strin
   const rows = await q.orderBy("updated_at", "desc").orderBy("ticket_id", "desc").limit(input.limit + 1).execute();
   const page = rows.slice(0, input.limit);
   const last = page[page.length - 1];
-  return { items: page.map((r) => ticketView(r as TicketRow, undefined, { unread: r.unread === true })), nextCursor: rows.length > input.limit && last ? cursorOf(last.updated_at, last.ticket_id) : null };
+  const newest = await newestMessagesOf(ex, page.map((r) => r.ticket_id));
+  return { items: page.map((r) => ticketView(r as TicketRow, undefined, { unread: r.unread === true, lastMessage: newest.get(r.ticket_id) })), nextCursor: rows.length > input.limit && last ? cursorOf(last.updated_at, last.ticket_id) : null };
 }
 
 /** GET /support/tickets/{ticketId}: one own ticket with the messages (the admins' answers included). */
