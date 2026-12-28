@@ -8,6 +8,7 @@ import { setupFailedEvent } from "./cardLimits.js";
 import { externalAccountEvent, sendBankNotices } from "./bankChange.js";
 import { runPayoutSchedules } from "./bankPayoutSchedule.js";
 import { webhookSecretsOk } from "./stripeKeys.js";
+import { cardStripeApi } from "./rideCard.js";
 import { verifyStripeSignature, type StripeApi, type StripeEvent, type StripePaymentsTable, type StripePurpose } from "./stripe.js";
 
 /**
@@ -109,15 +110,36 @@ export async function applyIntentEvent(trx: Trx, uses: Partial<Record<StripePurp
       const status = type === "refund.failed" ? "failed" : String(object["status"] ?? "");
       if (status !== "failed" && status !== "canceled") return;
       // Leading 2026-12-23 (stripeWebhook.ts:97): also a refund Stripe first confirmed (refunded) that fails days later.
-      if ((payment.status !== "refund_pending" && payment.status !== "refunded") || payment.refund_id === null || payment.refund_id !== String(object["id"] ?? "")) return;
+      const failedId = String(object["id"] ?? "");
+      const ours = payment.refund_id !== null && payment.refund_id === failedId;
+      // Small find 00:28 (L): a refund made by hand in Stripe (never asked here) that made the payment refunded and then
+      // FAILS is the same money coming back: recorded as a late failure, once. Only a whole refund of what charge.refunded
+      // counted (the same amount and currency); a part, or any refund already marked spent, changes nothing.
+      const asked = payment.paid_twice && Number(payment.overpaid_minor) > 0 ? Number(payment.overpaid_minor) : Number(payment.amount_minor);
+      const byHand = !ours && failedId !== "" && payment.status === "refunded" && Number(object["amount"]) === asked && String(object["currency"] ?? "").toUpperCase() === payment.currency;
+      if ((payment.status !== "refund_pending" && payment.status !== "refunded") || (!ours && !byHand)) return;
       // L-REFUND-SPENT-ID (release session + boss 2026-12-23): the first time a refund's failure is recorded, that refund is
       // SPENT; every later word about it (Stripe's other two messages, a late one, or the card job's read) changes nothing,
       // so a refund made by hand after it is never undone. The mark is a row in stripe_events (refund_spent:<id>), the
       // table of Stripe words already handled: no new column, no database step. refund_id stays readable (Refund again
       // keys after it, ":after:<old refund>").
-      const spent = await trx.insertInto("stripe_events").values({ event_id: `refund_spent:${payment.refund_id}`, type: "refund.spent", received_at: now }).onConflict((oc) => oc.column("event_id").doNothing()).returning("event_id").executeTakeFirst();
+      // Way (b) (L's NO on 71ffb98b, release session 11:32): before undoing, the payment's refunds are read at Stripe; when
+      // ANY other refund of it succeeded (e.g. hand refund B after this failed A), the money really went back: nothing is
+      // undone, and this refund is not marked spent. A read that fails throws: nothing changes, Stripe sends its word again
+      // (the card job tries again next round). Only a read; nothing is sent to Stripe.
+      const marked = await trx.selectFrom("stripe_events").select("event_id").where("event_id", "=", `refund_spent:${failedId}`).executeTakeFirst();
+      if (marked) return;
+      const lister = cardStripeApi()?.refundsOf;
+      if (lister) {
+        const others = (await lister.call(cardStripeApi(), intentId)).filter((r) => r.id !== failedId && r.status === "succeeded");
+        if (others.length > 0) {
+          log("stripe: a refund failed, but another refund of the payment succeeded; nothing undone", { paymentIntentId: intentId, refundId: failedId });
+          return;
+        }
+      }
+      const spent = await trx.insertInto("stripe_events").values({ event_id: `refund_spent:${failedId}`, type: "refund.spent", received_at: now }).onConflict((oc) => oc.column("event_id").doNothing()).returning("event_id").executeTakeFirst();
       if (!spent) return;
-      log("stripe: a refund failed; the payment is paid again, Refund can be asked again", { paymentIntentId: intentId, refundId: payment.refund_id, late: payment.status === "refunded" });
+      log("stripe: a refund failed; the payment is paid again, Refund can be asked again", { paymentIntentId: intentId, refundId: failedId, late: payment.status === "refunded", byHand });
       await trx.updateTable("stripe_payments").set({ status: "succeeded", refunded_at: null }).where("payment_intent_id", "=", intentId).execute();
       if (payment.status === "refunded" && use?.refundFailedLate) await use.refundFailedLate(trx, payment, now);
       return;
