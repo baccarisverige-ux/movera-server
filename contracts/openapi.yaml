@@ -1,11 +1,11 @@
-# Movera API v0.18.339 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.342 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.339
+  version: 0.18.342
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.339 in this folder; this file must agree with them.
+    v0.18.342 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.339
+  version: 0.18.342
   source: contract.json
 paths:
   /auth/otp/request:
@@ -31723,7 +31723,10 @@ paths:
         settled (given back, let the rider choose, or sent after all): 409 invalid_transition, reason card_refund_failure_settled.
         An unknown row: 404 not_found, reason card_refund_failure_not_found. It is counted once as money out (refund.paid),
         never twice when Stripe''s own message about that refund was already counted. Admin: a button beside ''Let rider choose''
-        with the words givenBackButton (leading session Q42, 2026-12-23).'
+        with the words givenBackButton (leading session Q42, 2026-12-23). v0.18.293 (repair, before any release of this call):
+        RiderRefund.cardRefund.state becomes given_back with givenBackAt = now, NOT sent: the money did not go back to the
+        card through Movera, so nobody is told that it did. When the money is only a part of a refund row, that part gets
+        a row of its own (as cardRefundFailed), so the other part keeps its own true state. Everything else above stays.'
       tags:
       - Admin · Money
       x-actor:
@@ -68507,7 +68510,10 @@ components:
         part (only a debt or a hold was lowered). sent may still become failed days later. No field = not known (all old refunds,
         an older server). The app says ''refunded'' (title and days) only for sent; for on_its_way, failed, not_charged and
         no field it never says ''refunded''. amount (Money) = what really goes back to the card; left out = the whole row.
-        The other part lowered what was owed for this ride.'
+        The other part lowered what was owed for this ride. v0.18.293: one more state, given_back { state, givenBackAt, amount?
+        }: Stripe did not give this money back; an admin marked it as given back outside Movera (cardRefundFailedAdmin.givenBack).
+        It is never sent: the app never says that it went to the card, and shows the words of givenBack below instead. An
+        app or an admin panel that does not know given_back says nothing about the card, as for no field.'
       required:
       - state
       properties:
@@ -68518,6 +68524,7 @@ components:
           - sent
           - failed
           - not_charged
+          - given_back
         sentAt:
           allOf:
           - $ref: '#/components/schemas/Timestamp'
@@ -68527,6 +68534,10 @@ components:
           - $ref: '#/components/schemas/Money'
           description: What really goes back to the card; left out = the whole row. The other part lowered what was owed for
             this ride. Never on a failed row.
+        givenBackAt:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: 'v0.18.293: only with state given_back: when an admin marked the money as given back outside Movera.'
     DriverPayoutPause:
       type: object
       description: 'v0.18.245 (company stop): DriverPayoutAccount.payoutPause { reason }, optional, on GET /driver/payout-account:
