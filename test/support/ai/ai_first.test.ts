@@ -117,7 +117,7 @@ describe("2. the talk", () => {
     await runAi(sim);
     let t = await read(id);
     expect([t["aiState"], writers(t)]).toEqual(["talking", ["rider", "ai"]]);
-    expect((t["messages"] as Json[])[1]).toMatchObject({ from: "support", auto: "ai", text: "Did you wait for the car?", supportName: "Movera AI assistant" });
+    expect((t["messages"] as Json[])[1]).toMatchObject({ from: "support", auto: "ai", text: "Did you wait for the car?", supportName: "Orbit" });
     await sim.advance(5);
     t = (await write(id, "No, I did not")).body;
     expect(t["aiState"]).toBe("thinking");
@@ -161,7 +161,7 @@ describe("2. the talk", () => {
     await runAi(sim);
     expect(await notices()).toEqual(["support_reply"]);
     const mine = ((await rider.get("/support/tickets?limit=50")).body["items"] as Json[]).find((t) => t["ticketId"] === id)!;
-    expect([mine["unread"], mine["aiState"], mine["lastMessage"]["supportName"]]).toEqual([true, "asked", "Movera AI assistant"]);
+    expect([mine["unread"], mine["aiState"], mine["lastMessage"]["supportName"]]).toEqual([true, "asked", "Orbit"]);
   });
   it("a driver is answered the same way", async () => {
     const id = await asked(driver);
@@ -215,7 +215,7 @@ describe("3. Yes and No", () => {
     const before = sim.clock.now;
     await sim.advance(5);
     const t = (await solved(id, false)).body;
-    expect((t["messages"] as Json[]).slice(-2)).toMatchObject([{ from: "rider", text: "No" }, { from: "support", auto: "ai_handed", supportName: "Movera AI assistant" }]);
+    expect((t["messages"] as Json[]).slice(-2)).toMatchObject([{ from: "rider", text: "No" }, { from: "support", auto: "ai_handed", supportName: "Orbit" }]);
     expect("handedReason" in t).toBe(false);
     await expectHanded(id, "not_solved", WORDS.understood.en);
     expect((await row(id)).waiting_since!.getTime()).toBeGreaterThan(before.getTime());

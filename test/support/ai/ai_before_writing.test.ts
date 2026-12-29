@@ -15,7 +15,7 @@ let driver: Driver;
 let owner: Admin;
 let ai: FakeAi;
 let nr = 0;
-const YES = { answersFirst: true, name: "Movera AI assistant" };
+const YES = { answersFirst: true, name: "Orbit" };
 const TOPICS = ["ride_dispute", "help", "lost_item", "payment", "account", "safety", "other"];
 const OFF = { SE: false, FR: false, TN: false };
 const said = async (who: Rider | Driver = rider): Promise<Json> => {

@@ -8,8 +8,8 @@ export type Lang = "sv" | "fr" | "en";
 export const LANGS: readonly Lang[] = ["sv", "fr", "en"];
 export const isLang = (v: unknown): v is Lang => (LANGS as readonly unknown[]).includes(v);
 
-/** The writer's name beside every message of the AI, the same in every language. */
-export const AI_NAME = "Movera AI assistant";
+/** The writer's name beside every message of the AI, the same in every language: Orbit (owner 2026-12-29, choice a; contract 0.18.345). */
+export const AI_NAME = "Orbit";
 
 export const WORDS: Record<"question" | "yes" | "no" | "understood" | "handOver" | "wantPerson", Record<Lang, string>> = {
   /** Under a full answer only, never under a question of the AI. */

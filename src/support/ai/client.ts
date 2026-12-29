@@ -27,6 +27,10 @@ export const MODELS: Record<string, { input: number; output: number }> = {
   "claude-haiku-5-5": { input: 0.1, output: 0.5 },
   "claude-sonnet-5-6": { input: 2, output: 10 },
   "claude-opus-5-6": { input: 4, output: 20 },
+  // Owner 2026-12-29, choice h: Orbit runs on the Fable model. Id and price read on the provider's own page on the day of
+  // the build (platform.claude.com/docs/en/about-claude/pricing and .../models/overview, 2026-12-29): claude-fable-5-2,
+  // $8 per million input tokens and $40 per million output tokens. Whether the three above stay is the owner's choice.
+  "claude-fable-5-2": { input: 8, output: 40 },
 };
 /** Bytes of one request; a token is at least one byte, so this is also the most tokens it can be. */
 const MAX_REQUEST_BYTES = 40_000;
@@ -35,7 +39,7 @@ export const costOf = (model: string, used: Usage): number => Math.ceil(used.inp
 /** What one call can cost at most: booked before it is made. */
 export const mostItCosts = (model: string): number => costOf(model, { input: MAX_REQUEST_BYTES, output: MAX_OUTPUT_TOKENS });
 
-const RULES = `You are "Movera AI assistant". You write the first answers in the support chat of Movera, an app for booking rides. The other side of the chat is a person who uses the app. An agent of Movera takes over when you cannot help; the server does that, you never speak about it.
+const RULES = `You are "Orbit". You write the first answers in the support chat of Movera, an app for booking rides. The other side of the chat is a person who uses the app. An agent of Movera takes over when you cannot help; the server does that, you never speak about it.
 
 What you do: understand the problem, ask one short question when you need to know something, and explain what happened with the facts you are given. Write short, friendly and plain, always in the language named below, whatever language the person writes in.
 
