@@ -659,7 +659,7 @@ describe("owner rule 16 (2026-11-01): the four G7 open questions as admin settin
 
   it("fixed-price trips: block (default) refuses; switch_to_normal prices the new route normally and drops the fixed price on accept", async () => {
     const pricing = sample("pricing_document");
-    await publish("pricing", "Z001", { ...pricing, fixedRoutes: [{ id: "R1", from: "Norrmalm", to: "Södermalm", categoryId: "economy", price: { amountMinor: 39900, currency: "SEK" } }] });
+    await publish("pricing", "Z001", { ...pricing, fixedRoutes: [{ id: "R1", from: "Norrmalm", to: "Södermalm", categoryId: "economy", price: { amountMinor: 39900, currency: "SEK" }, fromPlace: { lat: NORRMALM.lat, lng: NORRMALM.lng, radiusMeters: 300 }, toPlace: { lat: SODERMALM.lat, lng: SODERMALM.lng, radiusMeters: 300 } }] });
     try {
       const quote = (await call(app, "POST", "/quotes", rider, { pickup: NORRMALM, dropoff: SODERMALM, stops: [], categoryIds: ["economy"], fixedRouteId: "R1" })).json().quotes[0];
       const res = await call(app, "POST", "/trips", rider, { quoteId: quote.quoteId, categoryId: "economy", pickup: NORRMALM, dropoff: SODERMALM, stops: [], kind: "live", paymentMethod: "cash", fixedRouteId: "R1" });

@@ -12,8 +12,11 @@ export type PriceExtras = {
 };
 
 const KEYS = ["fixedRouteId", "pickupInAirportZone", "dropoffInAirportZone"] as const;
-/** What the rider sends and must repeat on POST /trips. */
-const RIDER_KEYS = ["fixedRouteId"] as const;
+/**
+ * What the rider sends and must repeat on POST /trips. Fable money check 2026-12-29 fault 12 (contract.json#pricing.
+ * fixedRoutePlaces): none any more; the fixed route is the server's choice from the ride's places (fixedRoutePlaces.ts).
+ */
+const RIDER_KEYS = [] as const satisfies readonly (keyof PriceExtras)[];
 
 /** The extras of a request, without the ones left at their "nothing asked" value (0 seats, false, absent). */
 export function extrasOf(body: Record<string, unknown> | null | undefined): PriceExtras {
@@ -39,8 +42,7 @@ export function asksSeatOutsideChildSeat(body: Record<string, unknown> | null | 
   return categoryId !== "child_seat" && (n("babySeats") > 0 || n("childSeats") > 0);
 }
 
-/** What the rider may set: only the fixed route (airport flags they send are ignored, v0.7.1). */
-export function riderExtras(body: Record<string, unknown> | null | undefined): PriceExtras {
-  const route = body?.["fixedRouteId"];
-  return typeof route === "string" && route !== "" ? { fixedRouteId: route } : {};
+/** What the rider may set: nothing since v0.18.343 (the fixed route is the server's; airport flags are ignored, v0.7.1). */
+export function riderExtras(_body: Record<string, unknown> | null | undefined): PriceExtras {
+  return {};
 }

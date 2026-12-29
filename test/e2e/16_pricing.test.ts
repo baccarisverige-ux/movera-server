@@ -86,15 +86,18 @@ describe("pricing v0.6.0", () => {
     expect(line(economy, "extras")).toBeUndefined();
     expect(economy.total).toEqual(sek(21700));
 
-    const fixed = await rider.quote({ categoryIds: ["economy", "comfort"], fixedRouteId: "R1" });
+    // v0.18.343 (pricing.fixedRoutePlaces): only a route with its two places is used, chosen by the server (no id sent).
+    await sim.publish(owner, "pricing", "Z001", (doc) => ({ ...doc, fixedRoutes: [{ id: "R1", from: "Sergels torg", to: "Medborgarplatsen", categoryId: "economy", price: sek(39900), fromPlace: { lat: 59.3326, lng: 18.0649, radiusMeters: 300 }, toPlace: { lat: 59.3143, lng: 18.0735, radiusMeters: 300 } }] }));
+    const fixed = await rider.quote({ categoryIds: ["economy", "comfort"] });
     const [fe, fc] = fixed.body["quotes"];
     expect(line(fe, "fixed_route")).toEqual({ code: "fixed_route", amount: sek(39900) });
     expect(line(fe, "base")).toBeUndefined();
     expect(line(fc, "fixed_route")).toBeUndefined();
     expect(line(fc, "base")).toBeDefined();
-    const mismatch = await rider.post("/trips", { quoteId: fe.quoteId, categoryId: "economy", ...route, kind: "live", paymentMethod: "cash" });
-    expect(mismatch.status).toBe(400);
-    expect(mismatch.body.reason).toBe("quote_mismatch");
+    // The app sends no fixed route: the booking takes the quote's fixed price as it is.
+    const booked = await rider.post("/trips", { quoteId: fe.quoteId, categoryId: "economy", ...route, kind: "live", paymentMethod: "cash" });
+    expect(booked.status, JSON.stringify(booked.body)).toBe(201);
+    await sim.db.updateTable("trips").set({ status: "cancelled_by_admin" }).where("trip_id", "=", booked.body["tripId"]).execute();
     await sim.publish(owner, "pricing", "Z001", (doc) => ({ ...doc, fixedRoutes: [] }));
   });
 
