@@ -17,6 +17,7 @@ const OWN_RULE: Record<string, string> = {
   "finance/invoiceRoutes.ts": "the invoice: the language asked for",
   "maps/routes.ts": "addresses: the phone's language",
   "promotions/active.ts": "promotions on the rider's screen",
+  "support/context/persons.ts": "the person's account language shown to staff beside a support ticket (ticketContext, v0.18.306); no text is sent to the person",
 };
 const SRC = join(import.meta.dirname, "../../src");
 /** The column alone, in a query or in SQL. */
