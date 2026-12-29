@@ -151,7 +151,7 @@ async function debtsOf(ex: Executor, rows: readonly PayoutDetailsRow[], linked: 
       if (rest > 0) out.set(r.payout_id, { amount: money(-rest), state: "carried" });
       continue;
     }
-    // 0.18.343 (debtModel.driverOwes.netting): a payout paid by hand that settled what he owed shows that part too.
+    // 0.18.343 (debtModel.driverOwesNetting): a payout paid by hand that settled what he owed shows that part too.
     let fromLastWeek = r.status === "paid" ? (netted.get(r.payout_id) ?? 0) + Number(r.settled_debt_minor ?? 0) : 0;
     if (r.status === "pending" && amount > 0) fromLastWeek = Math.min(amount, await nettedNow(ex, r));
     if (fromLastWeek > 0) {
@@ -190,7 +190,7 @@ async function heldOf(ex: Executor, ids: readonly string[]): Promise<Map<string,
 
 /**
  * What paying an unpaid payout will net now: its open payouts below 0 (connect.ts claimTransfer for the card transfer;
- * owner 2026-12-29 fault 6, debtModel.driverOwes.netting: also Mark as paid by hand, every open payout below 0). 0 for a
+ * owner 2026-12-29 fault 6, debtModel.driverOwesNetting: also Mark as paid by hand, every open payout below 0). 0 for a
  * payout already transferred or a company's money.
  */
 async function nettedNow(ex: Executor, r: PayoutDetailsRow): Promise<number> {

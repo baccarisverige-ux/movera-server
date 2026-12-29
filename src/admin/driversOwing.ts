@@ -21,7 +21,7 @@ const REASON_MAX = 300;
 
 /**
  * The same sum as drivers/owes.ts owedByDriver, for every driver at once: unpaid entries + open payouts below 0, less his
- * open payouts above 0 (his own money), never above what he owes (owner 2026-12-29, debtModel.driverOwes.netting).
+ * open payouts above 0 (his own money), never above what he owes (owner 2026-12-29, debtModel.driverOwesNetting).
  */
 export const NET_PER_DRIVER = sql`
   SELECT driver_id, currency, (s + LEAST(plus, GREATEST(0, -s)))::bigint AS net FROM (

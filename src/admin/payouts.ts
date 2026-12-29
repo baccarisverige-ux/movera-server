@@ -116,7 +116,7 @@ type PayoutRow = {
   /** L-COMPANY-PAY release 1 (0230): whose money a split payout is (null = the driver's own); not in the API yet. */
   payee_fleet_id?: string | null;
   payee_split?: boolean;
-  /** 0.18.343 (0257, debtModel.driverOwes.netting): the part settled against what he owed when paid by hand. */
+  /** 0.18.343 (0257, debtModel.driverOwesNetting): the part settled against what he owed when paid by hand. */
   settled_debt_minor?: string | number | null;
   first_name?: string | null;
   last_name?: string | null;
@@ -152,7 +152,7 @@ export function payoutView(row: PayoutRow, viewer: "admin" | "driver", summary?:
           ...(row.first_name ? { driverName: [row.first_name, row.last_name].filter(Boolean).join(" ") } : {}),
           ...(row.zone_id ? { zoneId: row.zone_id } : {}),
           ...(row.paid_by ? { paidBy: row.paid_by } : {}),
-          // 0.18.343 (debtModel.driverOwes.netting): of which settled against what he owed (paid by hand).
+          // 0.18.343 (debtModel.driverOwesNetting): of which settled against what he owed (paid by hand).
           ...(Number(row.settled_debt_minor ?? 0) > 0 ? { settledAgainstDebt: money(row.settled_debt_minor!) } : {}),
           ...(row.note ? { note: row.note } : {}),
         }
@@ -693,7 +693,7 @@ export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string,
   const closedTransfer = await closeRefusedTransfer(trx, who, payoutId, body.reason, now, outside !== null || !jobPays);
   const accountPays = !outside && jobPays;
   if (!closedTransfer && (await cardPaysPayout(trx, payoutId, accountPays ? row.driver_id : null))) throw new ApiError("conflict", "This payout is paid by card transfer (Stripe Connect).", { reason: "paid_by_card_transfer" });
-  // Owner 2026-12-29 (fault 6 "Yes, add them", contract.json#debtModel.driverOwes.netting): a payout above 0 of his own
+  // Owner 2026-12-29 (fault 6 "Yes, add them", contract.json#debtModel.driverOwesNetting): a payout above 0 of his own
   // money, paid by hand, first settles his open payouts below 0 (the same as the card transfer, connect.ts planOf), in
   // this transaction, written as "Driver paid Movera" entries linked to them; only the rest is sent.
   // Payout.settledAgainstDebt says how much.

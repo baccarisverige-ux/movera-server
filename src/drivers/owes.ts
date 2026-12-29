@@ -75,7 +75,7 @@ export async function netByDriver(ex: Executor, driverIds: readonly string[], cu
     .where("p.status", "in", ["pending", "pending_approval"])
     .groupBy("p.driver_id")
     .execute();
-  // Owner 2026-12-29 (fault 6 "Yes, add them", contract.json#debtModel.driverOwes.netting): his open payouts above 0
+  // Owner 2026-12-29 (fault 6 "Yes, add them", contract.json#debtModel.driverOwesNetting): his open payouts above 0
   // (his own, not a company's) are set against what he owes, never above it: owed = minus payouts less open plus payouts.
   const plus = await openPlusByDriver(ex, ids, currency);
   for (const id of ids) out.set(id, 0);
