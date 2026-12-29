@@ -58,7 +58,7 @@ describe("a driver who is not approved", () => {
     expect(ids((await sweden.get("/admin/tickets")).body)).toContain(id);
     expect(ids((await france.get("/admin/tickets")).body)).not.toContain(id);
     expect((await sweden.post(`/admin/tickets/${id}/reply`, { text: "Your licence." })).status).toBe(200);
-    expect((await driver.get(`/support/tickets/${id}`)).body["messages"]).toMatchObject([{ from: "driver" }, { from: "support", text: "Your licence." }]);
+    expect((await driver.get(`/support/tickets/${id}`)).body["messages"]).toMatchObject([{ from: "driver" }, { from: "support", auto: "support_joined" }, { from: "support", text: "Your licence." }]);
     expect((await driver.post(`/support/tickets/${id}/messages`, { text: "Thank you." })).status).toBe(201);
   });
 });

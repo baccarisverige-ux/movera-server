@@ -21,7 +21,7 @@ afterAll(async () => {
 });
 
 describe("a claimed ticket that ends", () => {
-  it.each(["closed", "resolved"] as const)("answered with status %s: held by nobody, a colleague reopens it and answers", async (status) => {
+  it.each(["closed", "resolved"] as const)("answered with status %s: held by nobody; reopened by who took part, a colleague answers", async (status) => {
     const opened = await rider.post("/support/tickets", { category: "help", subject: "Help", text: `I need help (${status}).` });
     expect(opened.status, JSON.stringify(opened.body)).toBe(201);
     const id = opened.body["ticketId"] as string;
@@ -29,7 +29,9 @@ describe("a claimed ticket that ends", () => {
     const ended = await first.post(`/admin/tickets/${id}/reply`, { text: "Done.", status });
     expect(ended.body["status"]).toBe(status);
     expect(ended.body).not.toHaveProperty("assignedTo");
-    const reopened = await colleague.post(`/admin/tickets/${id}/reopen`, { reason: "The rider called" });
+    // 0.18.308 (owner 2026-12-25): a colleague who took no part does not reopen it.
+    expect((await colleague.post(`/admin/tickets/${id}/reopen`, { reason: "The rider called" })).body).toMatchObject({ reason: "ticket_held_by_other", details: ["ended"] });
+    const reopened = await first.post(`/admin/tickets/${id}/reopen`, { reason: "The rider called" });
     expect(reopened.status, JSON.stringify(reopened.body)).toBe(200);
     expect(reopened.body["status"]).toBe("open");
     expect((await colleague.post(`/admin/tickets/${id}/reply`, { text: "I help you." })).status).toBe(200);

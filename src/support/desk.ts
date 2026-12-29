@@ -1,3 +1,4 @@
+import { countryTimeZone } from "../admin/payouts.js";
 import { sql } from "kysely";
 import { contract } from "../contract/contract.js";
 import type { Principal } from "../auth/guard.js";
@@ -8,6 +9,7 @@ import { lockTrip } from "../db/tripLog.js";
 import { openIncident, openOf } from "../safety/incidents.js";
 import { isAdminRole, permissionsOf } from "../admin/permissions.js";
 import { AUTO_DEFAULTS, checkAutoMessages, type AutoMessage, SILENCES } from "./autoList.js";
+import { holderDetails, type Staff } from "./access.js";
 import { CLAIM_OVER, givenTo, leftBy, SUPPORT_FALLBACK_COUNTRY } from "./claims.js";
 import { riderBlocked } from "../riders/moderation.js";
 
@@ -212,27 +214,28 @@ export type DeskRow = {
   worked_by?: string[];
 };
 
-/** v0.18.231 (contract.json#supportDesk.adminState.person): first names only; nobody after the account was erased. */
-async function personsOf(ex: Executor, rows: readonly DeskRow[], now: Date): Promise<(r: DeskRow) => { firstName?: string; blocked?: true } | undefined> {
+/** v0.18.231 (contract.json#supportDesk.adminState.person): first names only; "erased" (v0.18.299) after the account was erased. */
+async function personsOf(ex: Executor, rows: readonly DeskRow[], now: Date): Promise<(r: DeskRow) => { firstName?: string; blocked?: true } | "erased" | undefined> {
   const ids = (of: (r: DeskRow) => string | null | undefined) => [...new Set(rows.map(of).filter((x): x is string => Boolean(x)))];
   const [riderIds, driverIds] = [ids((r) => r.rider_id), ids((r) => r.driver_id)];
-  const riders = riderIds.length ? await ex.selectFrom("riders").select(["rider_id", "first_name", "status", "moderation_level", "moderation_reason", "moderation_until", "version"]).where("rider_id", "in", riderIds).where("erased_at", "is", null).execute() : [];
-  const drivers = driverIds.length ? await ex.selectFrom("drivers").select(["driver_id", "first_name"]).where("driver_id", "in", driverIds).where("erased_at", "is", null).execute() : [];
-  const people = new Map<string, { firstName?: string; blocked?: true }>();
-  for (const r of riders) people.set(r.rider_id, { ...(r.first_name ? { firstName: r.first_name } : {}), ...(riderBlocked(r, now) ? { blocked: true as const } : {}) });
-  for (const d of drivers) people.set(d.driver_id, d.first_name ? { firstName: d.first_name } : {});
+  const riders = riderIds.length ? await ex.selectFrom("riders").select(["rider_id", "first_name", "status", "moderation_level", "moderation_reason", "moderation_until", "version", "erased_at"]).where("rider_id", "in", riderIds).execute() : [];
+  const drivers = driverIds.length ? await ex.selectFrom("drivers").select(["driver_id", "first_name", "erased_at"]).where("driver_id", "in", driverIds).execute() : [];
+  const people = new Map<string, { firstName?: string; blocked?: true } | "erased">();
+  for (const r of riders) people.set(r.rider_id, r.erased_at ? "erased" : { ...(r.first_name ? { firstName: r.first_name } : {}), ...(riderBlocked(r, now) ? { blocked: true as const } : {}) });
+  for (const d of drivers) people.set(d.driver_id, d.erased_at ? "erased" : d.first_name ? { firstName: d.first_name } : {});
   return (r) => people.get(r.rider_id ?? r.driver_id ?? "");
 }
 
-export async function deskExtras(ex: Executor, rows: readonly DeskRow[], now: Date): Promise<Map<string, Record<string, unknown>>> {
+export async function deskExtras(ex: Executor, rows: readonly DeskRow[], now: Date, staff: ReadonlyMap<string, Staff>): Promise<Map<string, Record<string, unknown>>> {
   const zoneIds = [...new Set(rows.map((r) => r.zone_id).filter((z): z is string => Boolean(z)))];
-  const zones = zoneIds.length ? await ex.selectFrom("zones").select(["zone_id", "country"]).where("zone_id", "in", zoneIds).execute() : [];
+  const zones = zoneIds.length ? await ex.selectFrom("zones").select(["zone_id", "country", "time_zone"]).where("zone_id", "in", zoneIds).execute() : [];
   const countryOf = new Map(zones.map((z) => [z.zone_id, z.country as string | null]));
+  const clockOf = new Map(zones.map((z) => [z.zone_id, z.time_zone]));
   // Plan job 19: a ticket without a zone has its own country's time limits.
   const limitsCountry = (r: DeskRow) => (r.zone_id ? countryOf.get(r.zone_id) : null) ?? r.country ?? SUPPORT_FALLBACK_COUNTRY;
   const settings = new Map<string, SupportSettings>();
   for (const c of new Set(rows.map(limitsCountry))) settings.set(c, await settingsOf(ex, c));
-  const adminIds = [...new Set(rows.flatMap((r) => [r.assigned_admin_id, r.left_by, ...(r.worked_by ?? [])]).filter((a): a is string => Boolean(a)))];
+  const adminIds = [...new Set(rows.flatMap((r) => [r.assigned_admin_id, r.left_by, r.solved_by, ...(staff.get(r.ticket_id)?.had ?? [])]).filter((a): a is string => Boolean(a)))];
   const admins = adminIds.length ? await ex.selectFrom("admins").select(["admin_id", "first_name as name"]).where("admin_id", "in", adminIds).execute() : [];
   const nameOf = new Map(admins.map((a) => [a.admin_id, a.name]));
   const personOf = await personsOf(ex, rows, now);
@@ -246,10 +249,13 @@ export async function deskExtras(ex: Executor, rows: readonly DeskRow[], now: Da
     // v0.18.188 (contract.json#deletionFollowUp.deadline): only account_deletion tickets carry the follow-up deadline.
     const followUpDue = r.category === DELETION_CATEGORY ? new Date(r.created_at.getTime() + s.deletionFollowUpDays * 86_400_000) : null;
     const person = personOf(r);
-    const before = (r.worked_by ?? []).filter((a) => a !== r.assigned_admin_id).map((a) => nameOf.get(a)).filter((n): n is string => Boolean(n));
+    // 0.18.317 (contract.json#supportDesk.timeZone): the Support role may not read the zones, so the clock comes along.
+    const timeZone = (r.zone_id ? clockOf.get(r.zone_id) : null) ?? countryTimeZone(limitsCountry(r));
+    const before = (staff.get(r.ticket_id)?.had ?? []).filter((a) => a !== r.assigned_admin_id).map((a) => nameOf.get(a)).filter((n): n is string => Boolean(n));
     out.set(r.ticket_id, {
+      ...(timeZone ? { timeZone } : {}),
       // v0.18.231 (contract.json#supportDesk.adminState).
-      ...(person ? { person } : {}),
+      ...(person === "erased" ? { personErased: true } : person ? { person } : {}),
       ...(r.assigned_admin_id && r.taken_at ? { takenAt: r.taken_at.toISOString() } : {}),
       ...(r.left_at && !r.assigned_admin_id && !done ? { notFinished: true, leftAt: r.left_at.toISOString(), leftReason: r.left_reason, ...(r.left_by ? { leftBy: { adminId: r.left_by, ...(nameOf.get(r.left_by) ? { name: nameOf.get(r.left_by) } : {}) } } : {}) } : {}),
       workedBefore: before,
@@ -257,6 +263,8 @@ export async function deskExtras(ex: Executor, rows: readonly DeskRow[], now: Da
       ...(r.assigned_admin_id ? { assignedTo: { adminId: r.assigned_admin_id, ...(nameOf.get(r.assigned_admin_id!) ? { name: nameOf.get(r.assigned_admin_id!) } : {}) } } : {}),
       ...(r.solved_by ? { solvedBy: r.solved_by } : {}),
       ...(r.solved_at ? { solvedAt: r.solved_at.toISOString() } : {}),
+      // v0.18.308 (contract.json#supportDesk.history.endedBy): {} = it ended before this was stored.
+      ...(done ? { endedBy: { ...(r.solved_by && nameOf.get(r.solved_by) ? { adminFirstName: nameOf.get(r.solved_by) } : {}), ...(r.solved_at ? { at: r.solved_at.toISOString() } : {}) } } : {}),
       ...(r.incident_id ? { incidentId: r.incident_id } : {}),
       ...(r.first_reply_at ? { firstReplyAt: r.first_reply_at.toISOString() } : {}),
       ...(r.waiting_since ? { waitingSince: r.waiting_since.toISOString() } : {}),
@@ -353,20 +361,22 @@ export async function claim(trx: Trx, who: Principal, row: Row, now: Date) {
   // v0.18.231 (autoFree, before: "Never"): a claim stays until the ticket is solved, handed over, left or freed.
   const other = row.assigned_admin_id && row.assigned_admin_id !== who.subjectId ? row.assigned_admin_id : null;
   // Owner 2026-11-03: a Super admin can take over a ticket another admin claimed (audited); nobody else.
-  if (other && who.role !== "super") throw new ApiError("conflict", "Another admin works on this ticket.", { reason: "ticket_claimed" });
+  if (other && who.role !== "super") throw new ApiError("conflict", "Another admin works on this ticket.", { reason: "ticket_claimed", details: await holderDetails(trx, other) });
   await trx.updateTable("support_tickets").set({ ...givenTo(who.subjectId, now, row), updated_at: now }).where("ticket_id", "=", row.ticket_id).execute();
   await audit(trx, { adminId: who.subjectId, action: other ? "ticket.takeover" : "ticket.claim", targetType: "ticket", targetId: row.ticket_id, zoneId: row.zone_id, detail: other ? { from: other } : {}, at: now });
 }
 
 /** Owner 2026-11-02 "Leave ticket": the admin who works on it gives it back to the queue, not finished. */
 export async function leave(trx: Trx, who: Principal, row: Row, now: Date) {
-  if (row.assigned_admin_id !== who.subjectId) throw new ApiError("conflict", "Only the admin who works on this ticket can leave it.", { reason: "ticket_not_yours" });
+  if (row.assigned_admin_id !== who.subjectId) throw new ApiError("conflict", "Only the admin who works on this ticket can leave it.", { reason: "ticket_not_yours", ...(row.assigned_admin_id ? { details: await holderDetails(trx, row.assigned_admin_id) } : {}) });
   await trx.updateTable("support_tickets").set({ ...leftBy(who.subjectId, "left", now), updated_at: now }).where("ticket_id", "=", row.ticket_id).execute();
   await audit(trx, { adminId: who.subjectId, action: "ticket.leave", targetType: "ticket", targetId: row.ticket_id, zoneId: row.zone_id, detail: {}, at: now });
 }
 
 export async function assign(trx: Trx, who: Principal, row: Row, body: { adminId: string | null; reason: string }, now: Date, permissionsOf: (role: string) => string[]) {
   if (body.adminId !== null) {
+    // As claim and waiting: an ended conversation gets no new holder; it is reopened first.
+    if (SOLVED.has(row.status)) throw new ApiError("invalid_transition", "This ticket is not open.", { reason: "ticket_not_open" });
     const target = await trx.selectFrom("admins").select(["admin_id", "role", "zone_ids", "active"]).where("admin_id", "=", body.adminId).executeTakeFirst();
     // S4 B1.33 (owner Q93, v0.18.79): a zone-less ticket can go to its country team (same rule as the list).
     const covers = target !== undefined && (await coversTicket(trx, target.zone_ids ?? null, row.zone_id, row.country));
@@ -399,6 +409,12 @@ export async function solve(trx: Trx, who: Principal, row: Row, note: string | u
   await refreshWaiting(trx, row.ticket_id);
   // The note is private: only in the audit log, never on the ticket the person reads.
   await audit(trx, { adminId: who.subjectId, action: "ticket.solve", targetType: "ticket", targetId: row.ticket_id, zoneId: row.zone_id, detail: { before: row.status, ...(note ? { note } : {}) }, at: now });
+}
+
+/** v0.18.317 (contract.json#supportDesk.note): a private note, as solve's: only in the audit log. The ticket itself is not written. */
+export async function saveNote(trx: Trx, who: Principal, row: Row, note: string, now: Date) {
+  if (row.status === "closed") throw new ApiError("invalid_transition", "This ticket is closed.", { reason: "ticket_closed" });
+  await audit(trx, { adminId: who.subjectId, action: "ticket.note", targetType: "ticket", targetId: row.ticket_id, zoneId: row.zone_id, detail: { note }, at: now });
 }
 
 /** v0.18.231 (contract.json#supportDesk.finish): the end of a conversation; the caller has sent the answer, if any. */

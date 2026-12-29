@@ -50,7 +50,7 @@ describe("a message of only spaces", () => {
     expect(row.waiting_since).not.toBeNull();
     const said = await admin.post(`/admin/tickets/${id}/reply`, { text: "  Yes.\n" });
     expect(said.status).toBe(200);
-    expect(said.body["messages"]).toMatchObject([{ text: "Is anybody there?" }, { text: "Yes." }]);
+    expect(said.body["messages"]).toMatchObject([{ text: "Is anybody there?" }, { auto: "support_joined" }, { text: "Yes." }]);
   });
   it("is refused as a staff answer or a finishing answer when it holds only invisible spaces; nothing is written", async () => {
     const id = (await rider.post("/support/tickets", { ...ticket, text: "Hello?" })).body["ticketId"] as string;

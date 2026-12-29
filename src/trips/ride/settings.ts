@@ -341,12 +341,18 @@ export async function fareWithWaiting(ex: Executor, trip: TripRow, chargedSecond
   return { ...fare, total: plus(fare.total, raised + floor), driverEarnings: plus(fare.driverEarnings, raised), fareLines: [...lines, ...raiseLines(trip)] };
 }
 
-/** Km driven on board: the driver's trace since boarding, else the straight line from the pickup × 1.25. */
-async function kmOnBoard(ex: Executor, trip: TripRow, since: Date): Promise<number> {
-  const fixes = await ex.selectFrom("trip_locations").select(["lat", "lng", "accuracy", "measured_at", "speed_mps"]).where("trip_id", "=", trip.trip_id).where("measured_at", ">=", since).where("accuracy", "<=", PAID_KM_RULES.maxAccuracyM).orderBy("measured_at").execute();
+/** Km of the trip's stored trace since `since`; null when fewer than two good positions are kept. */
+export async function traceKm(ex: Executor, tripId: string, since: Date): Promise<number | null> {
+  const fixes = await ex.selectFrom("trip_locations").select(["lat", "lng", "accuracy", "measured_at", "speed_mps"]).where("trip_id", "=", tripId).where("measured_at", ">=", since).where("accuracy", "<=", PAID_KM_RULES.maxAccuracyM).orderBy("measured_at").execute();
   // Owner decision 2026-11-10: the trace is filtered and smoothed before the km are summed (paidKm.ts); gaps take the cached road
   // distance (road snapping, table trip_gap_roads via gapRoads.ts), else the straight line.
-  if (fixes.length >= 2) return paidKm(fixes, PAID_KM_RULES, await gapRoadsOf(ex, trip.trip_id));
+  return fixes.length >= 2 ? paidKm(fixes, PAID_KM_RULES, await gapRoadsOf(ex, tripId)) : null;
+}
+
+/** Km driven on board: the driver's trace since boarding, else the straight line from the pickup × 1.25. */
+async function kmOnBoard(ex: Executor, trip: TripRow, since: Date): Promise<number> {
+  const traced = await traceKm(ex, trip.trip_id, since);
+  if (traced !== null) return traced;
   const last = trip.driver_id ? await ex.selectFrom("driver_locations").select(["lat", "lng"]).where("driver_id", "=", trip.driver_id).executeTakeFirst() : undefined;
   return last ? haversineKm(trip.pickup as Place, last) * 1.25 : 0;
 }
