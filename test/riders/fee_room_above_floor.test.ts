@@ -39,11 +39,16 @@ describe("a fee larger than the room above the floor", () => {
     const t1 = (await database.db.selectFrom("trips").selectAll().where("trip_id", "=", first).executeTakeFirstOrThrow()) as unknown as TripRow;
     await database.db.transaction().execute((trx) => chargeRiderFee(trx, t1, "cancel", sek(90_000), NOW));
     const second = await insertTrip(database.db, riderId, { status: "no_show" });
+    // As the no-show writes it before the fee (cancel.ts): the trip says the fee is owed.
+    await database.db.updateTable("trips").set({ cancellation: JSON.stringify({ actor: "driver", reasonCode: "rider_no_show", feeStatus: "owed", feeKind: "no_show" }) }).where("trip_id", "=", second).execute();
     const t2 = (await database.db.selectFrom("trips").selectAll().where("trip_id", "=", second).executeTakeFirstOrThrow()) as unknown as TripRow;
     await database.db.transaction().execute((trx) => chargeRiderFee(trx, t2, "no_show", sek(6_500), NOW));
     expect(await balance(riderId)).toBe(-90_000);
     const fee = await database.db.selectFrom("rider_fees").select(["amount_minor", "status"]).where("trip_id", "=", second).executeTakeFirstOrThrow();
     expect(fee.status).toBe("waived");
+    // Fable check of 2026-12-29: the trip says so too (the trip view sends the stored feeStatus).
+    const trip = await database.db.selectFrom("trips").select("cancellation").where("trip_id", "=", second).executeTakeFirstOrThrow();
+    expect((trip.cancellation as { feeStatus?: string }).feeStatus).toBe("waived");
   });
 });
 
