@@ -5805,6 +5805,21 @@
         "deletion_follow_up": {
           "level": "important",
           "rule": "v0.18.188 (deletionFollowUp.deadline): an account_deletion follow-up ticket open or pending longer than SupportSettings.deletionFollowUpDays (default 30) of its country. One alert per ticket; title \"Account deletion follow-up overdue: {driver first name, else driver id}\", detail \"Open {days} days · {ticketId}\"; ref { ticketId, driverId } (the panel opens /tickets/{ticketId}). Solved when the ticket is solved or closed."
+        },
+        "cash_short": {
+          "level": "important",
+          "since": "0.18.343",
+          "rule": "A pay-in-car cash count below what the rider owes was refused (completePreview.cashCount: 409 price_changed). One alert per ride (ref tripId, driverId), title 'A cash count below the amount owed was refused', detail 'Counted {0}, owed {1} · {2}' (the ride). It stays until an admin marks it done (the attempt is the cause). Money check 2026-12-29 fault 1."
+        },
+        "fee_waived": {
+          "level": "important",
+          "since": "0.18.343",
+          "rule": "Part (or all) of a rider's cancel or no-show fee was waived because the wallet floor left no room (debtModel.feeRoom). One alert per ride (ref tripId, riderId), title 'A rider fee was waived at the wallet floor', detail 'Waived {0} of {1} · {2}'. It stays until an admin marks it done. Money check 2026-12-29 fault 11."
+        },
+        "payout_missed": {
+          "level": "important",
+          "since": "0.18.343",
+          "rule": "A driver has money in no payout (earnings entries without a payout) that is older than the end of a weekly payout already made for him in that currency: it should have been in that payout. One alert per driver and currency (ref driverId), title '{0} has ride money in no payout', detail '{1} from {2} on'. Solved when the money is in a payout. Money check 2026-12-29 fault 7."
         }
       },
       "commands": "take / pass / snooze / done on a server alert: the kind, zone and title stored by the server win over what the call sends. done closes it (state done).",
@@ -5849,7 +5864,10 @@
       "app_crash": "system",
       "car_no_country": "system",
       "driver_no_country": "system",
-      "deletion_follow_up": "riders"
+      "deletion_follow_up": "riders",
+      "cash_short": "money",
+      "fee_waived": "money",
+      "payout_missed": "money"
     },
     "permissions": {
       "note": "Seeing an alert needs its group's read permission; acting on it (take, done, snooze, pass) needs its group's act permission or alerts.manage. Mutes, settings and rules need alerts.manage. Quiet hours: the admin's own (overview.read).",

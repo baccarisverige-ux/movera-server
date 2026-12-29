@@ -1,3 +1,4 @@
+import { alertOnce } from "../../payments/cardEvents.js";
 import { sql } from "kysely";
 import type { OfflineReason } from "../../db/schema.js";
 import { markSetOffline } from "../../drivers/offlineReason.js";
@@ -158,6 +159,10 @@ export async function chargeRiderFee(trx: Trx, trip: TripRow, kind: "cancel" | "
   const floor = Number((await trx.selectFrom("wallet_floors").select("floor_minor").where("currency", "=", fee.currency).executeTakeFirst())?.floor_minor ?? 0);
   const room = Math.max(0, (await walletBalance(trx, trip.rider_id, fee.currency, true)) - floor);
   const written = Math.min(fee.amountMinor, room);
+  // Money check 2026-12-29 (contract.json#alertDesk kind fee_waived): a waived part is shown to the admins, once per ride.
+  if (written < fee.amountMinor) {
+    await alertOnce(trx, `fee_waived:${trip.trip_id}`, { zoneId: trip.zone_id, tripId: trip.trip_id, title: "A rider fee was waived at the wallet floor", detail: JSON.stringify({ waived: fee.amountMinor - Math.max(0, written), fee: fee.amountMinor, currency: fee.currency, riderId: trip.rider_id }) }, now);
+  }
   if (written <= 0) {
     await trx.insertInto("rider_fees").values({ trip_id: trip.trip_id, rider_id: trip.rider_id, kind, currency: fee.currency, amount_minor: fee.amountMinor, status: "waived", created_at: now }).execute();
     return;

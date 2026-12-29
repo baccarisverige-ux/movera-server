@@ -302,12 +302,14 @@ async function moneyCauses(ctx: Ctx): Promise<Cause[]> {
   // v0.18.223 (Fable security 3, 10): card money problems (disputes, failed refunds, transfers, low platform balance)
   // are served as payment_failed alerts while open.
   const cardAlerts = await sql<{ alert_key: string; zone_id: string | null; trip_id: string | null; driver_id: string | null; title: string; detail: string | null }>`
-    SELECT alert_key, zone_id, trip_id, driver_id, title, detail FROM card_alerts WHERE solved_at IS NULL ORDER BY created_at LIMIT 500`.execute(ctx.ex);
+    SELECT alert_key, zone_id, trip_id, driver_id, title, detail FROM card_alerts
+     WHERE solved_at IS NULL AND alert_key NOT LIKE 'cash_short:%' AND alert_key NOT LIKE 'fee_waived:%' ORDER BY created_at LIMIT 500`.execute(ctx.ex);
   for (const c of cardAlerts.rows) {
     const country = countryOf(ctx, c.zone_id);
     const k = settingsOf(ctx, country).kind("payment_failed");
     if (k.on) out.push({ key: `card:${c.alert_key}`, kind: "payment_failed", country, zoneId: c.zone_id, level: k.level, title: T(c.title, []), detail: T("{0}", [c.detail ?? c.alert_key]), ref: { ...(c.trip_id ? { tripId: c.trip_id } : {}), ...(c.driver_id ? { driverId: c.driver_id } : {}) } });
   }
+  out.push(...(await moneyCheckCauses(ctx)));
   const floor = payoutFloorMinor(ctx);
   const payouts = floor === null ? { rows: [] } : await sql<{ payout_id: string; driver_id: string; zone_id: string | null; amount_minor: string; currency: string; first_name: string; country: string | null }>`
     SELECT p.payout_id, p.driver_id, coalesce(p.zone_id, d.zone_ids[1]) AS zone_id, p.amount_minor, p.currency, d.first_name, d.country
@@ -824,6 +826,55 @@ async function loadCtx(ex: Executor, now: Date): Promise<Ctx> {
 export async function findCauses(ex: Executor, now: Date): Promise<Cause[]> {
   const ctx = await loadCtx(ex, now);
   return findAll(ctx);
+}
+
+/** A stored JSON detail, read defensively (a bad row is shown with zeros, never breaks the sweep). */
+const readDetail = (text: string | null): Record<string, unknown> => {
+  try {
+    const v = JSON.parse(text ?? "{}") as unknown;
+    return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+};
+const numOf = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+
+/**
+ * Money check 2026-12-29 (contract.json#alertDesk.serverDetection.kindDefaults cash_short, fee_waived, payout_missed):
+ * a refused short cash count and a fee waived at the wallet floor (kept in card_alerts by the route / the fee, until an
+ * admin marks the alert done), and ride money in no payout that is older than a weekly payout made for that driver.
+ */
+async function moneyCheckCauses(ctx: Ctx): Promise<Cause[]> {
+  const out: Cause[] = [];
+  const kept = await sql<{ alert_key: string; zone_id: string | null; trip_id: string | null; driver_id: string | null; detail: string | null; rider_id: string | null }>`
+    SELECT c.alert_key, c.zone_id, c.trip_id, c.driver_id, c.detail, t.rider_id FROM card_alerts c LEFT JOIN trips t ON t.trip_id = c.trip_id
+     WHERE c.solved_at IS NULL AND (c.alert_key LIKE 'cash_short:%' OR c.alert_key LIKE 'fee_waived:%') ORDER BY c.created_at LIMIT 500`.execute(ctx.ex);
+  for (const c of kept.rows) {
+    const kind = c.alert_key.startsWith("cash_short:") ? "cash_short" : "fee_waived";
+    const country = countryOf(ctx, c.zone_id);
+    const k = settingsOf(ctx, country).kind(kind);
+    if (!k.on) continue;
+    const d = readDetail(c.detail);
+    const currency = typeof d["currency"] === "string" ? d["currency"] : "SEK";
+    const ref = { ...(c.trip_id ? { tripId: c.trip_id } : {}), ...(c.driver_id ? { driverId: c.driver_id } : {}), ...(c.rider_id ? { riderId: c.rider_id } : {}) };
+    if (kind === "cash_short") out.push({ key: c.alert_key, kind, country, zoneId: c.zone_id, level: k.level, title: T("A cash count below the amount owed was refused"), detail: T("Counted {0}, owed {1} · {2}", [major(numOf(d["counted"]), currency), major(numOf(d["owed"]), currency), c.trip_id ?? ""]), ref });
+    else out.push({ key: c.alert_key, kind, country, zoneId: c.zone_id, level: k.level, title: T("A rider fee was waived at the wallet floor"), detail: T("Waived {0} of {1} · {2}", [major(numOf(d["waived"]), currency), major(numOf(d["fee"]), currency), c.trip_id ?? ""]), ref });
+  }
+  // Ride money in no payout, older than the end of a weekly payout already made for the driver in that currency.
+  const missed = await sql<{ driver_id: string; currency: string; total: string; first_at: Date; first_name: string | null; zone_id: string | null; country: string | null }>`
+    SELECT e.driver_id, e.currency, sum(e.amount_minor)::text AS total, min(e.at) AS first_at, d.first_name, d.zone_ids[1] AS zone_id, d.country
+      FROM earnings_entries e JOIN drivers d ON d.driver_id = e.driver_id
+     WHERE e.payout_id IS NULL
+       AND e.at < (SELECT max(p.period_end) FROM payouts p WHERE p.driver_id = e.driver_id AND p.currency = e.currency AND p.source = 'weekly')
+     GROUP BY e.driver_id, e.currency, d.first_name, d.zone_ids[1], d.country
+     LIMIT 500`.execute(ctx.ex);
+  for (const m of missed.rows) {
+    const country = countryOf(ctx, m.zone_id, m.country ?? "SE");
+    const k = settingsOf(ctx, country).kind("payout_missed");
+    if (!k.on) continue;
+    out.push({ key: `payout_missed:${m.driver_id}:${m.currency}`, kind: "payout_missed", country, zoneId: m.zone_id, level: k.level, title: T("{0} has ride money in no payout", [name(m.first_name, "Driver")]), detail: T("{0} from {1} on", [major(m.total, m.currency), m.first_at.toISOString().slice(0, 10)]), ref: { driverId: m.driver_id } });
+  }
+  return out;
 }
 
 async function findAll(ctx: Ctx): Promise<Cause[]> {

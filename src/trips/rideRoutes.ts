@@ -1,3 +1,4 @@
+import { alertOnce } from "../payments/cardEvents.js";
 import { writeAutoMessage } from "./messages.js";
 import { withHoldSum } from "../payments/holdSum.js";
 import { sql } from "kysely";
@@ -134,7 +135,13 @@ const tripId = (request: FastifyRequest) => parseBody(z.object({ tripId: ID }), 
     } catch (error) {
       if (!(error instanceof PriceChanged)) throw error;
       // contract v0.18.1 §26: the complete rolled back; a fresh frozen price for the sheet.
-      const preview = await deps.db.transaction().execute((trx) => completePreview(trx, who.subjectId, id, now()));
+      const preview = await deps.db.transaction().execute(async (trx) => {
+        // Money check 2026-12-29 fault 1 (contract.json#alertDesk kind cash_short): a refused short count is kept for
+        // the alert sweep (one per ride), in its own transaction: the complete itself rolled back.
+        const short = error.shortCash;
+        if (short) await alertOnce(trx, `cash_short:${id}`, { zoneId: short.zoneId, tripId: id, driverId: short.driverId, title: "A cash count below the amount owed was refused", detail: JSON.stringify({ counted: short.counted, owed: short.owed, currency: short.currency }) }, now());
+        return completePreview(trx, who.subjectId, id, now());
+      });
       throw new ApiError("conflict", "The price changed. Collect the new amount.", { reason: "price_changed", preview });
     }
   });
