@@ -289,6 +289,10 @@ export async function completeTrip(trx: Trx, who: { actor: "driver" | "admin"; s
   if (previewed && trip.payment_method === "cash" && !body.cashCollected && owed > 0) throw new PriceChanged(trip.trip_id);
   // The rider owes the fare (outstanding fees included) less what the wallet paid; more cash than that is a miscount,
   // and it would raise the driver's cash balance and the trip's refund room above the fare.
+  // Fable money check 2026-12-29 fault 1 (contract.json#completePreview.cashCount): on a pay-in-car ride the booked cash is
+  // always what the rider owes. A lower count, with or without a previewId, completes nothing: 409 price_changed with
+  // a fresh preview, so the app shows the amount to collect again. A real short payment is never booked by the driver.
+  if (trip.payment_method === "cash" && body.cashCollected && body.cashCollected.amountMinor < owed) throw new PriceChanged(trip.trip_id);
   if (body.cashCollected && body.cashCollected.amountMinor > owed) {
     throw badRequest(`At most ${moneyText({ amountMinor: owed, currency: trip.currency as CurrencyCode })} is collected in cash on this trip.`, "cash_above_fare");
   }
