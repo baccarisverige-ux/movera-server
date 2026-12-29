@@ -644,6 +644,9 @@ export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string,
   const row = await payoutForAdmin(trx, who, payoutId, true);
   if (row.status === "paid") throw new ApiError("invalid_transition", "This payout is already paid.", { reason: "already_paid" });
   if (row.status === "pending_approval") throw new ApiError("conflict", "This payout's run is not approved yet.", { reason: "run_not_approved" });
+  // Fable money check 2026-12-29 fault 2 (contract.json#priceDisplay.payoutSummary.markPaidBelowZero): Mark as paid is for money
+  // Movera sends. Below 0 the driver owes Movera: only "Driver paid Movera" settles it (amount, reason, entries).
+  if (Number(row.amount_minor) < 0) throw new ApiError("conflict", "This driver owes Movera on this payout. Use \"Driver paid Movera\" with the amount received.", { reason: "payout_below_zero" });
   // Company stop (companyStop.ts): the money of a company's driver goes to the company, never marked paid to the driver.
   // A payout from before they joined is their own. One of 0 or less sends the driver nothing (they owe Movera): closed as before.
   // L-COMPANY-PAY release 1 (0230): a split payout of a company is the company's for good. While the driver is a member

@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Principal } from "../../src/auth/guard.js";
 import { driverPaidMovera } from "../../src/admin/driversOwing.js";
-import { driverPayouts, listPayouts, makePayouts, markPayoutPaid } from "../../src/admin/payouts.js";
+import { driverPayouts, listPayouts, makePayouts } from "../../src/admin/payouts.js";
+import { closePayoutByHand } from "../support/closePayout.js";
 import { adminDriverBonus } from "../../src/admin/trips.js";
 import type { TripRow } from "../../src/db/tripLog.js";
 import { owedByDriver } from "../../src/drivers/owes.js";
@@ -164,7 +165,8 @@ describe.each(CASES)("BQ-M28 + BQ-M29 x V44 x J8 ($name): a campaign entry, a la
     expect(Number(p2.amount_minor)).toBe(c.bonusA + c.change);
     await database.db.transaction().execute((trx) => driverPaidMovera(trx, SUPER, d1, { expectedOwed: m(rest1, c.currency), amount: m(rest1, c.currency), reason: "Bank transfer" }, PAID_AT));
     await pay(d2, WEEK2);
-    await database.db.transaction().execute((trx) => markPayoutPaid(trx, SUPER, w2.p1.payout_id, {}, PAID_AT));
+    // v0.18.343 (payoutSummary.markPaidBelowZero): a payout below 0 is closed only by Driver paid Movera.
+    await closePayoutByHand(database.db, SUPER, w2.p1.payout_id, PAID_AT);
     const [j8, m26] = [await payoutRow(w1.p1.payout_id), await payoutRow(w2.p1.payout_id)];
     expect(j8.status).toBe("paid");
     expect(m26.status).toBe("paid");

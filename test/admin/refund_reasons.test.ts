@@ -110,7 +110,13 @@ describe("the reason decides who carries the money", () => {
     expect(made.status, JSON.stringify(made.body)).toBe(201);
     const payoutId = String(made.body["payoutId"]);
     const before = await db().selectFrom("payouts").select(["amount_minor", "status"]).where("payout_id", "=", payoutId).executeTakeFirstOrThrow();
-    expect((await owner.post(`/admin/payouts/${payoutId}/paid`, {})).status).toBe(200);
+    // v0.18.343 (payoutSummary.markPaidBelowZero): a cash week below 0 is closed by Driver paid Movera, not Mark as paid.
+    const owed = { amountMinor: -Number(before.amount_minor), currency: "SEK" };
+    expect(owed.amountMinor).toBeGreaterThan(0);
+    expect((await owner.post(`/admin/payouts/${payoutId}/paid`, {})).body["reason"]).toBe("payout_below_zero");
+    const settled = await owner.post(`/admin/drivers/${driver.id}/paid-movera`, { expectedOwed: owed, amount: owed, reason: "Swish" });
+    expect(settled.status, JSON.stringify(settled.body)).toBe(200);
+    expect((await db().selectFrom("payouts").select("status").where("payout_id", "=", payoutId).executeTakeFirstOrThrow()).status).toBe("paid");
     await sim.advance(60);
     expect((await refund(owner, tripId, 5000, { reasonCode: "driver_fault" })).status).toBe(201);
     const [back] = await takeBacks(tripId);

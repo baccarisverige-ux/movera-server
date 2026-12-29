@@ -454,12 +454,14 @@ describe("J8b round 2 (supervisor SF1-SF3, Rules audits/impact/j8b-supervisor.md
       const refused = results.filter((r) => r.status === "rejected").map((r) => (r as PromiseRejectedResult).reason);
       for (const reason of refused) expect(reason).toBeInstanceOf(ApiError);
       expect(refused.length).toBe(1);
-      expect(["already_paid", "owed_changed"]).toContain(refused[0].options.reason);
+      // Money fix 2026-12-29 fault 2 (contract.json#payoutSummary.markPaidBelowZero): Mark as paid never settles a payout
+      // below zero (payout_below_zero, or already_paid when the click was first), so the click always wins.
+      expect(["already_paid", "payout_below_zero"]).toContain(refused[0].options.reason);
       const after = (await payouts(d))[0]!;
       expect([after.amount, after.status]).toEqual([-3_000, "paid"]);
       const entries = await paidEntries(d);
-      // The click won: 30 recorded once, linked. Mark as paid won: nothing recorded.
-      expect(entries).toEqual(refused[0].options.reason === "already_paid" ? [{ amount: 3_000, payoutId: after.id }] : []);
+      // The click won: 30 recorded once, linked.
+      expect(entries).toEqual([{ amount: 3_000, payoutId: after.id }]);
       expect(await owed(d, cur)).toBe(0);
     }
   });

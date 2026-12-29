@@ -68,10 +68,16 @@ describe("Mark as paid", () => {
     expect(await row(id)).toEqual(before);
     expect([await paidRows(id), await notices()]).toEqual([0, told]);
   });
-  it.each([0, -5000])("a payout of %s is closed as before", async (amount) => {
-    const id = await payout(amount);
+  it("a payout of 0 is closed as before", async () => {
+    const id = await payout(0);
     expect((await owner.post(`/admin/payouts/${id}/paid`, {})).status).toBe(200);
     expect((await row(id)).status).toBe("paid");
+  });
+  it("a payout below 0 is refused as payout_below_zero, whatever the bank (v0.18.343 payoutSummary.markPaidBelowZero)", async () => {
+    const id = await payout(-5000);
+    const res = await owner.post(`/admin/payouts/${id}/paid`, {});
+    expect([res.status, res.body["reason"]]).toEqual([409, "payout_below_zero"]);
+    expect((await row(id)).status).toBe("pending");
   });
   it("a company's payout: refused, too, while the bank of the company's owner is not approved", async () => {
     const id = await payout(7000, { source: "weekly", payee_fleet_id: fleetId, payee_split: true });

@@ -274,7 +274,9 @@ describe("weeks that waited", () => {
 
 describe("what is not stopped, because no money leaves", () => {
   it("a payout of 0 or less, Create payout, the approval of a run", async () => {
-    for (const amount of [0, -5000]) expect(await pay(await payout(amount))).toEqual([200, undefined]);
+    expect(await pay(await payout(0))).toEqual([200, undefined]);
+    // v0.18.343 (payoutSummary.markPaidBelowZero): below 0 Mark as paid is refused before any bank check; Driver paid Movera settles it.
+    expect(await pay(await payout(-5000))).toEqual([409, "payout_below_zero"]);
     const from = new Date(sim.clock.now.getTime() - 24 * HOUR);
     await db().insertInto("earnings_entries").values({ entry_id: newId("ern", sim.clock.now.getTime() + ++n), driver_id: driver.id, kind: "adjustment", currency: "SEK", amount_minor: 4000, at: new Date(sim.clock.now.getTime() - HOUR) } as never).execute();
     const created = await owner.post("/admin/payouts", { driverId: driver.id, from: from.toISOString(), to: sim.clock.now.toISOString() });
