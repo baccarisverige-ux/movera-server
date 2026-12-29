@@ -57,6 +57,8 @@ export function cardFake() {
     chargeOutages: 0,
     /** What Stripe says of a driver's Connect account. */
     payoutsEnabled: false,
+    /** Stripe's account object: its bank accounts (external_accounts.data), as GET /v1/accounts/{id} gives them. */
+    externalAccounts: [] as Record<string, unknown>[],
     /** The next N transfers fail with an outage before Stripe makes them. */
     transferOutages: 0,
     /** The next N transfers are refused with HTTP 400 (Fable security H1); like Stripe, that key keeps the refusal. */
@@ -199,7 +201,8 @@ export function cardFake() {
       if (state.probe) await state.probe("account");
       // Stripe's default for a new Express account in our tests: daily, 2 days (null = a schedule we cannot set back).
       const payoutSchedule = schedules.has(id) ? schedules.get(id)! : { interval: "daily", delayDays: 2 };
-      return { payoutsEnabled: state.payoutsEnabled, payoutSchedule };
+      const answer = { payoutsEnabled: state.payoutsEnabled, payoutSchedule, raw: { id, object: "account", payouts_enabled: state.payoutsEnabled, requirements: {}, external_accounts: { data: state.externalAccounts } } };
+      return answer;
     },
     async transfer(i) {
       calls.push({ op: "transfer", ...i });
@@ -255,7 +258,7 @@ export function cardFake() {
     refundList.clear();
     resets++;
     paid.clear();
-    Object.assign(state, { scheduleOutages: 0, scheduleRefusals: 0, scheduleLostAnswers: 0, declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeRequiresAction: false, cancelOutages: 0, refuseCancelWhenDone: false, retrieveOutages: 0, chargeDeclineCode: "card_declined", chargeAdviceCode: null, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, deleteOutages: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
+    Object.assign(state, { scheduleOutages: 0, scheduleRefusals: 0, scheduleLostAnswers: 0, declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeRequiresAction: false, cancelOutages: 0, refuseCancelWhenDone: false, retrieveOutages: 0, chargeDeclineCode: "card_declined", chargeAdviceCode: null, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, deleteOutages: 0, payoutsEnabled: false, externalAccounts: [], refuseCapture: false, probe: null });
     refusedTransferKeys.clear();
   };
   const totalPaid = () => [...paid.values()].reduce((a, b) => a + b, 0);
