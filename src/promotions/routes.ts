@@ -98,6 +98,8 @@ const Version = z.object({ expectedVersion: z.number().int().min(1) }).strict();
 const Budget = z.object({ expectedVersion: z.number().int().min(1), budgetMinor: Minor }).strict();
 const CostQuery = z.object({ from: z.string().datetime(), to: z.string().datetime() }).strict();
 
+/** Fable money check 2026-12-29 fault 3: POST /admin/vouchers is stopped until the voucher money rules exist. */
+const VOUCHER_CREATE_STOPPED = true;
 const off = () => new ApiError("conflict", "Promotions are switched off in this country.", { reason: "promotions_off" });
 
 const keyOf = (request: FastifyRequest) => {
@@ -229,6 +231,9 @@ export async function promotionRoutes(app: FastifyInstance, deps: PromotionDeps)
   app.post(`${API_PREFIX}/admin/vouchers`, async (request, reply) => {
     const who = await authenticateAdmin(request, guard, "riders.promotions");
     const body = parseBody(VoucherSchema, request.body) as VoucherInput;
+    // Fable money check 2026-12-29 fault 3, the safe stop (contract.json#promotions.vouchers.createStopped; owner D3
+    // "vouchers come after launch"): a voucher is wallet money, so none is made until its own money rules are built.
+    if (VOUCHER_CREATE_STOPPED) throw new ApiError("conflict", "Vouchers cannot be made yet.", { reason: "vouchers_not_ready" });
     // Owner D3 (vouchers come after launch): no voucher where the country's promotions switch is off.
     const result = await write(request, who, 201, async (trx) => {
       if (!(await promotionsEnabled(trx, body.country))) throw off();
