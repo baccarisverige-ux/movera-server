@@ -43,6 +43,10 @@ export type ReservationSettings = {
   arriveEarlyMin: number;
   offlineBackupAfterMin: number;
   hideClashing: boolean;
+  /** v0.18.289 W1-12 (contract.json#bookLater.driver.towardPickup): close to the pickup of a booked ride he holds, only rides that lead toward it… */
+  towardPickup: boolean;
+  /** …from this many minutes before that pickup. */
+  towardPickupBeforeMin: number;
   longTripKm: number;
   driverLateCancelHours: number;
   /** v0.18.35 job 4 (contract.json#bookedTakeBack): take a held booked ride back only when more than this many minutes late… */
@@ -114,6 +118,8 @@ export function reservationSettings(raw: unknown): ReservationSettings {
     arriveEarlyMin: num(r["arriveEarlyMin"], 0, 60, d.arriveEarlyMin),
     offlineBackupAfterMin: num(r["offlineBackupAfterMin"], 1, 60, d.offlineBackupAfterMin),
     hideClashing: bool(r["hideClashing"], d.hideClashing),
+    towardPickup: bool(r["towardPickup"], d.towardPickup),
+    towardPickupBeforeMin: num(r["towardPickupBeforeMin"], 15, 240, d.towardPickupBeforeMin),
     longTripKm: num(r["longTripKm"], 10, 500, d.longTripKm, false),
     driverLateCancelHours: num(r["driverLateCancelHours"], 0.5, 72, d.driverLateCancelHours, false),
     takeBackLateMin: num(r["takeBackLateMin"], 1, 60, d.takeBackLateMin),
@@ -125,6 +131,21 @@ export function reservationSettings(raw: unknown): ReservationSettings {
     noticeWithoutPreferredAreas: bool(r["noticeWithoutPreferredAreas"], d.noticeWithoutPreferredAreas ?? true),
     rideTypes,
   };
+}
+
+type Point = { lat: number; lng: number };
+/**
+ * W1-12 (contract.json#bookLater.driver.towardPickup): the drop-off leads toward `target`, seen from `from`. The driver
+ * app's own formula (SmartGap.headsToward), so the server and the phone say the same: the cosine of the angle between the
+ * two directions, on a flat map around `from`, is at least 0.45 (about 63 degrees). No direction at all: true.
+ */
+export function headsToward(from: Point, dropoff: Point, target: Point): boolean {
+  const scale = Math.cos((from.lat * Math.PI) / 180);
+  const [tx, ty] = [(target.lng - from.lng) * scale, target.lat - from.lat];
+  const [ox, oy] = [(dropoff.lng - from.lng) * scale, dropoff.lat - from.lat];
+  const [tl, ol] = [Math.sqrt(tx * tx + ty * ty), Math.sqrt(ox * ox + oy * oy)];
+  if (tl === 0 || ol === 0) return true;
+  return (tx * ox + ty * oy) / (tl * ol) >= 0.45;
 }
 
 export type BookingWindowError = "booking_too_soon" | "booking_too_far";
