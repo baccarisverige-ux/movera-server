@@ -33,6 +33,11 @@ export type Figures = {
   moveraEarnings: number;
   /** v0.18.209 (contract.json#moveraCredit.kpi): Σ movera_credit entries of the day's trips (reversals included). */
   promotionCost: number;
+  /**
+   * 0.18.343 (contract.json#kpis.money.cardLosses): card money of the day's trips that did not stay with Movera: lost bank
+   * disputes (the disputed amount; the driver's share comes back as an adjustment entry) and written-off card debts.
+   */
+  cardLosses: number;
 };
 
 type Zone = { zone_id: string; time_zone: string; currency: string };
@@ -90,7 +95,9 @@ export async function countDay(ex: Executor, zone: Zone, day: string): Promise<F
            -- comes from them; adjustment = Movera's pay changes (driver-pay, an admin's pay delta; a refund taken from the
            -- driver is negative).
            e.fee_share, e.earnings, e.pickup, e.bonus, e.adjustments, e.tips, e.credit,
-           (SELECT coalesce(sum(amount_minor), 0) FROM refunds WHERE status = 'done' AND trip_id IN (SELECT trip_id FROM day_trips)) AS refunds
+           (SELECT coalesce(sum(amount_minor), 0) FROM refunds WHERE status = 'done' AND trip_id IN (SELECT trip_id FROM day_trips)) AS refunds,
+           (SELECT coalesce(sum(amount_minor), 0) FROM card_disputes WHERE status = 'lost' AND trip_id IN (SELECT trip_id FROM day_trips))
+             + (SELECT coalesce(sum(amount_minor), 0) FROM rider_card_debts WHERE status = 'written_off' AND trip_id IN (SELECT trip_id FROM day_trips)) AS card_losses
       FROM (SELECT coalesce(sum(amount_minor) FILTER (WHERE kind = 'fee_share'), 0) AS fee_share,
                    coalesce(sum(amount_minor) FILTER (WHERE kind = 'trip'), 0) AS earnings,
                    coalesce(sum(amount_minor) FILTER (WHERE kind = 'pickup_pay'), 0) AS pickup,
@@ -160,8 +167,10 @@ export async function countDay(ex: Executor, zone: Zone, day: string): Promise<F
     // v0.18.87 BQ-M19 (moneyBase.bonusOutsideCommission): and the bonus entries outside commission, once.
     // v0.18.110 BQ-V44 (MF8): and the bonus campaign awards of the day, once.
     // v0.18.209 (contract.json#moveraCredit.kpi): and Movera's credits for its discounts (promotionCost), once.
-    moveraEarnings: Number(t["commission"]) + fees - Number(m["fee_share"]) - Number(m["adjustments"]) - bonusOutside - campaignBonus - Number(m["refunds"]) - Number(m["credit"]),
+    // 0.18.343 (contract.json#kpis.money.cardLosses): and the card money that did not stay with Movera, once.
+    moveraEarnings: Number(t["commission"]) + fees - Number(m["fee_share"]) - Number(m["adjustments"]) - bonusOutside - campaignBonus - Number(m["refunds"]) - Number(m["credit"]) - Number(m["card_losses"]),
     promotionCost: Number(m["credit"]),
+    cardLosses: Number(m["card_losses"]),
   };
 }
 
@@ -199,6 +208,7 @@ export async function summarizeDay(trx: Trx, zone: Zone, day: string, now: Date)
     fees_minor: f.fees,
     movera_earnings_minor: f.moveraEarnings,
     promotion_cost_minor: f.promotionCost,
+    card_losses_minor: f.cardLosses,
     computed_at: now,
   };
   await trx
@@ -281,9 +291,11 @@ export async function kpis(ex: Executor, who: Principal, input: { zoneId?: strin
       const row = byDay.get(day);
       // A past day the summary has not reached yet is left out (never shown as zeros).
       if (!row) continue;
-      days.push({ date: day, zoneId: zone.zone_id, source: "summary" as const, currency: zone.currency, ...(Object.fromEntries(FIELD_COLUMNS.map(([field, column]) => [field, Number(row[column])])) as Omit<Figures, "promotionCost">),
+      days.push({ date: day, zoneId: zone.zone_id, source: "summary" as const, currency: zone.currency, ...(Object.fromEntries(FIELD_COLUMNS.map(([field, column]) => [field, Number(row[column])])) as Omit<Figures, "promotionCost" | "cardLosses">),
         // v0.18.209: KpiDay.promotionCost is absent on a day summed before migration 0162 (never shown as 0).
-        ...(row["promotion_cost_minor"] !== null && row["promotion_cost_minor"] !== undefined ? { promotionCost: Number(row["promotion_cost_minor"]) } : {}) });
+        ...(row["promotion_cost_minor"] !== null && row["promotion_cost_minor"] !== undefined ? { promotionCost: Number(row["promotion_cost_minor"]) } : {}),
+        // 0.18.343: KpiDay.cardLosses is absent on a day summed before migration 0256 (never shown as 0).
+        ...(row["card_losses_minor"] !== null && row["card_losses_minor"] !== undefined ? { cardLosses: Number(row["card_losses_minor"]) } : {}) });
     }
   }
   return { days, generatedAt: now.toISOString() };

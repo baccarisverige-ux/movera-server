@@ -1,4 +1,5 @@
 import { sql } from "kysely";
+import { resumTripDay } from "../admin/kpis.js";
 import { audit } from "../admin/audit.js";
 import type { Db, Executor, Trx } from "../db/db.js";
 import { alertOnce } from "./cardEvents.js";
@@ -22,6 +23,8 @@ export async function dropSmallDebt(trx: Trx, debtId: string, now: Date): Promis
   await trx.updateTable("rider_card_debts").set({ status: "written_off", written_off_at: now, written_off_by: UNDER_MINIMUM_BY, next_retry_at: null, paid_by: null }).where("debt_id", "=", debtId).execute();
   await audit(trx, { adminId: null, action: "card_debt.write_off", targetType: "trip", targetId: d.trip_id, zoneId: d.zone_id ?? null, detail: { debtId, riderId: d.rider_id, amountMinor: Number(d.amount_minor), currency: d.currency, reason: "under_minimum" }, at: now });
   await noteRepeat(trx, d.rider_id, d.currency, d.zone_id ?? null, now);
+  // 0.18.343 (contract.json#kpis.money.cardLosses): the written-off debt counts on its trip's day.
+  await resumTripDay(trx, d.trip_id, now);
   return true;
 }
 
