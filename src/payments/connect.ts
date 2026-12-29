@@ -14,7 +14,7 @@ import type { StripeCardApi } from "./stripe.js";
 import "./cardSchema.js";
 import { baselineFromAccount, driverBankHoldView, driverPayable, noBankHoldSql, runningBankHold } from "./bankChange.js";
 import { cardJobPaysPayoutSql, payoutDayInZone } from "../config/bankDetailsMode.js";
-import { bankStopSql } from "../drivers/bankApproved.js";
+import { cardBankStopSql } from "../drivers/bankApproved.js";
 import { companySendStopSql, companyStopAlerts, forgetNotSent, isCompanyMember, maybeSentSql, payeeOfPayoutSql, payoutPauseView, refuseCompanyMember, sentBefore } from "./companyStop.js";
 
 /**
@@ -36,8 +36,9 @@ import { companySendStopSql, companyStopAlerts, forgetNotSent, isCompanyMember, 
  * waits as it is, also in a zone whose drivers type their bank (contract.json#driverBankDetails.beforeTyped.oneWayOnly: paid
  * by hand); a transfer that may already be at Stripe is still looked up and recorded (bankPayouts.inFlight).
  */
+// Owner 2026-12-29 (driverBankDetails.approvedBank.stripeZone): the bank Stripe confirmed counts here (cardBankStopSql).
 const sendStopSql = (payoutId: RawBuilder<unknown>) =>
-  sql<boolean>`(${companySendStopSql(payoutId)} OR ${bankStopSql(payoutId)} OR NOT ${cardJobPaysPayoutSql(payoutId)})`;
+  sql<boolean>`(${companySendStopSql(payoutId)} OR ${cardBankStopSql(payoutId)} OR NOT ${cardJobPaysPayoutSql(payoutId)})`;
 async function isSendStopped(ex: Executor, payoutId: string): Promise<boolean> {
   return (await sql<{ stop: boolean }>`SELECT ${sendStopSql(sql`${payoutId}`)} AS stop`.execute(ex)).rows[0]!.stop;
 }
@@ -56,7 +57,7 @@ async function pendingPayouts(ex: Executor, driverId: string, currency?: string)
     .selectFrom("payouts")
     .select(["payout_id", "driver_id", "zone_id", "currency", "amount_minor", "period_start", cardJobPaysPayoutSql(sql.ref("payouts.payout_id")).as("job_pays"),
       // Their own bank is not approved (a payout that is a company's waits for its owner's, not for theirs).
-      sql<boolean>`(${payeeOfPayoutSql(sql.ref("payouts.payout_id"))} = payouts.driver_id AND ${bankStopSql(sql.ref("payouts.payout_id"))})`.as("bank_waits")])
+      sql<boolean>`(${payeeOfPayoutSql(sql.ref("payouts.payout_id"))} = payouts.driver_id AND ${cardBankStopSql(sql.ref("payouts.payout_id"))})`.as("bank_waits")])
     .where("driver_id", "=", driverId)
     .where("status", "=", "pending")
     .where("amount_minor", ">", "0")
@@ -70,8 +71,16 @@ async function pendingPayouts(ex: Executor, driverId: string, currency?: string)
 export async function driverPayoutAccount(trx: Executor, driverId: string, now: Date) {
   let account = await trx.selectFrom("driver_payout_accounts").selectAll().where("driver_id", "=", driverId).executeTakeFirst();
   const card = cardFlows();
-  if (account?.status === "pending" && card && (await card.account(account.account_id)).payoutsEnabled) {
-    await trx.updateTable("driver_payout_accounts").set({ status: "active", updated_at: now }).where("driver_id", "=", driverId).where("status", "=", "pending").execute();
+  const atStripe = account?.status === "pending" && card ? await card.account(account.account_id) : null;
+  if (account && atStripe?.payoutsEnabled) {
+    const changed = await trx.updateTable("driver_payout_accounts").set({ status: "active", updated_at: now }).where("driver_id", "=", driverId).where("status", "=", "pending").executeTakeFirst();
+    // Owner 2026-12-29 (payoutHold.bankChange.firstBankAppRead): as account.updated does, its bank is the baseline now,
+    // so the first event about that same bank starts no 72 h pause. Plain writes, one transaction each (M10).
+    if (Number(changed.numUpdatedRows) > 0 && atStripe.raw) {
+      const raw = atStripe.raw;
+      if ((trx as Db).isTransaction) await baselineFromAccount(trx as Trx, raw, now);
+      else await (trx as Db).transaction().execute((t) => baselineFromAccount(t, raw, now));
+    }
     account = { ...account, status: "active" };
   }
   const status: PayoutAccountStatus = account?.status ?? "none";

@@ -9,7 +9,7 @@ import { transferRun } from "../../src/payments/connect.js";
 import { setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Admin, type Driver, type Json } from "../e2e/harness.js";
 import { cardFake } from "../payments/cardFake.js";
-import { bankApproved, decide, markStatement, openWindow, png, sendStatement } from "./bankReviewHelp.js";
+import { bankApproved, bankNotApproved, decide, markStatement, openWindow, png, sendStatement } from "./bankReviewHelp.js";
 
 /**
  * contract.json#driverBankDetails (0.18.332), the owner, 26 December 2026: a driver of a company types no bank; one who
@@ -143,6 +143,8 @@ describe("the whole way back", () => {
   it("the card job: after the release only the driver's own week is sent, with the bank approved and not before", async () => {
     await mode("stripe");
     await account();
+    // v0.18.343 (driverBankDetails.approvedBank.stripeZone): a typed bank not approved yet keeps the card job waiting.
+    await bankNotApproved(db(), driver.id, sim.clock.now);
     const { own, company } = await bothWeeks();
     expect(await transferRun(db(), sim.clock.now)).toBe(0);
     await leave();

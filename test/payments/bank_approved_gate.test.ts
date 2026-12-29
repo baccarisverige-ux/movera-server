@@ -7,9 +7,12 @@ import { PLACES, Sim, type Admin, type Driver, type Rider } from "../e2e/harness
 import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 import { insertTrip } from "../support/seed.js";
 import { cardFake } from "./cardFake.js";
+import { bankNotApproved } from "../bank/bankReviewHelp.js";
 
 /**
- * Money leaves to a driver only while his bank is approved (src/drivers/bankApproved.ts). Here nobody's bank is: the payout
+ * Money leaves to a driver only while his bank is approved (src/drivers/bankApproved.ts). Here nobody's bank is (the driver
+ * typed one that nobody approved: v0.18.343 driverBankDetails.approvedBank.stripeZone pays an active Connect account
+ * without any typed bank, stripe_zone_bank.test.ts): the payout
  * waits as it is, also a company's (its owner's bank counts). A payout of 0 or less and a transfer Stripe has already made are
  * not stopped. With an approved bank: bank_approved_doors.test.ts. All against a fake Stripe.
  */
@@ -42,6 +45,10 @@ beforeAll(async () => {
   owner = await sim.owner();
   fleetId = (await db().selectFrom("fleets").select("fleet_id").limit(1).executeTakeFirstOrThrow()).fleet_id;
   await db().updateTable("drivers").set({ fleet_id: null, fleet_linked_at: null, zone_ids: ["Z001"] }).where("driver_id", "=", driver.id).execute();
+  // v0.18.343 (driverBankDetails.approvedBank.stripeZone): the driver and the company's owner each typed a bank nobody approved.
+  await bankNotApproved(db(), driver.id, sim.clock.now);
+  const boss = (await db().selectFrom("fleets").select("owner_driver_id").where("fleet_id", "=", fleetId).executeTakeFirstOrThrow()).owner_driver_id;
+  if (boss) await bankNotApproved(db(), boss, sim.clock.now);
 });
 afterAll(async () => {
   setCardStripe(null);

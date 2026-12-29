@@ -181,7 +181,8 @@ export interface StripeCardApi {
   createAccount(input: { driverId: string; country: string; idempotencyKey: string }): Promise<{ id: string }>;
   accountLink(input: { accountId: string; refreshUrl: string; returnUrl: string }): Promise<{ url: string; expiresAt: Date }>;
   /** payoutSchedule (v0.18.226 stripePayouts): the account's settings.payouts.schedule, or null when it is not one we can set back (parsePayoutSchedule). */
-  account(id: string): Promise<{ payoutsEnabled: boolean; payoutSchedule: PayoutSchedule | null }>;
+  /** raw: Stripe's account object as read (its external_accounts are the bank baseline, bankChange.ts baselineFromAccount). */
+  account(id: string): Promise<{ payoutsEnabled: boolean; payoutSchedule: PayoutSchedule | null; raw?: Record<string, unknown> }>;
   /**
    * v0.18.226 (contract.json#payoutHold.bankChange.stripePayouts): sets a Connect account's payout schedule (one POST).
    * Used to hold Stripe's own payouts during a bank change pause and to set the stored original back.
@@ -401,7 +402,7 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     async account(id) {
       const body = await get(`accounts/${encodeURIComponent(id)}`);
       const schedule = (((body["settings"] ?? {}) as Record<string, Record<string, unknown>>)["payouts"] ?? {})["schedule"];
-      return { payoutsEnabled: body["payouts_enabled"] === true, payoutSchedule: parsePayoutSchedule(schedule) };
+      return { payoutsEnabled: body["payouts_enabled"] === true, payoutSchedule: parsePayoutSchedule(schedule), raw: body };
     },
     async setPayoutSchedule({ accountId, schedule, idempotencyKey }) {
       const path = `accounts/${encodeURIComponent(accountId)}`;

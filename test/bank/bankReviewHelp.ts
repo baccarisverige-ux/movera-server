@@ -56,3 +56,13 @@ export async function bankApproved(db: Db, driverId: string, now: Date): Promise
   await db.insertInto("driver_bank_reviews").values({ driver_id: driverId, bank_id: bankId, document_id: doc.document_id, file_at: now, decision: "approved", note: null, decided_by: "test", decided_at: now }).execute();
   return { bankId, documentId: doc.document_id };
 }
+
+/**
+ * v0.18.343 (driverBankDetails.approvedBank.stripeZone): a typed bank that nobody has approved yet (bankApproved without its
+ * decision). Without any typed bank, an active Connect account in a zone on Stripe's form is paid by the card job.
+ */
+export async function bankNotApproved(db: Db, driverId: string, now: Date): Promise<{ bankId: string; documentId: string }> {
+  const made = await bankApproved(db, driverId, now);
+  await db.deleteFrom("driver_bank_reviews").where("driver_id", "=", driverId).execute();
+  return made;
+}

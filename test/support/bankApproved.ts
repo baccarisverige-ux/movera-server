@@ -8,3 +8,4 @@ import { sql } from "kysely";
 export const bankStopSql = () => sql<boolean>`false`;
 export const isBankStopped = async () => false;
 export const isBankApproved = async () => true;
+export const cardBankStopSql = () => sql<boolean>`false`;
