@@ -18,6 +18,7 @@ import { cancelTimer, scheduleTimer, TimerBusy, type Timer } from "../jobs/timer
 import { applyCommand, expectVersion } from "../trips/commands.js";
 import { cashToCollectOf, driverTotalOf, tripProjection } from "../trips/projection.js";
 import { startEta, stopEta } from "../trips/eta.js";
+import { riderCancelFee } from "../trips/ride/cancel.js";
 import { releaseDriver } from "../trips/ride/money.js";
 import { reservationView } from "./view.js";
 import { EstimateRouter, haversineKm, legKey, type LatLng, type Router } from "../maps/routing.js";
@@ -621,6 +622,9 @@ async function checkedReschedule(ex: Executor, riderId: string, trip: TripRow, b
   if (trip.kind !== "scheduled" || !trip.scheduled_at || !["requested", "accepted", "searching", "offered"].includes(trip.status)) throw new ApiError("conflict", "Only a booked ride before pickup can be changed.", { reason: "not_a_reservation", projection: tripProjection(trip, "rider") });
   const s = await settingsFor(ex, trip.zone_id);
   if (!freeByTime(now, trip.scheduled_at, s) || (trip.status !== "requested" && trip.status !== "accepted")) throw new ApiError("conflict", `A booked ride can be changed only more than ${s.freeChangeBeforeMin} minutes before pickup.`, { reason: "change_too_late", projection: tripProjection(trip, "rider") });
+  // Fault 13 (0.18.343, contract.json#bookLater.rider.changeInsideFee): a change is made only while a cancel would still be
+  // free; inside the category's cancel-fee minutes a later time would turn the owed fee into a free cancel.
+  if (await riderCancelFee(ex, trip, now)) throw new ApiError("conflict", "A cancel now costs the late-cancel fee, so the time cannot be changed any more.", { reason: "change_too_late", projection: tripProjection(trip, "rider") });
   const read = ex.selectFrom("quotes").selectAll().where("quote_id", "=", body.quoteId);
   const quote = await (lock ? read.forUpdate() : read).executeTakeFirst();
   if (quote === undefined || quote.rider_id !== riderId) throw new ApiError("not_found", "No such quote.", { reason: "quote_not_found" });
