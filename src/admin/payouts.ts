@@ -406,7 +406,11 @@ async function firstUnpaidPeriod(ex: Executor, row: PayoutDriverRow, cache: Payo
   const last = await ex.selectFrom("payouts").select((eb) => eb.fn.max("period_end").as("end")).where("driver_id", "=", row.driver_id).where("source", "=", "weekly").executeTakeFirst();
   const lastEnd = last?.end ? new Date(last.end as unknown as string) : null;
   const firstAt = new Date(row.first_at);
-  const period = await periodOf(ex, lastEnd && lastEnd > firstAt ? lastEnd : firstAt, timeZone, schedule);
+  const found = await periodOf(ex, lastEnd && lastEnd > firstAt ? lastEnd : firstAt, timeZone, schedule);
+  // Fable money check 2026-12-29 fault 7 (contract.json#payouts.schedule.rhythmChange): after a rhythm change (weekly ->
+  // every 2 weeks) the period holding the last payout's end starts before it, on the same day as that payout, and
+  // payouts_weekly_once kept its rides out of every payout. The first new period starts where the last payout ended.
+  const period = lastEnd && found.start < lastEnd && found.end > lastEnd ? { start: lastEnd, end: found.end } : found;
   const entriesFrom: Date | undefined = lastEnd && lastEnd > firstAt ? new Date(0) : undefined;
   return { timeZone, schedule, manual: cache.manual.get(key) === true, period, entriesFrom };
 }
