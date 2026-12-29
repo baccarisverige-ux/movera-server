@@ -18,8 +18,9 @@ import { promotionsEnabled } from "./switch.js";
 import { listPromotions, promotionView, readPromotion } from "./view.js";
 import type { GroupMembership } from "./ports.js";
 import { costReport, mine, results } from "./report.js";
-import { createVoucher, redeemVoucher, type VoucherInput } from "./vouchers.js";
-import { listVouchers } from "./voucherList.js";
+import { createOrFileVoucher, redeemVoucher, voucherStep, type VoucherInput } from "./vouchers.js";
+import { listVouchers, voucherView, type VoucherView } from "./voucherList.js";
+import type { PendingApproval } from "../admin/approvals.js";
 import { reserveVoucherTry, settleVoucherTry } from "./voucherTries.js";
 
 /**
@@ -98,8 +99,9 @@ const Version = z.object({ expectedVersion: z.number().int().min(1) }).strict();
 const Budget = z.object({ expectedVersion: z.number().int().min(1), budgetMinor: Minor }).strict();
 const CostQuery = z.object({ from: z.string().datetime(), to: z.string().datetime() }).strict();
 
-/** Fable money check 2026-12-29 fault 3: POST /admin/vouchers is stopped until the voucher money rules exist. */
-const VOUCHER_CREATE_STOPPED = true;
+const VoucherStepBody = z.object({ expectedVersion: z.number().int().min(1) }).strict();
+const VoucherEndBody = z.object({ expectedVersion: z.number().int().min(1), reason: z.string().trim().min(3).max(300) }).strict();
+const VoucherParams = z.object({ voucherId: ID });
 const off = () => new ApiError("conflict", "Promotions are switched off in this country.", { reason: "promotions_off" });
 
 const keyOf = (request: FastifyRequest) => {
@@ -229,18 +231,29 @@ export async function promotionRoutes(app: FastifyInstance, deps: PromotionDeps)
   });
 
   app.post(`${API_PREFIX}/admin/vouchers`, async (request, reply) => {
-    const who = await authenticateAdmin(request, guard, "riders.promotions");
-    const body = parseBody(VoucherSchema, request.body) as VoucherInput;
-    // Fable money check 2026-12-29 fault 3, the safe stop (contract.json#promotions.vouchers.createStopped; owner D3
-    // "vouchers come after launch"): a voucher is wallet money, so none is made until its own money rules are built.
-    if (VOUCHER_CREATE_STOPPED) throw new ApiError("conflict", "Vouchers cannot be made yet.", { reason: "vouchers_not_ready" });
+    // Owner 2026-12-29 (fault 3 "Finance admin, max 500 kr"; contract.json#promotions.vouchers.moneyRules): a voucher is
+    // wallet money: only a finance admin of that country makes one, at most maxPerRider per rider; a budget above
+    // secondAdminAbove waits for a second finance admin (202 PendingApproval). Replaces the 0.18.343 stop.
+    const who = await authenticateAdmin(request, guard, "finance.edit");
+    const { approvalAware, ...body } = parseBody(VoucherSchema.extend({ approvalAware: z.boolean().optional() }), request.body) as VoucherInput & { approvalAware?: boolean };
     // Owner D3 (vouchers come after launch): no voucher where the country's promotions switch is off.
-    const result = await write(request, who, 201, async (trx) => {
+    const outcome = await runIdempotent<VoucherView | PendingApproval>(deps.db, idem(request, who), async (trx) => {
       if (!(await promotionsEnabled(trx, body.country))) throw off();
-      return createVoucher(trx, who, body, now());
+      const done = await createOrFileVoucher(trx, who, body, approvalAware === true, now());
+      return "made" in done ? { status: 201, body: voucherView(done.made, now()) } : { status: 202, body: done.filed };
     });
-    return reply.status(result.status).send(result.body);
+    return reply.status(outcome.status).send(outcome.body);
   });
+
+  // contract.json#promotions.vouchers.stop: pause, resume, end (also while promotions are off in the country).
+  for (const step of ["pause", "resume", "end"] as const) {
+    app.post(`${API_PREFIX}/admin/vouchers/:voucherId/${step}`, async (request) => {
+      const who = await authenticateAdmin(request, guard, "finance.edit");
+      const { voucherId } = parseBody(VoucherParams, request.params);
+      const body = step === "end" ? parseBody(VoucherEndBody, request.body) : parseBody(VoucherStepBody, request.body);
+      return (await write(request, who, 200, async (trx) => voucherView(await voucherStep(trx, who, voucherId, step, body, now()), now()))).body;
+    });
+  }
 
   app.get(`${API_PREFIX}/rider/promotions/active`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);

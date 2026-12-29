@@ -20,11 +20,17 @@ afterAll(async () => {
   await database.drop();
 });
 
-const MARKETING = { subjectId: "adm_marketing", role: "content", perms: ["riders.promotions"] };
+const MARKETING = { subjectId: "adm_finance", role: "finance", perms: ["finance.edit"] };
 const input = (code: string, o: Partial<VoucherInput> = {}): VoucherInput => ({
   code, country: "SE", currency: "SEK", timeZone: "Europe/Stockholm", amountMinor: 5000, maxUsesTotal: 100, budgetMinor: 500000,
   startsLocal: "2026-12-01T00:00", endsLocal: "2026-12-31T00:00", ...o,
 });
+/** v0.18.343 (promotions.vouchers.moneyRules.riderCountry): only a rider of the code's country (SE) redeems it. */
+const seRider = async () => {
+  const id = await insertRider(database.db);
+  await database.db.updateTable("riders").set({ last_seen_zone_id: "Z001" }).where("rider_id", "=", id).execute();
+  return id;
+};
 const make = (code: string, o: Partial<VoucherInput> = {}) => database.db.transaction().execute((trx) => createVoucher(trx, MARKETING, input(code, o), NOW));
 const redeem = (riderId: string, code: string, at = NOW) => database.db.transaction().execute((trx) => redeemVoucher(trx, riderId, code, at));
 const wallet = async (riderId: string) => {
@@ -47,7 +53,7 @@ describe("vouchers (wallet credit)", () => {
 
   it("redeem_credits_wallet + redeem_idempotent_per_rider_code", async () => {
     await make("GIFT-50");
-    const rider = await insertRider(database.db);
+    const rider = await seRider();
     const first = await redeem(rider, " gift-50 ");
     expect(first).toMatchObject({ code: "GIFT-50", credited: { amountMinor: 5000, currency: "SEK" }, balance: { amountMinor: 5000, currency: "SEK" }, alreadyRedeemed: false });
     const again = await redeem(rider, "GIFT-50", new Date(NOW.getTime() + 60_000));
@@ -59,7 +65,7 @@ describe("vouchers (wallet credit)", () => {
 
   it("redeem_total_limit_used + redeem_budget_used + parallel riders never both take the last use", async () => {
     await make("ONLY-TWO", { maxUsesTotal: 2 });
-    const [a, b, c, d] = [await insertRider(database.db), await insertRider(database.db), await insertRider(database.db), await insertRider(database.db)];
+    const [a, b, c, d] = [await seRider(), await seRider(), await seRider(), await seRider()];
     await redeem(a, "ONLY-TWO");
     const race = await Promise.allSettled([redeem(b, "ONLY-TWO"), redeem(c, "ONLY-TWO")]);
     expect(race.filter((r) => r.status === "fulfilled")).toHaveLength(1);
@@ -76,7 +82,7 @@ describe("vouchers (wallet credit)", () => {
     await make("LATER-1", { startsLocal: "2026-12-20T00:00" });
     const p = await make("PAUSED-1");
     await sql`UPDATE vouchers SET status = 'paused' WHERE voucher_id = ${p.voucher_id}`.execute(database.db);
-    const rider = await insertRider(database.db);
+    const rider = await seRider();
     // Stockholm 13:00 = 12:00 UTC: NOW (12:00 UTC) is the end itself, so expired.
     await expect(redeem(rider, "OLD-ONE")).rejects.toMatchObject({ code: "conflict", options: { reason: "voucher_expired" } });
     await expect(redeem(rider, "OLD-ONE", new Date(NOW.getTime() - 1000))).resolves.toMatchObject({ alreadyRedeemed: false });
@@ -90,7 +96,7 @@ describe("vouchers (wallet credit)", () => {
 describe("a voucher on a wallet below 0 (L-VOUCHER-NEG-WALLET)", () => {
   /** Two unpaid fees of 40 and 25 kr, the older one first: the wallet stands at -65.00. */
   async function owing(): Promise<{ rider: string; older: string; newer: string }> {
-    const rider = await insertRider(database.db);
+    const rider = await seRider();
     const fee = async (amountMinor: number, daysAgo: number) => {
       const tripId = await insertTrip(database.db, rider, { status: "cancelled_by_rider" });
       const at = new Date(NOW.getTime() - daysAgo * 86_400_000);
