@@ -13,3 +13,16 @@ export function refuseLongRide(doc: ConfigDoc, document: unknown): void {
   const mode = (document as { longRide?: { mode?: unknown } | null } | null)?.longRide?.mode;
   if (mode !== undefined && mode !== "off") throw badRequest("Long ride is not on this server yet. Set it to Off to save.", "invalid_document");
 }
+
+/**
+ * Fable money check 2026-12-29 fault 11 (contract.json#debtModel.feeRoom): a percent cancel rule is saved only
+ * with a maximum, so the wallet floor (debtFloor.ts) always has room for the largest fee the settings can produce.
+ */
+export function refusePercentWithoutMax(doc: ConfigDoc, document: unknown): void {
+  if (doc !== "rider_app_config") return;
+  const fees = (document as { cancelFees?: { live?: Record<string, unknown>; reservation?: Record<string, unknown> } | null } | null)?.cancelFees;
+  for (const rule of [...Object.values(fees?.live ?? {}), ...Object.values(fees?.reservation ?? {})]) {
+    const r = rule as { type?: unknown; max?: { amountMinor?: unknown } | null } | null;
+    if (r?.type === "percent" && !(typeof r.max?.amountMinor === "number" && r.max.amountMinor > 0)) throw badRequest("A percent cancel fee needs a maximum.", "fee_max_required");
+  }
+}
