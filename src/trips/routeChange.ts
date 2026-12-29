@@ -341,7 +341,9 @@ async function applyChange(trx: Trx, trip: TripRow, change: RouteChange, answere
   // Fault 4: the waiting charged at boarding is charged again on the new route, exactly as at a boarding after the change.
   if (keepWaiting) {
     const chargedSeconds = Number((trip.waiting as { chargedSeconds?: number } | null)?.chargedSeconds ?? 0);
-    const moved = { ...trip, dropoff: quote.dropoff, stops: quote.stops, distance_meters: quote.distance_meters, duration_seconds: quote.duration_seconds, price_extras: extras, route_delta_minor: String(Number(trip.route_delta_minor ?? 0) + Number(quote.difference_minor)) } as unknown as TripRow;
+    // The quote's lines carry the "never below half" line the change set (fareWithWaiting keeps it from fare_lines) and
+    // the rider's raises; the discount is worked out again below (routeChangeLines).
+    const moved = { ...trip, fare_lines: quote.fare_lines, dropoff: quote.dropoff, stops: quote.stops, distance_meters: quote.distance_meters, duration_seconds: quote.duration_seconds, price_extras: extras, route_delta_minor: String(Number(trip.route_delta_minor ?? 0) + Number(quote.difference_minor)) } as unknown as TripRow;
     const fare = await fareWithWaiting(trx, moved, chargedSeconds, now);
     total = fare.total.amountMinor;
     earnings = fare.driverEarnings.amountMinor;
