@@ -22,7 +22,7 @@ import { applyCommand, expectVersion, lockOwnTrip, ownsTrip, touchTrip } from ".
 import { checkMaxStops, maxStopsOf, routeChangeSettings, type RouteChangeSettings } from "./onTripSettings.js";
 import { routeChangeDriverTotal, tripProjection } from "./projection.js";
 import { pricingOf } from "./ride.js";
-import { waitingPartOf } from "./ride/settings.js";
+import { fareWithWaiting, waitingPartOf } from "./ride/settings.js";
 import { zoneAt } from "../config/zoneLookup.js";
 import { notify } from "../notifications/service.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
@@ -311,14 +311,43 @@ export async function quoteRouteChange(trx: Trx, routed: RoutedQuote | null, rid
   };
 }
 
+/**
+ * Fable money check 2026-12-29 fault 4 (contract.json#onTrip.routeChange.acceptAfterFareMoved): has the fare moved since
+ * this change was priced? "none"; "waiting" = only by the paid waiting put on the fare at boarding (or set again by an
+ * admin): the change is applied and the same waiting is charged on the new route; "other" = by anything else (an admin
+ * adjust, another price): the change is not applied (it ends as run out) and the rider asks for a new price.
+ */
+async function fareMovedSince(trx: Trx, trip: TripRow, change: RouteChange, now: Date): Promise<"none" | "waiting" | "other"> {
+  const quote = await trx.selectFrom("route_quotes").select(["total_minor", "difference_minor"]).where("route_quote_id", "=", change.routeQuoteId).executeTakeFirst();
+  if (!quote) return "other";
+  const fareThen = Number(quote.total_minor) - Number(quote.difference_minor);
+  const fareNow = Number(trip.fare_minor);
+  if (fareThen === fareNow) return "none";
+  const hasWaiting = ((trip.fare_lines as FareLine[] | null) ?? []).some((l) => l.code === "waiting");
+  const charged = Number((trip.waiting as { chargedSeconds?: number } | null)?.chargedSeconds ?? 0);
+  if (!hasWaiting || charged <= 0) return "other";
+  // The same trip priced without its waiting (its app fee share and rounding go with it) is the fare the change was priced on.
+  return (await fareWithWaiting(trx, trip, 0, now)).total.amountMinor === fareThen ? "waiting" : "other";
+}
+
 /** The accepted change on the trip: route, fare, lines, the driver's earnings, the route the ride check measures. */
-async function applyChange(trx: Trx, trip: TripRow, change: RouteChange, answeredBy: RouteChange["answeredBy"], now: Date): Promise<TripRow> {
+async function applyChange(trx: Trx, trip: TripRow, change: RouteChange, answeredBy: RouteChange["answeredBy"], now: Date, keepWaiting = false): Promise<TripRow> {
   const quote = await trx.selectFrom("route_quotes").selectAll().where("route_quote_id", "=", change.routeQuoteId).executeTakeFirstOrThrow();
-  const total = Number(quote.total_minor);
-  const earnings = Number(quote.driver_earnings_minor);
+  let total = Number(quote.total_minor);
+  let earnings = Number(quote.driver_earnings_minor);
+  let priced = quote.fare_lines as FareLine[];
   const extras = { ...((trip.price_extras as Record<string, unknown> | null) ?? {}) };
   if (quote.leaves_fixed_price) delete extras["fixedRouteId"];
-  const commission = commissionAfter(trip, total, quote.fare_lines, earnings);
+  // Fault 4: the waiting charged at boarding is charged again on the new route, exactly as at a boarding after the change.
+  if (keepWaiting) {
+    const chargedSeconds = Number((trip.waiting as { chargedSeconds?: number } | null)?.chargedSeconds ?? 0);
+    const moved = { ...trip, dropoff: quote.dropoff, stops: quote.stops, distance_meters: quote.distance_meters, duration_seconds: quote.duration_seconds, price_extras: extras, route_delta_minor: String(Number(trip.route_delta_minor ?? 0) + Number(quote.difference_minor)) } as unknown as TripRow;
+    const fare = await fareWithWaiting(trx, moved, chargedSeconds, now);
+    total = fare.total.amountMinor;
+    earnings = fare.driverEarnings.amountMinor;
+    priced = fare.fareLines;
+  }
+  const commission = commissionAfter(trip, total, priced, earnings);
   return touchTrip(trx, trip, {
     ...(quote.leaves_fixed_price ? { price_extras: JSON.stringify(extras) } : {}),
     dropoff: JSON.stringify(quote.dropoff),
@@ -327,7 +356,7 @@ async function applyChange(trx: Trx, trip: TripRow, change: RouteChange, answere
     // Deep fix 2026-11-02 (g7-g9 H1): an early end after this change is capped by the new price, not the old booked one.
     route_delta_minor: Number(trip.route_delta_minor ?? 0) + Number(quote.difference_minor),
     // The discount as it is now: she may have boarded since the price (before boarding touchTrip holds it, keepTripDiscount).
-    fare_lines: JSON.stringify(await routeChangeLines(trx, trip, quote.fare_lines as FareLine[], commission)),
+    fare_lines: JSON.stringify(await routeChangeLines(trx, trip, priced, commission)),
     driver_earnings_minor: earnings,
     commission_minor: commission,
     distance_meters: quote.distance_meters,
@@ -474,7 +503,15 @@ export async function answerRouteChange(trx: Trx, who: { actor: "driver" | "ride
     await releaseRise(trx, { tripId, toMinor: moveraDiscountOf(trip.fare_lines), now });
     return touchTrip(trx, trip, { route_change: JSON.stringify({ ...change, status: "expired", answeredAt: now.toISOString(), answeredBy: "driver" }) }, now);
   }
-  if (verb === "accept") return applyChange(trx, trip, change, "driver", now);
+  if (verb === "accept") {
+    const moved = await fareMovedSince(trx, trip, change, now);
+    if (moved === "other") {
+      await releaseExtraHold(trx, tripId, change.changeId);
+      await releaseRise(trx, { tripId, toMinor: moveraDiscountOf(trip.fare_lines), now });
+      return touchTrip(trx, trip, { route_change: JSON.stringify({ ...change, status: "expired", answeredAt: now.toISOString(), answeredBy: "driver" }) }, now);
+    }
+    return applyChange(trx, trip, change, "driver", now, moved === "waiting");
+  }
   const status = verb === "refuse" ? "refused" : "withdrawn";
   await releaseExtraHold(trx, tripId, change.changeId);
   await releaseRise(trx, { tripId, toMinor: moveraDiscountOf(trip.fare_lines), now });
