@@ -191,6 +191,141 @@ describe("Stripe could not give it back: she gets it another way", () => {
     expect((await sim.db.selectFrom("card_alerts").select("solved_at").where("trip_id", "=", id).executeTakeFirstOrThrow()).solved_at).not.toBeNull();
   });
 
+  // v0.18.254 (cardRefundFailedAdmin.givenBack, row L-REFUND-GIVEN-BY-HAND; leading Q42).
+  const givenBack = (failureId: string, body: Json = { note: "paid by Swish" }) => owner.post(`/admin/refunds/card-failed/${encodeURIComponent(failureId)}/given-back`, body);
+  const setMax = async (maxMinor: number | null) => {
+    await sim.db.deleteFrom("admin_approval_settings").execute();
+    if (maxMinor !== null) await sim.db.insertInto("admin_approval_settings").values({ id: 1, on_switch: true, max_minor: JSON.stringify({ SEK: maxMinor }), updated_at: sim.clock.now }).execute();
+  };
+  it("given back outside Movera: the admin says so; she is told given_back, never sent to the card, the row and its alert go, audited; a second press is 409 settled", async () => {
+    const id = await refusedRequest("charge_already_refunded");
+    const [item] = await failedList(id);
+    const res = await givenBack(item!["failureId"] as string);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toEqual({ failureId: item!["failureId"], tripId: id, amount: sek(8_000), givenBackAt: sim.clock.now.toISOString() });
+    // v0.18.293: the money did not go to her card through Movera, so nobody is told that it did.
+    expect((await mine(id)).map((r) => [r["amount"], r["cardRefund"]])).toEqual([[sek(8_000), { state: "given_back", givenBackAt: sim.clock.now.toISOString() }]]);
+    const seen = (await owner.get(`/admin/refunds?tripId=${id}`)).body["items"] as Json[];
+    expect(seen[0]!["cardRefund"], "the admin reads the same").toEqual({ state: "given_back", givenBackAt: sim.clock.now.toISOString() });
+    expect(await failedList(id)).toEqual([]);
+    expect((await sim.db.selectFrom("card_alerts").select("solved_at").where("trip_id", "=", id).executeTakeFirstOrThrow()).solved_at).not.toBeNull();
+    const audits = await sim.db.selectFrom("admin_audit").select(["action", "detail"]).where("target_id", "=", id).where("action", "=", "refund.given_back").execute();
+    expect(audits).toHaveLength(1);
+    expect(audits[0]!.detail).toMatchObject({ note: "paid by Swish" });
+    for (let i = 0; i < 3; i++) await sweep();
+    expect(fake.refunds, "never sent to the card again").toEqual([]);
+    const again = await givenBack(item!["failureId"] as string);
+    expect([again.status, again.body["reason"]]).toEqual([409, "card_refund_failure_settled"]);
+    expect([(await givenBack("no_such_failure")).status, (await givenBack("no_such_failure")).body["reason"]]).toEqual([404, "card_refund_failure_not_found"]);
+  });
+  it("v0.18.293: one of two card payments was given back by hand: a row of its own says given_back, the other stays sent; the sum stays", async () => {
+    const id = await cardRide(20_000);
+    await sim.db.insertInto("card_ops").values({ op_key: `ride_extra:${id}:5000`, kind: "charge", ref_id: id, status: "done", stripe_id: `pi_extra_${id}`, result: null, payload: JSON.stringify({ amountMinor: 5_000 }), created_at: new Date(sim.clock.now.getTime() + 1_000), done_at: sim.clock.now }).execute();
+    await sim.db.updateTable("trips").set({ fare_minor: 25_000 }).where("trip_id", "=", id).execute();
+    const real = fake.api.refund.bind(fake.api);
+    fake.api.refund = async (i) => { if (i.amountMinor === 5_000) throw new StripeRefused("charge_already_refunded"); return real(i); };
+    try {
+      await refund(id, 25_000);
+      await sendQueuedRefunds(sim.db, fake.api, sim.clock.now);
+    } finally {
+      fake.api.refund = real;
+    }
+    const [item] = await failedList(id);
+    expect(item).toMatchObject({ amount: sek(5_000) });
+    expect((await givenBack(item!["failureId"] as string)).status).toBe(200);
+    const rows = (await mine(id)).map((r) => [r["amount"]["amountMinor"], r["destination"], r["cardRefund"]?.["state"]]).sort();
+    expect(rows).toEqual([[20_000, "card", "sent"], [5_000, "card", "given_back"]].sort());
+    expect(Number((await sim.db.selectFrom("trips").select("refunded_minor").where("trip_id", "=", id).executeTakeFirstOrThrow()).refunded_minor)).toBe(25_000);
+  });
+  // Row L-GIVEN-BACK-TWICE: money given back by hand and then by the card as well is never silent.
+  const paidTwice = async (id: string) => (await sim.db.selectFrom("card_alerts").select("alert_key").where("trip_id", "=", id).where("alert_key", "like", "refund_paid_twice:%").execute()).length;
+  async function chargeRefunded(id: string, refundedMinor: number) {
+    const r = await sim.db.selectFrom("trips").select(["payment_intent_id"]).where("trip_id", "=", id).executeTakeFirstOrThrow();
+    const { raw, header } = fake.signed({ id: `evt_cr_${++n}`, type: "charge.refunded", data: { object: { id: `ch_${id}`, object: "charge", payment_intent: r.payment_intent_id, amount: 20_000, amount_captured: 20_000, captured: true, amount_refunded: refundedMinor, currency: "sek" } } }, sim.clock.now);
+    const res = await sim.app.inject({ method: "POST", url: "/api/v1/webhooks/stripe", headers: { "stripe-signature": header, "content-type": "application/json" }, payload: raw });
+    expect(res.statusCode, res.body).toBe(200);
+  }
+  it("L-GIVEN-BACK-TWICE: given back, then Stripe says the card refund succeeded after all: alarm refund_paid_twice, once", async () => {
+    const id = await refusedRequest("charge_already_refunded");
+    const [item] = await failedList(id);
+    expect((await givenBack(item!["failureId"] as string)).status).toBe(200);
+    await stripeSays(id, "charge.refund.updated", "succeeded");
+    await stripeSays(id, "charge.refund.updated", "succeeded");
+    expect(await paidTwice(id)).toBe(1);
+    expect((await mine(id)).map((r) => r["cardRefund"]?.["state"]), "a person looks at it; the app says nothing new").toEqual(["given_back"]);
+  });
+  it("L-GIVEN-BACK-TWICE: given back, then the same amount refunded by hand in Stripe's dashboard: alarm refund_paid_twice", async () => {
+    const id = await refusedRequest("charge_already_refunded");
+    const [item] = await failedList(id);
+    expect((await givenBack(item!["failureId"] as string)).status).toBe(200);
+    await chargeRefunded(id, 8_000);
+    expect(await paidTwice(id)).toBe(1);
+  });
+  it("L-GIVEN-BACK-TWICE (L's note): two refunds given back on one trip, then both refunded by hand in Stripe too: one alarm EACH", async () => {
+    const id = await cardRide(20_000);
+    const real = fake.api.refund;
+    fake.api.refund = async () => { throw new StripeRefused("charge_already_refunded"); };
+    try {
+      await refund(id, 8_000);
+      await sendQueuedRefunds(sim.db, fake.api, sim.clock.now);
+      await refund(id, 5_000);
+      await sendQueuedRefunds(sim.db, fake.api, sim.clock.now);
+    } finally {
+      fake.api.refund = real;
+    }
+    await sweep();
+    const items = await failedList(id);
+    expect(items.length, JSON.stringify(items)).toBe(2);
+    for (const item of items) expect((await givenBack(item["failureId"] as string)).status).toBe(200);
+    await chargeRefunded(id, 13_000);
+    const alarms = await sim.db.selectFrom("card_alerts").select(["alert_key", "detail"]).where("trip_id", "=", id).where("alert_key", "like", "refund_paid_twice:%").execute();
+    expect(alarms.length, JSON.stringify(alarms)).toBe(2);
+    expect(alarms.map((a) => a.detail).join(" ")).toMatch(/80,00[\s\S]*50,00|50,00[\s\S]*80,00/);
+  });
+  it("L-GIVEN-BACK-TWICE: refunded in Stripe's dashboard first (that IS the money given back), then marked: no paid-twice alarm", async () => {
+    const id = await refusedRequest("charge_already_refunded");
+    await chargeRefunded(id, 8_000);
+    const [item] = await failedList(id);
+    expect((await givenBack(item!["failureId"] as string)).status).toBe(200);
+    await chargeRefunded(id, 8_000); // Stripe sends the same charge again
+    expect(await paidTwice(id)).toBe(0);
+  });
+  it("L-GIVEN-BACK-TWICE: the audit line carries the amount and the currency", async () => {
+    const id = await refusedRequest("charge_already_refunded");
+    const [item] = await failedList(id);
+    expect((await givenBack(item!["failureId"] as string)).status).toBe(200);
+    const line = await sim.db.selectFrom("admin_audit").select("detail").where("target_id", "=", id).where("action", "=", "refund.given_back").executeTakeFirstOrThrow();
+    expect(line.detail).toMatchObject({ amountMinor: 8_000, currency: "SEK", note: "paid by Swish" });
+  });
+
+  it("given back after the admin let her choose: 409 settled, nothing changes", async () => {
+    const id = await refusedRequest("charge_disputed");
+    const [item] = await failedList(id);
+    expect((await owner.post(`/admin/refunds/card-failed/${encodeURIComponent(item!["failureId"])}/let-rider-choose`, { reason: "looked in Stripe" })).status).toBe(200);
+    const res = await givenBack(item!["failureId"] as string);
+    expect([res.status, res.body["reason"]]).toEqual([409, "card_refund_failure_settled"]);
+    expect(await mine(id)).toMatchObject([{ destination: null, cardRefund: { state: "failed" } }]);
+  });
+  it("counted once as money out (Q42): 80 kr under a 100 kr maximum runs at once (not 160); over the maximum it waits", async () => {
+    try {
+      await setMax(10_000);
+      const id = await refusedRequest("charge_already_refunded");
+      const [item] = await failedList(id);
+      const res = await givenBack(item!["failureId"] as string);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(await sim.db.selectFrom("approvals").select("approval_id").where("action", "=", "refund.given_back").execute()).toEqual([]);
+      const id2 = await refusedRequest("charge_already_refunded");
+      const [item2] = await failedList(id2);
+      await setMax(5_000); // after her refund was made: the given-back alone is over the maximum
+      const over = await givenBack(item2!["failureId"] as string);
+      expect(over.status, JSON.stringify(over.body)).not.toBe(200);
+      expect(await failedList(id2), "nothing changed while it waits").toHaveLength(1);
+      expect(await mine(id2)).toMatchObject([{ cardRefund: { state: "on_its_way" } }]);
+    } finally {
+      await setMax(null);
+    }
+  });
+
   it("refused because it was already given back outside the server: never hers to choose by itself", async () => {
     const id = await refusedRequest("charge_already_refunded");
     for (let i = 0; i < 3; i++) await sweep();
@@ -347,6 +482,21 @@ describe("card refunds that failed before this: a list, one button per row", () 
     expect((await list()).some((x) => x["failureId"] === o.failureId)).toBe(false);
     expect((await sim.db.selectFrom("admin_audit").select("action").where("target_id", "=", o.id).where("action", "=", "refund.let_rider_choose").execute())).toHaveLength(1);
     expect([(await press(o.failureId)).status, (await mine(o.id)).length]).toEqual([404, 1]);
+  });
+  it("v0.18.293: an old failure given back by hand, a part of a bigger old row: only that part is told, given_back", async () => {
+    const o = await old();
+    await sim.db.updateTable("refunds").set({ amount_minor: 10_000 }).where("trip_id", "=", o.id).execute();
+    const res = await owner.post(`/admin/refunds/card-failed/${encodeURIComponent(o.failureId)}/given-back`, { note: "paid by Swish" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const rows = (await mine(o.id)).sort((a, b) => a["amount"]["amountMinor"] - b["amount"]["amountMinor"]);
+    expect(rows.map((r) => [r["amount"]["amountMinor"], r["cardRefund"]?.["state"]])).toEqual([[2_000, undefined], [8_000, "given_back"]]);
+  });
+  it("given back, but Stripe says the card has it after all: 409 card_refund_sent, nothing changes", async () => {
+    const o = await old();
+    fake.refundStatuses.set(o.stripeId, "succeeded");
+    const res = await owner.post(`/admin/refunds/card-failed/${encodeURIComponent(o.failureId)}/given-back`, { note: "paid by Swish" });
+    expect([res.status, res.body["reason"]]).toEqual([409, "card_refund_sent"]);
+    expect(await sim.db.selectFrom("admin_audit").select("action").where("target_id", "=", o.id).where("action", "=", "refund.given_back").execute()).toEqual([]);
   });
   it("Stripe says the card has it: refused, nothing changes", async () => {
     const o = await old();
