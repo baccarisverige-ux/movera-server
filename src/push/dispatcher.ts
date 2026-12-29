@@ -1,6 +1,7 @@
 import { createHash, createHmac } from "node:crypto";
 import { sql } from "kysely";
 import type { Db } from "../db/db.js";
+import { OFFER_PUSH } from "../dispatch/offerPush.js";
 import { riderPushAlwaysSent } from "../notifications/tripPush.js";
 import { scrubText } from "../telemetry/scrub.js";
 import type { PushSender, SendResult } from "./fcm.js";
@@ -13,7 +14,15 @@ import { pushBody } from "./size.js";
  * and sends outside any transaction. A rolled-back notice is never seen. A periodic sweep catches a kick that came
  * before the commit. One retry per device; tokens FCM calls dead are removed. Notices older than MAX_AGE_MS (push was
  * off, the server was down) are marked and not sent.
+ *
+ * Fable FABLE-OFFERS-SCALE-BACKUP-2026-12-29 MEDIUM 3: new-offer pushes (bell false, kind OFFER_PUSH.kind) have their
+ * own lane. Each lane claims and sends on its own, so a slow push or a long line of ordinary notices never holds back an
+ * offer push (an Exclusive offer lives 15 s); every call to Google also has a time limit (fcm.ts).
  */
+
+/** The two lanes: new-offer pushes, and everything else. */
+type Lane = "offer" | "other";
+const LANES: readonly Lane[] = ["offer", "other"];
 
 /**
  * A short one-way hash of a driver/rider id for logs (follow-up 2026-11-26). With [key] (PUSH_LOG_HASH_KEY, review of
@@ -63,8 +72,7 @@ export class PushDispatcher {
   private readonly sleep: (ms: number) => Promise<void>;
   private timers = new Set<NodeJS.Timeout>();
   private interval: NodeJS.Timeout | undefined;
-  private running: Promise<number> | undefined;
-  private again = false;
+  private lanes: Record<Lane, { running: Promise<number> | undefined; again: boolean }> = { offer: { running: undefined, again: false }, other: { running: undefined, again: false } };
   private stopped = false;
 
   constructor(
@@ -88,7 +96,7 @@ export class PushDispatcher {
     if (this.interval) clearInterval(this.interval);
     for (const t of this.timers) clearTimeout(t);
     this.timers.clear();
-    await this.running?.catch(() => 0);
+    await Promise.all(LANES.map((lane) => this.lanes[lane].running?.catch(() => 0)));
   }
 
   /** Called by notify(): never waits, never throws. */
@@ -112,33 +120,41 @@ export class PushDispatcher {
     }
   }
 
-  /** Sends what is waiting; returns how many notices were taken. One sweep at a time per instance. */
+  /** Sends what is waiting in both lanes; returns how many notices were taken. One sweep at a time per lane and instance. */
   async sweep(): Promise<number> {
-    if (this.running) {
-      this.again = true;
-      return this.running;
-    }
-    this.running = (async () => {
-      let total = 0;
-      do {
-        this.again = false;
-        let n: number;
-        do {
-          n = await this.sweepOnce();
-          total += n;
-        } while (n > 0 && !this.stopped);
-      } while (this.again && !this.stopped);
-      return total;
-    })().finally(() => (this.running = undefined));
-    return this.running;
+    const counts = await Promise.all(LANES.map((lane) => this.sweepLane(lane)));
+    return counts.reduce((a, b) => a + b, 0);
   }
 
-  private async sweepOnce(): Promise<number> {
+  private sweepLane(lane: Lane): Promise<number> {
+    const state = this.lanes[lane];
+    if (state.running) {
+      state.again = true;
+      return state.running;
+    }
+    state.running = (async () => {
+      let total = 0;
+      do {
+        state.again = false;
+        let n: number;
+        do {
+          n = await this.sweepOnce(lane);
+          total += n;
+        } while (n > 0 && !this.stopped);
+      } while (state.again && !this.stopped);
+      return total;
+    })().finally(() => (state.running = undefined));
+    return state.running;
+  }
+
+  private async sweepOnce(lane: Lane): Promise<number> {
     const now = this.clock();
+    const isOffer = sql`(kind = ${OFFER_PUSH.kind} AND bell IS FALSE)`;
+    const inLane = lane === "offer" ? sql`${isOffer} IS TRUE` : sql`${isOffer} IS NOT TRUE`;
     const rows = await sql<PushRow>`
       UPDATE notifications SET pushed_at = ${now}
       WHERE notification_id IN (
-        SELECT notification_id FROM notifications WHERE pushed_at IS NULL ORDER BY created_at LIMIT ${this.options.batch ?? 50} FOR UPDATE SKIP LOCKED
+        SELECT notification_id FROM notifications WHERE pushed_at IS NULL AND ${inLane} ORDER BY created_at LIMIT ${this.options.batch ?? 50} FOR UPDATE SKIP LOCKED
       )
       RETURNING notification_id, audience, subject_id, kind, title, body, deep_link, created_at, bell, push_until, data, notice_group, important`.execute(this.db);
     const maxAge = this.options.maxAgeMs ?? 60 * 60 * 1000;
