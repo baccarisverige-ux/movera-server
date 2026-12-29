@@ -52,3 +52,41 @@ describe("0251 on a database where 0250 and then 0245 have run", () => {
     expect(await migrate(database.pool)).toEqual([]);
   });
 });
+
+/**
+ * Orbit repair 2026-12-29 (Rules plan/reports/ORBIT-FABLE-CHECK-2026-12-29.md B3; RELEASE-LIST-2.md:536 asked for the
+ * 0254 case): on today's live database 0253, 0254 and 0255 have ALREADY run when 0251 arrives. The runner takes every
+ * file not yet applied in name order (src/db/migrate.ts), so the next start applies 0251 alone, after them, once; it
+ * only adds. The step has no transaction (CREATE INDEX CONCURRENTLY, VALIDATE CONSTRAINT): the release check "database
+ * steps ran" must name 0251.
+ */
+describe("0251 on a database where 0253, 0254 and 0255 have already run (today's live order)", () => {
+  let live: TestDatabase;
+  let liveDir: string;
+  beforeAll(async () => {
+    live = await freshDatabase({ migrated: false });
+    liveDir = upTo("movera-live-", (step) => step !== NEW);
+  });
+  afterAll(async () => {
+    rmSync(liveDir, { recursive: true, force: true });
+    await live.drop();
+  });
+  it("applies 0251 alone, once; old conversations stay a person's and everything of the AI is off", async () => {
+    const lq = async (sql: string) => (await live.pool.query(sql)).rows;
+    const before = await migrate(live.pool, liveDir);
+    expect(before).not.toContain(NEW);
+    expect(before.slice(-3)).toEqual(["0253_bank_reviews.sql", "0254_app_language.sql", "0255_turn_line.sql"]);
+    await lq("INSERT INTO riders (rider_id, phone) VALUES ('rdr_live', '+46701740602')");
+    await lq("INSERT INTO support_tickets (ticket_id, opened_by, rider_id, category, subject, status, created_at, updated_at, last_message_at) VALUES ('tkt_live', 'rider', 'rdr_live', 'help', 'Hello', 'open', now(), now(), now())");
+    const ticket = async () => (await lq("SELECT * FROM support_tickets WHERE ticket_id = 'tkt_live'"))[0];
+    const old = await ticket();
+
+    expect(await migrate(live.pool)).toEqual([NEW]);
+    expect(await ticket()).toEqual({ ...old, ai_state: null, ai_since: null, ai_danger: false, handed_at: null, handed_reason: null });
+    expect(await lq("SELECT (SELECT count(*)::int FROM support_ai_settings) AS settings, (SELECT count(*)::int FROM support_ai_testers) AS testers, (SELECT count(*)::int FROM support_ai_calls) AS calls")).toEqual([{ settings: 0, testers: 0, calls: 0 }]);
+    expect(await lq("SELECT i.indisvalid AS valid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = 'support_tickets_ai_has'")).toEqual([{ valid: true }]);
+    // What 0254 and 0255 added is still there after 0251.
+    expect((await lq("SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'trips' AND column_name = 'turn_line'"))[0]).toEqual({ n: 1 });
+    expect(await migrate(live.pool)).toEqual([]);
+  });
+});
