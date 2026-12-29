@@ -554,7 +554,9 @@ describe("J8 round 2: Driver paid Movera settles the carried rest first (must-fi
     expect((await database.db.selectFrom("payouts").select("status").where("payout_id", "=", "pyt_leak_part").executeTakeFirstOrThrow()).status).toBe("pending");
     expect((await nextPayoutLines()).map((l) => l.code)).not.toContain("paid_to_movera");
     const { owedByDriver } = await import("../../src/drivers/owes.js");
-    expect((await owedByDriver(database.db, [drivers.A.id], "SEK")).get(drivers.A.id)).toBe(4_000);
+    // v0.18.343 round 2 (debtModel.driverOwesNetting.owed, owner 2026-12-29 "Yes, add them"): the open +10 kr payout
+    // just made is set against the 40 kr: 30 kr owed.
+    expect((await owedByDriver(database.db, [drivers.A.id], "SEK")).get(drivers.A.id)).toBe(3_000);
   });
 });
 

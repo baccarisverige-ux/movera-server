@@ -4,10 +4,10 @@ import type { Executor, Trx } from "../db/db.js";
 import { liveDocument, standardKey } from "../config/service.js";
 import { scheduleTimer } from "../jobs/timers.js";
 import { WITHDRAW_CASH } from "../dispatch/runtime/shared.js";
-import { PAID_AFTER_PAYOUT } from "./paidAfterPayout.js";
+import { OPEN_PLUS_OWN, PAID_AFTER_PAYOUT } from "./paidAfterPayout.js";
 
 // Kept exported from here so every old import still works (it lives in a leaf file: L-ADMIN-CLI-CYCLE).
-export { PAID_AFTER_PAYOUT };
+export { OPEN_PLUS_OWN, PAID_AFTER_PAYOUT };
 
 /**
  * S5 J8, contract v0.18.84 `debtModel.driverOwes` (owner Q-S5-1 "Both" 2026-11-12; 2026-11-13 14:22 "150 DT … admin can
@@ -75,10 +75,34 @@ export async function netByDriver(ex: Executor, driverIds: readonly string[], cu
     .where("p.status", "in", ["pending", "pending_approval"])
     .groupBy("p.driver_id")
     .execute();
+  // Owner 2026-12-29 (fault 6 "Yes, add them", contract.json#debtModel.driverOwes.netting): his open payouts above 0
+  // (his own, not a company's) are set against what he owes, never above it: owed = minus payouts less open plus payouts.
+  const plus = await openPlusByDriver(ex, ids, currency);
   for (const id of ids) out.set(id, 0);
   for (const r of unpaid) out.set(r.driver_id, (out.get(r.driver_id) ?? 0) + Number(r.sum));
   for (const r of carried) out.set(r.driver_id, (out.get(r.driver_id) ?? 0) + Number(r.sum));
+  for (const [id, open] of plus) {
+    const s = out.get(id) ?? 0;
+    if (s < 0) out.set(id, s + Math.min(open, -s));
+  }
   return out;
+}
+
+/** The sum of each driver's open payouts above 0 that are his own money (OPEN_PLUS_OWN), in `currency`. */
+export async function openPlusByDriver(ex: Executor, driverIds: readonly string[], currency: string): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  if (driverIds.length === 0) return out;
+  const rows = await ex.selectFrom("payouts as p").select(["p.driver_id", sql<string>`coalesce(sum(p.amount_minor), 0)`.as("sum")])
+    .where("p.driver_id", "in", [...new Set(driverIds)]).where("p.currency", "=", currency).where(OPEN_PLUS_OWN).groupBy("p.driver_id").execute();
+  for (const r of rows) out.set(r.driver_id, Number(r.sum));
+  return out;
+}
+
+/** What he still owes on his open payouts below 0 in `currency`, less what he paid on them since (0 when nothing). */
+export async function minusPayoutsOwed(ex: Executor, driverId: string, currency: string): Promise<number> {
+  const row = await ex.selectFrom("payouts as p").select(sql<string>`coalesce(sum(p.amount_minor + ${PAID_AFTER_PAYOUT}), 0)`.as("sum"))
+    .where("p.driver_id", "=", driverId).where("p.currency", "=", currency).where("p.amount_minor", "<", "0").where("p.status", "in", ["pending", "pending_approval"]).executeTakeFirst();
+  return Math.max(0, -Number(row?.sum ?? 0));
 }
 
 /** What each driver owes Movera in `currency` (0 when nothing): max(0, −S) of netByDriver. */

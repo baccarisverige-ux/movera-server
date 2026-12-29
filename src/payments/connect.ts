@@ -176,8 +176,9 @@ async function planOf(ex: Executor, p: PlanInput, now: Date, nettedBefore = 0): 
   const before = await ex.selectFrom("card_ops").select(["payload", "status"]).where("op_key", "=", `card_payout:${p.payoutId}`).executeTakeFirst();
   if (before?.payload) return { plan: before.payload as TransferPlan, stored: true, sent: before.status === "done" };
   const { gross } = p;
-  // Fable 2026-12-14 (4): the payout already has this period's cash taken off; only OLDER owes (negative payouts of
-  // earlier periods still pending) are taken from it, recorded as "Driver paid Movera". Never the current period twice.
+  // Fable 2026-12-14 (4): the payout already has this period's cash taken off; the owes of OTHER payouts (negative
+  // payouts still pending) are taken from it, recorded as "Driver paid Movera". Never the current period twice.
+  // Owner 2026-12-29 (fault 6, contract.json#debtModel.driverOwes.netting): every open payout below 0, later ones too.
   const netted = Math.min(Math.max(0, (await olderOwes(ex, p.driverId, p.currency, p.periodStart)) - nettedBefore), gross);
   const items = await itemsOf(ex, p.payoutId, gross - netted, now);
   const heldOut = items.filter((i) => i.held).reduce((sum, i) => sum + i.amountMinor, 0);
@@ -348,8 +349,11 @@ export async function releaseHeldShares(db: Db, card: StripeCardApi, now: Date, 
   return released;
 }
 
-/** What he still owes from periods before `before`: his pending negative payouts less what he paid on them since. */
-export async function olderOwes(ex: Executor, driverId: string, currency: string, before: Date): Promise<number> {
+/**
+ * What he still owes on his pending negative payouts, less what he paid on them since. Owner 2026-12-29 (fault 6,
+ * debtModel.driverOwes.netting): every one, also of a period after `before` (kept for the callers; no longer a filter).
+ */
+export async function olderOwes(ex: Executor, driverId: string, currency: string, _before?: Date): Promise<number> {
   const row = await ex
     .selectFrom("payouts as p")
     .select(sql<string>`coalesce(sum(p.amount_minor + ${PAID_AFTER_PAYOUT}), 0)`.as("sum"))
@@ -357,7 +361,6 @@ export async function olderOwes(ex: Executor, driverId: string, currency: string
     .where("p.currency", "=", currency)
     .where("p.amount_minor", "<", "0")
     .where("p.status", "in", ["pending", "pending_approval"])
-    .where("p.period_start", "<", before)
     .executeTakeFirst();
   return Math.max(0, -Number(row?.sum ?? 0));
 }

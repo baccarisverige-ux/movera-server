@@ -1,5 +1,7 @@
 import { sql } from "kysely";
 import "../payments/cardSchema.js";
+import { minusPayoutsOwed, owedByDriver } from "../drivers/owes.js";
+import { recordPaidToMovera } from "./driversOwing.js";
 import { CARD_JOB_LOCK, solveRefusedAlert } from "../payments/cardOps.js";
 import type { Principal } from "../auth/guard.js";
 import { adminCoversZone } from "../auth/guard.js";
@@ -114,6 +116,8 @@ type PayoutRow = {
   /** L-COMPANY-PAY release 1 (0230): whose money a split payout is (null = the driver's own); not in the API yet. */
   payee_fleet_id?: string | null;
   payee_split?: boolean;
+  /** 0.18.343 (0257, debtModel.driverOwes.netting): the part settled against what he owed when paid by hand. */
+  settled_debt_minor?: string | number | null;
   first_name?: string | null;
   last_name?: string | null;
 };
@@ -148,6 +152,8 @@ export function payoutView(row: PayoutRow, viewer: "admin" | "driver", summary?:
           ...(row.first_name ? { driverName: [row.first_name, row.last_name].filter(Boolean).join(" ") } : {}),
           ...(row.zone_id ? { zoneId: row.zone_id } : {}),
           ...(row.paid_by ? { paidBy: row.paid_by } : {}),
+          // 0.18.343 (debtModel.driverOwes.netting): of which settled against what he owed (paid by hand).
+          ...(Number(row.settled_debt_minor ?? 0) > 0 ? { settledAgainstDebt: money(row.settled_debt_minor!) } : {}),
           ...(row.note ? { note: row.note } : {}),
         }
       : {}),
@@ -492,7 +498,7 @@ export async function closePeriodsBatch(trx: Trx, now: Date, options: { after?: 
 /** Kept name for the jobs (v0.9.0): the schedule now comes from the country (closePeriods). */
 export const closeWeeks = closePeriods;
 
-const SELECT_PAYOUT = ["payouts.payout_id", "payouts.driver_id", "payouts.zone_id", "payouts.currency", "payouts.amount_minor", "payouts.lines", "payouts.trip_count", "payouts.source", "payouts.status", "payouts.period_start", "payouts.period_end", "payouts.note", "payouts.created_at", "payouts.paid_at", "payouts.paid_by", "payouts.paid_summary", "payouts.payee_fleet_id", "payouts.payee_split", "drivers.first_name", "drivers.last_name"] as const;
+const SELECT_PAYOUT = ["payouts.payout_id", "payouts.driver_id", "payouts.zone_id", "payouts.currency", "payouts.amount_minor", "payouts.lines", "payouts.trip_count", "payouts.source", "payouts.status", "payouts.period_start", "payouts.period_end", "payouts.note", "payouts.created_at", "payouts.paid_at", "payouts.paid_by", "payouts.paid_summary", "payouts.payee_fleet_id", "payouts.payee_split", "payouts.settled_debt_minor", "drivers.first_name", "drivers.last_name"] as const;
 
 /** The payouts this admin may read (his zones; a Super admin all): the list and one payout by its id. */
 function payoutsFor(ex: Executor, who: Principal) {
@@ -687,13 +693,27 @@ export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string,
   const closedTransfer = await closeRefusedTransfer(trx, who, payoutId, body.reason, now, outside !== null || !jobPays);
   const accountPays = !outside && jobPays;
   if (!closedTransfer && (await cardPaysPayout(trx, payoutId, accountPays ? row.driver_id : null))) throw new ApiError("conflict", "This payout is paid by card transfer (Stripe Connect).", { reason: "paid_by_card_transfer" });
-  await trx.updateTable("payouts").set({ status: "paid", paid_at: now, paid_by: who.subjectId, ...(body.note ? { note: body.note } : {}) }).where("payout_id", "=", payoutId).execute();
+  // Owner 2026-12-29 (fault 6 "Yes, add them", contract.json#debtModel.driverOwes.netting): a payout above 0 of his own
+  // money, paid by hand, first settles his open payouts below 0 (the same as the card transfer, connect.ts planOf), in
+  // this transaction, written as "Driver paid Movera" entries linked to them; only the rest is sent.
+  // Payout.settledAgainstDebt says how much.
+  let settled = 0;
+  if (Number(row.amount_minor) > 0 && !outside && !row.payee_fleet_id) {
+    settled = Math.min(Number(row.amount_minor), await minusPayoutsOwed(trx, row.driver_id, row.currency));
+    if (settled > 0) {
+      // The audit's owedAfter (owedBefore − settled) is what he owes after this click: this payout is already set
+      // against his debt in owedByDriver, so the debt it settles does not change that number.
+      const owedBefore = ((await owedByDriver(trx, [row.driver_id], row.currency)).get(row.driver_id) ?? 0) + settled;
+      await recordPaidToMovera(trx, { adminId: who.subjectId, driverId: row.driver_id, zone: row.zone_id, currency: row.currency, amountMinor: settled, owedBefore, reason: `Settled from payout ${payoutId}`, action: "payout.settled_debt" }, now);
+    }
+  }
+  await trx.updateTable("payouts").set({ status: "paid", paid_at: now, paid_by: who.subjectId, ...(settled > 0 ? { settled_debt_minor: settled } : {}), ...(body.note ? { note: body.note } : {}) }).where("payout_id", "=", payoutId).execute();
   // v0.18.95 BQ-M26 (payoutSummary.frozenWhenPaid): the numbers at this moment are the payout's numbers from now on.
   await freezePayoutSummary(trx, row);
-  await audit(trx, { adminId: who.subjectId, action: "payout.paid", targetType: "payout", targetId: payoutId, zoneId: row.zone_id, detail: { ...(body.note ? { note: body.note } : {}), ...(outside ? { paidOutsideToCompany: outside.name ?? "?", fleetId: outside.fleetId } : {}), ...(closedTransfer || outside ? { reason: body.reason } : {}), ...(closedTransfer ? { closedTransfer } : {}), ...(bankHold ? { bankHoldActive: true, bankHoldUntil: bankHold.until.toISOString() } : {}) }, at: now });
+  await audit(trx, { adminId: who.subjectId, action: "payout.paid", targetType: "payout", targetId: payoutId, zoneId: row.zone_id, detail: { ...(body.note ? { note: body.note } : {}), ...(outside ? { paidOutsideToCompany: outside.name ?? "?", fleetId: outside.fleetId } : {}), ...(closedTransfer || outside ? { reason: body.reason } : {}), ...(closedTransfer ? { closedTransfer } : {}), ...(bankHold ? { bankHoldActive: true, bankHoldUntil: bankHold.until.toISOString() } : {}), ...(settled > 0 ? { settledAgainstDebt: { amountMinor: settled, currency: row.currency } } : {}) }, at: now });
   // v0.18.202 step 4c (contract.json#driverNoticeGroups.payoutSent): the driver is told, in this transaction (push after commit).
   // Nothing was sent to a driver whose company was paid: no notice.
-  if (!outside) await payoutSentNotice(trx, row, now);
+  if (!outside) await payoutSentNotice(trx, { ...row, amount_minor: Number(row.amount_minor) - settled }, now);
   return (await payoutViews(trx, [await payoutForAdmin(trx, who, payoutId)], "admin"))[0]!;
 }
 
