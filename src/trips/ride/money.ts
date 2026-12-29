@@ -165,6 +165,8 @@ export async function chargeRiderFee(trx: Trx, trip: TripRow, kind: "cancel" | "
   }
   if (written <= 0) {
     await trx.insertInto("rider_fees").values({ trip_id: trip.trip_id, rider_id: trip.rider_id, kind, currency: fee.currency, amount_minor: fee.amountMinor, status: "waived", created_at: now }).execute();
+    // The trip says so too (its view sends the stored feeStatus; Fable check of 2026-12-29).
+    await trx.updateTable("trips").set({ cancellation: sql`cancellation || '{"feeStatus":"waived"}'::jsonb` }).where("trip_id", "=", trip.trip_id).where("cancellation", "is not", null).execute();
     return;
   }
   await trx.insertInto("rider_fees").values({ trip_id: trip.trip_id, rider_id: trip.rider_id, kind, currency: fee.currency, amount_minor: written, status: "owed", created_at: now }).execute();
