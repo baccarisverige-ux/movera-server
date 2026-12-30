@@ -13,6 +13,8 @@ import { googleUse, readGoogleBudget } from "../maps/googleBudget.js";
 import { serverStripeStatus, type StripeOffReason } from "../payments/stripeKeys.js";
 import { settingsOf as supportSettingsOf } from "../support/desk.js";
 import { SUPPORT_FALLBACK_COUNTRY } from "../support/claims.js";
+import { SAFETY_TOPICS } from "../support/inbox.js";
+import { aiDown, type Down } from "../support/ai/down.js";
 import { AlertSettings, hhmm, levelFor, METRIC_UNITS, render, rulesOf, SWEEP_MS, type Level, type Text } from "./kinds.js";
 
 /**
@@ -340,8 +342,8 @@ async function riderCauses(ctx: Ctx): Promise<Cause[]> {
     if (level) out.push({ key: `rider_cancels:${r.rider_id}`, kind: "rider_cancels", country, zoneId: r.zone_id, level, title: T("{0} cancels {1}% of rides", [name(r.first_name, "Rider"), rate]), detail: T("{0} rides", [Number(r.rides)]), ref: { riderId: r.rider_id } });
   }
   // v0.18.231 (alertDesk kind ticket_open): a person waits for an answer, whether somebody has the ticket or not.
-  const tickets = await sql<{ ticket_id: string; zone_id: string | null; country: string | null; driver_id: string | null; rider: string | null; driver: string | null; held_by: string | null; waiting_since: Date }>`
-    SELECT s.ticket_id, s.zone_id, s.country, s.driver_id, r.first_name AS rider, d.first_name AS driver, a.first_name AS held_by, s.waiting_since
+  const tickets = await sql<{ ticket_id: string; zone_id: string | null; country: string | null; driver_id: string | null; category: string; rider: string | null; driver: string | null; held_by: string | null; waiting_since: Date }>`
+    SELECT s.ticket_id, s.zone_id, s.country, s.driver_id, s.category, r.first_name AS rider, d.first_name AS driver, a.first_name AS held_by, s.waiting_since
       FROM support_tickets s LEFT JOIN riders r ON r.rider_id = s.rider_id LEFT JOIN drivers d ON d.driver_id = s.driver_id
       LEFT JOIN admins a ON a.admin_id = s.assigned_admin_id
      WHERE s.status = 'open' AND s.waiting_since IS NOT NULL`.execute(ctx.ex);
@@ -349,7 +351,7 @@ async function riderCauses(ctx: Ctx): Promise<Cause[]> {
     const country = countryOf(ctx, t.zone_id, t.country ?? SUPPORT_FALLBACK_COUNTRY);
     const k = settingsOf(ctx, country).kind("ticket_open");
     const who = t.driver_id ? name(t.driver, "Driver") : name(t.rider, "Rider");
-    if (k.on) out.push({ key: `ticket_open:${t.ticket_id}`, kind: "ticket_open", country, zoneId: t.zone_id, level: k.level, title: T("Support ticket from {0}", [who]), detail: t.held_by ? T("{0} · {1} · {2}", [zoneName(ctx, t.zone_id), t.ticket_id, t.held_by]) : T("{0} · {1}", [zoneName(ctx, t.zone_id), t.ticket_id]), ref: { ticketId: t.ticket_id }, since: t.waiting_since });
+    if (k.on) out.push({ key: `ticket_open:${t.ticket_id}`, kind: "ticket_open", country, zoneId: t.zone_id, level: k.level, title: T(SAFETY_TOPICS.includes(t.category) ? "Safety ticket from {0}" : "Support ticket from {0}", [who]), detail: t.held_by ? T("{0} · {1} · {2}", [zoneName(ctx, t.zone_id), t.ticket_id, t.held_by]) : T("{0} · {1}", [zoneName(ctx, t.zone_id), t.ticket_id]), ref: { ticketId: t.ticket_id }, since: t.waiting_since });
   }
   return out;
 }
@@ -366,7 +368,7 @@ async function systemCauses(ctx: Ctx): Promise<Cause[]> {
   const parked = await sql<{ kind: string; n: string; refs: string[] }>`
     SELECT kind, count(*) AS n, (array_agg(ref_id ORDER BY ref_id))[1:${sql.lit(PARKED_REFS_SHOWN)}] AS refs
       FROM timers WHERE attempts >= ${MAX_ATTEMPTS} GROUP BY kind ORDER BY kind`.execute(ctx.ex);
-  const late = [...(await laneLateCauses(ctx)), ...(await smsCapCauses(ctx)), ...stripeKeyCauses(ctx), ...(await liveTrafficCauses(ctx)), ...(await googleBudgetCauses(ctx))];
+  const late = [...(await laneLateCauses(ctx)), ...(await smsCapCauses(ctx)), ...stripeKeyCauses(ctx), ...(await liveTrafficCauses(ctx)), ...(await googleBudgetCauses(ctx)), ...(await supportAiCauses(ctx))];
   if (parked.rows.length === 0) return late;
   // No zone: one per country book (Super admins see alerts without a zone).
   const countries = [...new Set([...ctx.zones.values()].map((z) => z.country))];
@@ -492,6 +494,22 @@ function stripeKeyCauses(ctx: Ctx): Cause[] {
     const k = settingsOf(ctx, country).kind("system_health");
     if (!k.on) return [];
     return [{ key: `system_health:stripe_keys:${country}`, kind: "system_health", country, zoneId: null, level: k.level, title: T(title), detail: T("Fix the Stripe keys in the server settings and restart the server"), ref: {} }];
+  });
+}
+
+/** The words wait for the owner. */
+const AI_DOWN: Record<Down, string> = {
+  key: "Reason: the key", credits: "Reason: no credits", slow: "Reason: too slow", error: "Reason: an error", money: "Reason: the money is used up", setting: "Reason: a setting is missing",
+};
+/** 0.18.323 (contract.json#supportDesk.aiFirst.down): solved by itself at the first good answer. */
+async function supportAiCauses(ctx: Ctx): Promise<Cause[]> {
+  const down = await aiDown(ctx.ex, ctx.now);
+  if (down === null) return [];
+  const countries = [...new Set([...ctx.zones.values()].map((z) => z.country))].filter((c) => down.countries === "all" || down.countries.includes(c));
+  return countries.flatMap((country): Cause[] => {
+    const k = settingsOf(ctx, country).kind("system_health");
+    if (!k.on) return [];
+    return [{ key: `system_health:support_ai:${country}`, kind: "system_health", country, zoneId: null, level: k.level, title: T("The support AI does not work: persons answer every chat"), detail: T(AI_DOWN[down.why]), ref: {} }];
   });
 }
 
@@ -717,7 +735,7 @@ async function metricValues(ctx: Ctx): Promise<(metric: string, zoneId: string) 
   const failed = await sql<{ zone_id: string; n: string }>`
     SELECT zone_id, count(*) AS n FROM trips WHERE payment_status = 'failed' AND updated_at >= ${new Date(ctx.now.getTime() - DAY)} GROUP BY zone_id`.execute(ctx.ex);
   const sos = await sql<{ zone_id: string; n: string }>`SELECT zone_id, count(*) AS n FROM incidents WHERE kind = 'sos' AND status = 'open' GROUP BY zone_id`.execute(ctx.ex);
-  const tickets = await sql<{ zone_id: string; n: string }>`SELECT zone_id, count(*) AS n FROM support_tickets WHERE status = 'open' GROUP BY zone_id`.execute(ctx.ex);
+  const tickets = await sql<{ zone_id: string; n: string }>`SELECT zone_id, count(*) AS n FROM support_tickets WHERE status = 'open' AND (ai_danger OR coalesce(ai_state, '') NOT IN ('thinking', 'talking', 'asked', 'offered')) GROUP BY zone_id`.execute(ctx.ex);
   const by = (rows: { zone_id: string; n: string }[]) => new Map(rows.map((r) => [r.zone_id, Number(r.n)]));
   const maps: Record<string, Map<string, number>> = {
     free_drivers: by(free.rows), riders_waiting: by(waiting.rows), failed_payments: by(failed.rows), open_sos: by(sos.rows), open_tickets: by(tickets.rows),

@@ -43,6 +43,52 @@ export interface SupportTicketsTable {
   feedback_stars: ColumnType<number | null, number | null | undefined, number | null>;
   /** v0.18.231 (personUnread): the ticket_messages.n up to which the person has read. */
   person_read_n: ColumnType<string, string | number | undefined, string | number>;
+  /** 0.18.323 (migration 0251, supportDesk.aiFirst): NULL = a person has it from the start, as before. */
+  ai_state: ColumnType<AiState | null, AiState | null | undefined, AiState | null>;
+  /** Since when it is in this state; while `thinking`: since his newest message. */
+  ai_since: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** Danger was seen: staff are called although the AI has it. */
+  ai_danger: Generated<boolean>;
+  handed_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  handed_reason: ColumnType<string | null, string | null | undefined, string | null>;
+}
+export type AiState = "thinking" | "talking" | "asked" | "offered" | "handed" | "solved";
+
+/** 0.18.323 (migration 0251): one call of the AI, booked before it is made. Never any text. */
+export interface SupportAiCallsTable {
+  call_id: string;
+  ticket_id: string;
+  /** ticket_messages.n of the person's message it answers. */
+  message_n: ColumnType<string, string | number, never>;
+  person: "rider" | "driver";
+  person_id: string;
+  country: string | null;
+  model: string;
+  /** The most it can cost until it has ended, then what it cost. */
+  cost_microusd: ColumnType<string, string | number, string | number>;
+  booked_at: Timestamp;
+  started_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  ended_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  result: ColumnType<string | null, string | null | undefined, string | null>;
+  input_tokens: ColumnType<number | null, number | null | undefined, number | null>;
+  output_tokens: ColumnType<number | null, number | null | undefined, number | null>;
+}
+
+/** 0.18.323: who the AI answers also while his country is off. */
+export interface SupportAiTestersTable {
+  person: "rider" | "driver";
+  person_id: string;
+  added_by: string;
+  added_at: Timestamp;
+}
+
+/** 0.18.323: one row, `all`. */
+export interface SupportAiSettingsTable {
+  id: string;
+  rev: Generated<number>;
+  doc: ColumnType<unknown, string, string>;
+  updated_at: Timestamp;
+  updated_by: string | null;
 }
 
 /** v0.18.231 (migration 0216): which silence message a ticket has got (autoMessages.several: never one twice). */

@@ -24,6 +24,8 @@ const listOf = (rows: string[]) => new Set(rows.map((r) => keyOf(r.split(" ")[0]
  * A ride route without a ride id (GET /rider/trips/active, runningRide.active) is never refused: it gives the ride that
  * is going, else 204. With a 403 the rider app would keep an old copy of a ride.
  */
+// 0.18.323 (contract.json#supportDesk.aiFirst.solvedCall): writing to support holds Yes and No under the AI's answer.
+// POST /support/tickets/{ticketId}/solved stands in RULES.open since the contract copy 0.18.345; no longer named here by hand.
 const OPEN = listOf([...RULES.open, ...RULES.runningRide.open.filter((route) => !route.includes("{"))]);
 const RIDE_OPEN = listOf(RULES.runningRide.open);
 /** v0.18.246 (bookedRide.open): what stays open for their own booked ride that has not started. */

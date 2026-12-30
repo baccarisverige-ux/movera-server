@@ -23,6 +23,7 @@ import { freezePaidPayoutSummaries } from "./admin/payoutSummary.js";
 import { NO_FIX_OFFLINE, NO_FIX_SWEEP } from "./drivers/presence.js";
 import { TIMER_DUE_CHANNEL, TimerWorker, rearmParkedRecurringTimers, restartParkedOnce, wakeTimersOn } from "./jobs/timers.js";
 import { ALERT_SWEEP, ensureAlertSweep } from "./alerts/detector.js";
+import { supportAiFromKey } from "./support/ai/parts.js";
 import { ensureSupportChores, SUPPORT_CHORES } from "./support/chores.js";
 import { NotificationHub } from "./realtime/hub.js";
 import { OutageRecorder, outageCopyId } from "./realtime/outages.js";
@@ -116,6 +117,9 @@ try {
   // Not Linux: nothing to log.
 }
 warn = (error) => app.log.warn({ err: error }, "database connection dropped");
+
+// 0.18.323: the support chat's AI has its key only from here; without one every chat is a person's.
+supportAiFromKey(env.ANTHROPIC_API_KEY);
 
 if (db !== undefined) {
   // S05 A1: a recurring job parked after repeated failures runs again at every start (one warning each).

@@ -2,6 +2,7 @@ import { giveUpStream, readRetry } from "../realtime/retry.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { sql } from "kysely";
 import { z } from "zod";
+import { adminGetAi, adminPutAi, adminTester } from "../support/ai/settings.js";
 import { authenticate, authenticateAdmin, type Principal } from "../auth/guard.js";
 import type { Db, Executor } from "../db/db.js";
 import { ApiError, badRequest } from "../http/errors.js";
@@ -15,11 +16,13 @@ import type { NotificationHub } from "../realtime/hub.js";
 import { openEventStream, wantsEventStream } from "../realtime/sse.js";
 import { SettledCursor } from "../realtime/settled.js";
 import { DISPATCH_EVENTS_CHANNEL, dispatchEventOf, dispatchEventsAfter, mayHearDispatch } from "../dispatch/feed.js";
-import { adminDeskCommand, closeMoveraTicket, adminReply, adminTicket, adminTickets, openTicket, ownTicket, ownTickets, writeOwnTicket, giveFeedback, type DeskCommand } from "../support/tickets.js";
+import { adminDeskCommand, closeMoveraTicket, adminReply, adminTicket, adminTickets, openTicket, ownTicket, ownTickets, writeOwnTicket, giveFeedback, answerSolved, type DeskCommand } from "../support/tickets.js";
 import { reviewDone, reviewQueue, reviewRulesOf, saveReviewRules } from "./reviewRules.js";
 import { incidentSettings, recordReport, saveIncidentSettings } from "../safety/incidentDesk.js";
 import { alertBook, alertCommand, alertHistory, saveDoc, setMute, setQuiet, type AlertCommand } from "./alerts.js";
 import { adminGetSettings, adminPutSettings, SUPPORT_COUNTRIES, topicsFor } from "../support/desk.js";
+import { answersFirst } from "../support/ai/flow.js";
+import { AI_NAME } from "../support/ai/words.js";
 import { kpis } from "./kpis.js";
 import { cursorOf, readCursor, zonesOf } from "./lists.js";
 import { firstPageTotal, TotalQuery, totalAfterPage, withTotal } from "./listTotal.js";
@@ -36,6 +39,7 @@ import { driverInScope, driverPaidMovera, listOwingDrivers } from "./driversOwin
 import { deletionRequests } from "../accounts/deletion.js";
 import { cardRefundStates } from "../payments/cardRefundOutcome.js";
 import { registerDeletedAccounts } from "../accounts/deletedAccountsRoutes.js";
+import { STAGES } from "../support/inbox.js";
 
 /**
  * contract v0.9.0 §16 (owner real-data decisions, part 3): payouts with lines, refunds, support tickets, ratings and
@@ -68,7 +72,7 @@ const MoneyBody = z.object({ amountMinor: z.number().int(), currency: z.string()
 const PaidMoveraBody = z.object({ expectedOwed: MoneyBody, amount: MoneyBody, reason: z.string().max(2000) });
 const RefundsQuery = { ...Page, ...TotalQuery, ...When, status: many(z.enum(["pending_approval", "done", "rejected"])), paymentId: z.string().max(80).optional(), tripId: ID.optional(), ...ZoneFilterQuery };
 const TicketStatus = z.enum(["open", "pending", "resolved", "closed"]);
-const TicketsQuery = { ...Page, ...TotalQuery, status: many(TicketStatus), priority: z.enum(["low", "normal", "high", "urgent"]).optional(), tripId: ID.optional(), riderId: ID.optional(), driverId: ID.optional(), q: z.string().max(200).optional(), assignedTo: z.union([z.literal("me"), z.literal("none"), ID]).optional(), origin: z.enum(["person", "movera"]).optional(), ...ZoneFilterQuery };
+const TicketsQuery = { ...Page, ...TotalQuery, status: many(TicketStatus), priority: z.enum(["low", "normal", "high", "urgent"]).optional(), tripId: ID.optional(), riderId: ID.optional(), driverId: ID.optional(), q: z.string().max(200).optional(), assignedTo: z.union([z.literal("me"), z.literal("none"), ID]).optional(), origin: z.enum(["person", "movera"]).optional(), order: z.enum(["waiting", "newest"]).optional(), personKind: z.enum(["rider", "driver"]).optional(), stage: many(z.enum(STAGES)), counts: z.enum(["true", "false"]).optional().transform((v) => v === "true"), ...ZoneFilterQuery };
 const OwnTicketsQuery = z.object({ ...Page, status: TicketStatus.optional() });
 const TicketBody = z.object({ tripId: ID.optional(), category: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/), subject: z.string().trim().min(1).max(200), text: z.string().trim().min(1).max(5000) });
 /** v0.18.30 (contract.json#smallFixes.ticketReasons): a bad category or subject / text gets its own reason. */
@@ -98,6 +102,8 @@ const DESK_BODIES = {
   topic: z.object({ category: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/) }),
   waiting: z.object({ waiting: z.boolean() }),
   solve: z.object({ note: z.string().max(2000).optional() }),
+  // v0.18.317 (contract.json#supportDesk.note)
+  note: z.object({ note: staffText(2000) }),
   // v0.18.231 (contract.json#supportDesk.finish)
   finish: z.object({ text: staffText(5000).optional() }).strict(),
   reopen: z.object({ reason: REASON }),
@@ -106,6 +112,10 @@ const DESK_BODIES = {
 const SupportCountry = z.enum(SUPPORT_COUNTRIES as [string, ...string[]]);
 const TopicSettingBody = z.object({ code: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/), on: z.boolean(), firstReplyMin: z.number().int().min(1).max(10080), solveHours: z.number().int().min(1).max(720), assignTo: ID.optional() });
 const ReadyReplyBody = z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/), lang: z.enum(["sv", "fr", "en"]), title: z.string().trim().min(1).max(80), text: z.string().trim().min(1).max(2000) });
+/** 0.18.323: the numbers themselves are judged in support/ai/settings.ts. */
+const SupportAiLimitsBody = z.object({ answersPerTicket: z.number(), answersPerPersonDay: z.number(), usdPerDay: z.number(), usdPerMonth: z.number(), maxMessageChars: z.number(), answerSeconds: z.number(), pauseAfterErrors: z.number(), pauseMinutes: z.number() }).strict();
+const SupportAiBody = z.object({ expectedRev: z.number().int().min(0), countries: z.record(z.string(), z.boolean()), model: z.string().max(80).nullable(), limits: SupportAiLimitsBody.nullable() }).strict();
+const SupportAiTesterBody = z.object({ person: z.enum(["rider", "driver"]), personId: z.string().min(1).max(64) }).strict();
 const SupportSettingsBody = z.object({ country: SupportCountry, expectedRev: z.number().int().min(1), topics: z.array(TopicSettingBody).min(1).max(20), replies: z.array(ReadyReplyBody).max(100).optional(), deletionFollowUpDays: z.number().optional(), autoFreeMinutes: z.number().optional(), autoMessages: z.unknown().optional() }).passthrough();
 /* v0.18.15 alerts full flow (contract.json#alertDesk) */
 const ALERT_ID = z.string().regex(/^[A-Za-z0-9_:.-]{1,200}$/);
@@ -327,9 +337,20 @@ export async function realDataRoutes(app: FastifyInstance, deps: RealDataDeps): 
     const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 201, body: await giveFeedback(trx, { actor: who.actor as "rider" | "driver", subjectId: who.subjectId }, ticketId, body, now()) }));
     return reply.status(result.status).send(result.body);
   });
+  // 0.18.323 (contract.json#supportDesk.aiFirst): Yes or No to the server's open question under the AI's answer.
+  app.post(`${API_PREFIX}/support/tickets/:ticketId/solved`, async (request) => {
+    const who = await authenticate(request, guard, ["rider", "driver"]);
+    const ticketId = param(request, "ticketId");
+    const body = parseBody(z.union([z.object({ solved: z.boolean() }).strict(), z.object({ person: z.boolean() }).strict()]), request.body);
+    const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await answerSolved(trx, { actor: who.actor as "rider" | "driver", subjectId: who.subjectId }, ticketId, body, now()) }));
+    return result.body;
+  });
   app.get(`${API_PREFIX}/support/topics`, async (request) => {
     const who = await authenticate(request, guard, ["rider", "driver"]);
-    return topicsFor(deps.db, { actor: who.actor as "rider" | "driver", subjectId: who.subjectId });
+    const person = { actor: who.actor as "rider" | "driver", subjectId: who.subjectId };
+    const topics = await topicsFor(deps.db, person);
+    // 0.18.323: absent for no, so without the AI the answer is as before.
+    return (await answersFirst(deps.db, person, topics.country, now())) ? { ...topics, supportAi: { answersFirst: true, name: AI_NAME } } : topics;
   });
   for (const verb of Object.keys(DESK_BODIES) as (keyof typeof DESK_BODIES)[]) {
     app.post(`${API_PREFIX}/admin/tickets/:ticketId/${verb}`, async (request) => {
@@ -352,6 +373,23 @@ export async function realDataRoutes(app: FastifyInstance, deps: RealDataDeps): 
     const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await adminPutSettings(trx, who, body, now()) }));
     return result.body;
   });
+
+  // 0.18.323 (contract.json#supportDesk.aiFirst.settings): the AI's switch, limits and test list, a Super admin's only.
+  app.get(`${API_PREFIX}/admin/support/ai`, async (request) => adminGetAi(deps.db, await authenticateAdmin(request, guard, "settings.edit")));
+  app.put(`${API_PREFIX}/admin/support/ai`, async (request) => {
+    const who = await authenticateAdmin(request, guard, "settings.edit");
+    const body = parseBody(SupportAiBody, request.body);
+    const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await adminPutAi(trx, who, body, now()) }));
+    return result.body;
+  });
+  for (const [path, on] of [["", true], ["/remove", false]] as const) {
+    app.post(`${API_PREFIX}/admin/support/ai/testers${path}`, async (request) => {
+      const who = await authenticateAdmin(request, guard, "settings.edit");
+      const body = parseBody(SupportAiTesterBody, request.body);
+      const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await adminTester(trx, who, body, on, now()) }));
+      return result.body;
+    });
+  }
 
   /* ---- alerts full flow (v0.18.15, contract.json#alertDesk) */
   const CountryQuery = z.object({ country: SupportCountry });

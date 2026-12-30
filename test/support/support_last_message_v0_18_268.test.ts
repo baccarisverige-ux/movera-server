@@ -105,11 +105,14 @@ describe("GET /support/tickets: lastMessage", () => {
     expect(got).not.toHaveProperty("messages");
   });
 
-  it("GET /admin/tickets is not changed: no lastMessage", async () => {
+  // Orbit repair 2026-12-29, join of the Support page (A3-3): T24 was written when GET /admin/tickets carried no
+  // lastMessage. The Support page's contract 0.18.299 (contract.json#supportDesk.staffLastWords) gives the staff list
+  // the same newest message, in the same shape. The two jobs meet here; the contract decides.
+  it("GET /admin/tickets carries the same newest message (contract 0.18.299, the Support page)", async () => {
     const id = await open(rider);
     const items = (await agent.get("/admin/tickets?limit=100")).body["items"] as Item[];
     const row = items.find((t) => t.ticketId === id);
     expect(row).toBeDefined();
-    expect(row).not.toHaveProperty("lastMessage");
+    expect(row?.lastMessage).toEqual((await item(rider, id))?.lastMessage);
   });
 });

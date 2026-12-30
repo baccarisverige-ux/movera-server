@@ -173,11 +173,22 @@ describe("the server decides, on every request", () => {
     // Read from the server and the contract, so a new route is refused until the contract opens it.
     // Contract 0.18.318 (contract.json#zones.ownNames): an admin call the contract copy does not list yet; remove it with the copy.
     // Contract 0.18.312 (contract.json#payoutById): an admin call the contract copy does not list yet; remove it with the copy.
+    // v0.18.306: two routes of the admin panel. Remove them here when the contract copy has them.
     const ops = contractOps({
       ...BANK_DETAILS_OPS,
       "GET /admin/zones/names": { actors: ["admin"] },
       "GET /admin/payouts/:payoutId": { actors: ["admin"], permission: "finance.read" },
+      "GET /admin/tickets/:ticketId/context": { actors: ["admin"], permission: "support.reply" },
+      "GET /admin/tickets/:ticketId/context/reports": { actors: ["admin"], permission: "support.reply" },
+      "POST /admin/tickets/:ticketId/note": { actors: ["admin"], permission: "support.reply" }, // v0.18.317
+      "POST /support/tickets/:ticketId/solved": { actors: ["rider", "driver"] }, // 0.18.323, and the four of the admin
+      "GET /admin/support/ai": { actors: ["admin"], permission: "settings.edit" },
+      "PUT /admin/support/ai": { actors: ["admin"], permission: "settings.edit" },
+      "POST /admin/support/ai/testers": { actors: ["admin"], permission: "settings.edit" },
+      "POST /admin/support/ai/testers/remove": { actors: ["admin"], permission: "settings.edit" },
     });
+    // 0.18.345: the solved route of 0.18.323 is read from the contract copy, as the server reads it (no hand-named line).
+    expect(RULES.open).toContain("POST /support/tickets/{ticketId}/solved");
     const open = new Set([...RULES.open, ...RULES.runningRide.open.filter((r) => !r.includes("{"))].map((r) => r.replace(/\{(\w+)\}/g, ":$1")));
     await rider.get("/rider/profile"); // a token older than 15 minutes is refreshed first, like the app
     await moderate("banned");
