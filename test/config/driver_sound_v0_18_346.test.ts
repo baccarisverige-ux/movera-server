@@ -22,7 +22,7 @@ const rules = (driverSound: unknown) => {
   const r = sample("rider_app_config"), d = sample("driver_app_config");
   return { version: 1, publishedAt: clock.now.toISOString(), country: "SE", currency: "SEK", tips: r.tips ?? [], raiseSteps: r.raiseSteps ?? [], driverBonus: d.driverBonus ?? {}, ...(driverSound === undefined ? {} : { driverSound }) };
 };
-const START = { voiceId: "clear", tripEvents: true, deviceIssues: true, batteryWarnFirst: 25, batteryWarnSecond: 15, batteryWarnCritical: 5, navigationVoice: false, navigationLower: false, alwaysPlayRequests: true, flash: false, torch: true, vibrate: true, volume: 0.7 };
+const START = { tripVoice: true, tripEvents: true, deviceIssues: true, batteryWarnFirst: 25, batteryWarnSecond: 15, batteryWarnCritical: 5, navigationVoice: false, navigationLower: false, alwaysPlayRequests: true, flash: false, torch: true, vibrate: true, volume: 0.7 };
 
 beforeAll(async () => {
   database = await freshDatabase();
@@ -46,18 +46,19 @@ describe("driver sounds start values (v0.18.346)", () => {
   it("served complete: missing or bad stored values read as the start value, field by field", () => {
     expect(driverSoundOf(undefined)).toEqual(START);
     expect(driverSoundOf({ driverSound: "loud" })).toEqual(START);
-    expect(driverSoundOf({ driverSound: { voiceId: "warm", volume: 0.4, flash: true } })).toEqual({ ...START, voiceId: "warm", volume: 0.4, flash: true });
-    expect(driverSoundOf({ driverSound: { voiceId: "robot", volume: 2, flash: "yes", vibrate: false } })).toEqual({ ...START, vibrate: false });
+    expect(driverSoundOf({ driverSound: { tripVoice: false, volume: 0.4, flash: true } })).toEqual({ ...START, tripVoice: false, volume: 0.4, flash: true });
+    expect(driverSoundOf({ driverSound: { voiceId: "robot", tripVoice: "on", volume: 2, flash: "yes", vibrate: false } })).toEqual({ ...START, vibrate: false });
   });
 
-  it("the check: every key optional, no other key, a voice of the 10, switches true / false, volume 0 to 1", () => {
+  it("the check: every key optional, no other key, switches true / false (tripVoice too), volume 0 to 1; voiceId (the old draft) is not a field", () => {
     expect(driverSoundProblem({})).toBeNull();
     expect(driverSoundProblem({ driverSound: {} })).toBeNull();
-    expect(driverSoundProblem({ driverSound: { ...START, voiceId: "strong", volume: 0 } })).toBeNull();
+    expect(driverSoundProblem({ driverSound: { ...START, tripVoice: false, volume: 0 } })).toBeNull();
     expect(driverSoundProblem({ driverSound: { volume: 1 } })).toBeNull();
     expect(driverSoundProblem({ driverSound: null })).toBe("driverSound must be an object");
     expect(driverSoundProblem({ driverSound: { hearing: "deaf" } })).toBe("driverSound.hearing is not a field");
-    expect(driverSoundProblem({ driverSound: { voiceId: "movera_1" } })).toMatch(/^driverSound\.voiceId must be one of clear, calm/);
+    expect(driverSoundProblem({ driverSound: { voiceId: "clear" } })).toBe("driverSound.voiceId is not a field");
+    expect(driverSoundProblem({ driverSound: { tripVoice: "yes" } })).toBe("driverSound.tripVoice must be true or false");
     expect(driverSoundProblem({ driverSound: { volume: 1.01 } })).toBe("driverSound.volume must be a number from 0 to 1");
     expect(driverSoundProblem({ driverSound: { volume: -0.1 } })).toBe("driverSound.volume must be a number from 0 to 1");
     expect(driverSoundProblem({ driverSound: { torch: "on" } })).toBe("driverSound.torch must be true or false");
@@ -96,7 +97,7 @@ describe("driver sounds start values (v0.18.346)", () => {
 
   it("PUT country_rules: a bad driverSound is 400 invalid_document and nothing is saved", async () => {
     const admin = (await adminSession(app, database.db, "super", { now: clock.now })).headers;
-    for (const bad of [true, "loud", { voiceId: "robot" }, { volume: 1.5 }, { volume: "0.7" }, { flash: 1 }, { hearing: "deaf" }, { batteryWarnFirst: 60 }, { batteryWarnCritical: 2.5 }]) {
+    for (const bad of [true, "loud", { voiceId: "clear" }, { tripVoice: 1 }, { volume: 1.5 }, { volume: "0.7" }, { flash: 1 }, { hearing: "deaf" }, { batteryWarnFirst: 60 }, { batteryWarnCritical: 2.5 }]) {
       const res = await call(app, "PUT", "/admin/config/country_rules", admin, { expectedVersion: 1, country: "SE", document: rules(bad) });
       expect(res.statusCode, JSON.stringify(bad)).toBe(400);
       expect(res.json()).toMatchObject({ code: "invalid_request", reason: "invalid_document" });
@@ -114,7 +115,7 @@ describe("driver sounds start values (v0.18.346)", () => {
 
   it("saved and published per country (settings.edit / settings.publish): the driver gets the country's values, the rest stay start values", async () => {
     const admin = (await adminSession(app, database.db, "super", { now: clock.now })).headers;
-    const saved = await call(app, "PUT", "/admin/config/country_rules", admin, { expectedVersion: 1, country: "SE", document: rules({ voiceId: "calm", volume: 0.5, flash: true, navigationVoice: true, batteryWarnFirst: 30, batteryWarnCritical: 8 }) });
+    const saved = await call(app, "PUT", "/admin/config/country_rules", admin, { expectedVersion: 1, country: "SE", document: rules({ tripVoice: false, volume: 0.5, flash: true, navigationVoice: true, batteryWarnFirst: 30, batteryWarnCritical: 8 }) });
     expect(saved.statusCode, saved.body).toBe(200);
     const driver = (await signIn(app, TEST_PHONES[1]!, "driver")).headers;
     // A draft is not served.
@@ -123,11 +124,11 @@ describe("driver sounds start values (v0.18.346)", () => {
     expect(published.statusCode, published.body).toBeLessThan(300);
     const got = await call(app, "GET", "/driver/config?zoneId=Z001", driver);
     expect(got.statusCode).toBe(200);
-    expect(got.json().driverSound).toEqual({ ...START, voiceId: "calm", volume: 0.5, flash: true, navigationVoice: true, batteryWarnFirst: 30, batteryWarnCritical: 8 });
+    expect(got.json().driverSound).toEqual({ ...START, tripVoice: false, volume: 0.5, flash: true, navigationVoice: true, batteryWarnFirst: 30, batteryWarnCritical: 8 });
   });
 
   it("a stored bad value (an older save) is served as the start value, never refused to the app", async () => {
-    await database.db.insertInto("config_live").values({ doc: "country_rules", zone_id: "Z001", version: 50, document: JSON.stringify({ country: "SE", driverSound: { voiceId: "robot", volume: 9, vibrate: false } }), published_at: clock.now, published_by: null }).execute();
+    await database.db.insertInto("config_live").values({ doc: "country_rules", zone_id: "Z001", version: 50, document: JSON.stringify({ country: "SE", driverSound: { voiceId: "robot", tripVoice: "no", volume: 9, vibrate: false } }), published_at: clock.now, published_by: null }).execute();
     const driver = (await signIn(app, TEST_PHONES[1]!, "driver")).headers;
     const got = await call(app, "GET", "/driver/config?zoneId=Z001", driver);
     expect(got.statusCode).toBe(200);

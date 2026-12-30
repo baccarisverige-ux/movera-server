@@ -258,7 +258,7 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
     if (stale !== null) throw badRequest(`The country_rules document is not valid: ${stale}.`, "invalid_document");
   }
   // v0.18.346 (contract.json#driverSound.settings.check): CountryRules.driverSound, every key optional, no other key, a
-  // voiceId of the 10, switches true / false, volume 0 to 1 (checked here, so the rule holds whatever contract copy the schema check reads).
+  // switches true / false (tripVoice included), volume 0 to 1 (checked here, so the rule holds whatever contract copy the schema check reads).
   if (doc === "country_rules") {
     const sound = driverSoundProblem(document);
     if (sound !== null) throw badRequest(`The country_rules document is not valid: ${sound}.`, "invalid_document");

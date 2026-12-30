@@ -13,12 +13,12 @@ import { liveDocument } from "./service.js";
  * Battery levels (owner Q5+, 30 Dec): batteryWarnFirst 25 and batteryWarnSecond 15 (whole numbers 5-50), batteryWarnCritical
  * 5 (1-20); critical < second < first after each missing key takes its start value, else 400 invalid_request reason
  * battery_warn_order. Served: three levels out of order are served as their three start values.
+ * Trip voice (owner 19:05 UTC 30 Dec "Yes, one man voice, on/off only"): tripVoice, a switch, start true (replaces the draft's
+ * 10 voice ids; never released).
  */
 
-export const DRIVER_SOUND_VOICES = ["clear", "calm", "warm", "fast", "soft", "deep", "bright", "slow", "low", "strong"] as const;
-export type DriverSoundVoice = (typeof DRIVER_SOUND_VOICES)[number];
 export type DriverSound = {
-  voiceId: DriverSoundVoice;
+  tripVoice: boolean;
   tripEvents: boolean;
   deviceIssues: boolean;
   batteryWarnFirst: number;
@@ -35,7 +35,7 @@ export type DriverSound = {
 
 /** The owner's start values (plan 4a, 2026-12-30); the contract copy's configDefaults.driverSound wins when it has them. */
 const FALLBACK: DriverSound = {
-  voiceId: "clear",
+  tripVoice: true,
   tripEvents: true,
   deviceIssues: true,
   batteryWarnFirst: 25,
@@ -50,7 +50,6 @@ const FALLBACK: DriverSound = {
   volume: 0.7,
 };
 
-const Voice = z.enum(DRIVER_SOUND_VOICES);
 const Volume = z.number().min(0).max(1);
 /** contract.json#driverSound.settings.ranges: whole battery percents. */
 export const BATTERY_RANGES = { batteryWarnFirst: [5, 50], batteryWarnSecond: [5, 50], batteryWarnCritical: [1, 20] } as const;
@@ -58,7 +57,7 @@ const BATTERY_KEYS = ["batteryWarnFirst", "batteryWarnSecond", "batteryWarnCriti
 const Battery = (key: (typeof BATTERY_KEYS)[number]) => z.number().int().min(BATTERY_RANGES[key][0]).max(BATTERY_RANGES[key][1]);
 /** Every key optional, no other key (contract.json#driverSound.settings.check). */
 const DriverSoundBody = z.strictObject({
-  voiceId: Voice.optional(),
+  tripVoice: z.boolean().optional(),
   tripEvents: z.boolean().optional(),
   deviceIssues: z.boolean().optional(),
   batteryWarnFirst: Battery("batteryWarnFirst").optional(),
@@ -76,7 +75,7 @@ const DriverSoundBody = z.strictObject({
 const fromContract = (contract as unknown as { configDefaults: { driverSound?: unknown } }).configDefaults.driverSound;
 export const DRIVER_SOUND_DEFAULTS: DriverSound = { ...FALLBACK, ...(DriverSoundBody.safeParse(fromContract).success ? (fromContract as Partial<DriverSound>) : {}) };
 
-const BOOLEAN_KEYS = ["tripEvents", "deviceIssues", "navigationVoice", "navigationLower", "alwaysPlayRequests", "flash", "torch", "vibrate"] as const;
+const BOOLEAN_KEYS = ["tripVoice", "tripEvents", "deviceIssues", "navigationVoice", "navigationLower", "alwaysPlayRequests", "flash", "torch", "vibrate"] as const;
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The served setting: the stored CountryRules.driverSound with every missing or bad value replaced by its start value. */
@@ -85,7 +84,6 @@ export function driverSoundOf(rules: unknown): DriverSound {
   const d = DRIVER_SOUND_DEFAULTS;
   const out: DriverSound = {
     ...d,
-    voiceId: Voice.safeParse(raw["voiceId"]).success ? (raw["voiceId"] as DriverSoundVoice) : d.voiceId,
     volume: Volume.safeParse(raw["volume"]).success ? (raw["volume"] as number) : d.volume,
   };
   for (const key of BOOLEAN_KEYS) out[key] = typeof raw[key] === "boolean" ? (raw[key] as boolean) : d[key];
@@ -108,7 +106,6 @@ export function driverSoundProblem(document: unknown): string | null {
   if (issue.code === "unrecognized_keys") return `driverSound.${issue.keys[0]} is not a field`;
   const path = issue.path.length > 0 ? `driverSound.${issue.path.join(".")}` : "driverSound";
   if (path === "driverSound") return "driverSound must be an object";
-  if (path === "driverSound.voiceId") return `driverSound.voiceId must be one of ${DRIVER_SOUND_VOICES.join(", ")}`;
   if (path === "driverSound.volume") return "driverSound.volume must be a number from 0 to 1";
   for (const key of BATTERY_KEYS) if (path === `driverSound.${key}`) return `${path} must be a whole number from ${BATTERY_RANGES[key][0]} to ${BATTERY_RANGES[key][1]}`;
   return `${path} must be true or false`;

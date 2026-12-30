@@ -10,9 +10,7 @@ assert "DriverSoundSettings" not in S and "driverSound" not in S["CountryRules"]
 assert set(_DSF) == set(_DSD), "every field has a start value"
 _props = OrderedDict()
 for _k in _DSF:
-    if _k == "voiceId":
-        _props[_k] = {**s(_DSF[_k], enum=_DS["settings"]["voiceIds"]), "default": _DSD[_k]}
-    elif _k.startswith("batteryWarn"):
+    if _k.startswith("batteryWarn"):
         _props[_k] = {**i(_DSF[_k], minimum=_DSR[_k][0], maximum=_DSR[_k][1]), "default": _DSD[_k]}
     elif _k == "volume":
         _props[_k] = {**n(_DSF[_k], minimum=_DSR["volume"][0], maximum=_DSR["volume"][1]), "default": _DSD[_k]}
