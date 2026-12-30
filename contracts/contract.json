@@ -7234,8 +7234,8 @@
       },
       "namesRule": "The names are the same in every language (owner ~19:30 UTC 30 Dec \"Same everywhere\"); movera is shown as Movera.",
       "start": "CountryRules.driverSound.offerSoundStart (admin, per country; default movera), served in GET /driver/config as DriverAppConfig.driverSound.offerSoundStart.",
-      "driverChoice": "DriverPreferences.offerSoundId: the driver's own choice, kept on the server (GET / PUT /driver/preferences) so the offer push can carry it. Missing = the zone's offerSoundStart. PUT: offerSoundId missing = unchanged (an app build without the picker never clears it); null = back to the zone's start sound; an id outside ids = 400 invalid_request, reason unknown_offer_sound, nothing saved. AdminDriverPreferences.offerSoundId shows it read only (null = none saved).",
-      "push": "A loud offer push (driverOffers.push.sound offer) uses the per-sound native values of driverOffers.push.native.offerSounds ONLY when the driver has saved an offerSoundId other than movera; otherwise (nothing saved, or movera) it is exactly today's push (androidChannel movera_offers, soundFile movera_offer, iosSound movera_offer.caf). An app build older than this one has only today's channel, and only a build with the picker can save a choice, so an old build never gets a channel it does not have. The push data carries offerSoundId only in that case. The quiet (Radar) push is unchanged.",
+      "driverChoice": "DriverPreferences.offerSoundId: the driver's own choice, kept on the server (GET / PUT /driver/preferences) so the offer push can carry it. Missing = the zone's offerSoundStart. PUT: offerSoundId missing = unchanged (an app build without the picker never clears it); null = back to the zone's start sound; an id outside ids = 400 invalid_request, reason unknown_offer_sound, nothing saved. The offerSoundId key sent at all (an id or null) also marks the driver's app as one with the 11 sounds (only a build with the picker sends it). AdminDriverPreferences.offerSoundId shows it read only (null = none saved).",
+      "push": "A loud offer push (driverOffers.push.sound offer) names its sound like this (Fable check F1, 30 Dec): the driver's saved offerSoundId other than movera → that sound; else, once the driver's app has sent the offerSoundId key (a build with the picker and the 11 channels), the trip zone's CountryRules.driverSound.offerSoundStart; else (an app build that never sent the key) exactly today's push. movera is always exactly today's push (androidChannel movera_offers, soundFile movera_offer, iosSound movera_offer.caf). A named sound uses driverOffers.push.native.offerSounds. An app build older than this one has only today's channel and never sends the key, so it never gets a channel it does not have. The push data carries offerSoundId only when a sound other than movera is named. The quiet (Radar) push is unchanged.",
       "olderServer": "A server older than 0.18.346 sends no driverSound.offerSoundStart and refuses an unknown key in PUT /driver/preferences (400): the app sends offerSoundId only when GET /driver/config carries driverSound.offerSoundStart, else keeps the choice on the phone and plays it in the app only.",
       "apps": "Driver app: the picker (Sound & voice, Volume band), the 11 bundled sounds (Android res/raw movera_offer[_<id>], one notification channel per sound; iOS movera_offer[_<id>].caf). Admin: the start sound on the Driver sounds card, the driver's choice read only in Ride preferences. Rider app: nothing."
     }
@@ -7604,7 +7604,7 @@
         "sound": "offer | none",
         "vibrate": "'true' | 'false' (FCM data values are strings)",
         "expiresAt": "Offer.expiresAt (ISO time); the app shows nothing after it",
-        "offerSoundId": "v0.18.346: only on a loud offer push of a driver who saved an offerSoundId other than movera (driverSound.offerSounds.push); absent otherwise"
+        "offerSoundId": "v0.18.346: only on a loud offer push that names a sound other than movera (driverSound.offerSounds.push); absent otherwise"
       },
       "native": {
         "note": "Android: an offer with sound uses the notification channel androidChannel (sound file soundFile, vibration on, high importance); a quiet one androidQuietChannel (no sound, no vibration). iOS: aps.sound iosSound, none when quiet; interruption-level time-sensitive. Web: data-only message; the service worker shows it (silent when quiet; vibrate webVibratePattern when vibrate is 'true') and the open page plays the sound. The native apps add the sound file and the two channels when their store builds are made.",
@@ -7669,7 +7669,7 @@
             "iosSound": "movera_offer_wave.caf"
           }
         },
-        "offerSoundsRule": "v0.18.346: the native values of the other 10 offer sounds; movera keeps androidChannel, soundFile and iosSound above unchanged. Used only when the driver saved that offerSoundId (contract.json#driverSound.offerSounds.push); the quiet channel is unchanged."
+        "offerSoundsRule": "v0.18.346: the native values of the other 10 offer sounds; movera keeps androidChannel, soundFile and iosSound above unchanged. Used only as contract.json#driverSound.offerSounds.push says (the driver's saved sound, else the zone's start sound once the app sent offerSoundId; an old build gets today's push); the quiet channel is unchanged."
       },
       "texts": {
         "title": {

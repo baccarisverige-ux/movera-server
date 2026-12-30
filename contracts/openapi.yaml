@@ -19565,7 +19565,8 @@ paths:
         -> DriverPreferences. v0.18.346: DriverPreferences.offerSoundId: the driver''s own choice, kept on the server (GET
         / PUT /driver/preferences) so the offer push can carry it. Missing = the zone''s offerSoundStart. PUT: offerSoundId
         missing = unchanged (an app build without the picker never clears it); null = back to the zone''s start sound; an
-        id outside ids = 400 invalid_request, reason unknown_offer_sound, nothing saved. AdminDriverPreferences.offerSoundId
+        id outside ids = 400 invalid_request, reason unknown_offer_sound, nothing saved. The offerSoundId key sent at all
+        (an id or null) also marks the driver''s app as one with the 11 sounds (only a build with the picker sends it). AdminDriverPreferences.offerSoundId
         shows it read only (null = none saved).'
       tags:
       - Driver · Account
@@ -19610,10 +19611,11 @@ paths:
         driver''s own choice, kept on the server (GET / PUT /driver/preferences) so the offer push can carry it. Missing =
         the zone''s offerSoundStart. PUT: offerSoundId missing = unchanged (an app build without the picker never clears it);
         null = back to the zone''s start sound; an id outside ids = 400 invalid_request, reason unknown_offer_sound, nothing
-        saved. AdminDriverPreferences.offerSoundId shows it read only (null = none saved). A server older than 0.18.346 sends
-        no driverSound.offerSoundStart and refuses an unknown key in PUT /driver/preferences (400): the app sends offerSoundId
-        only when GET /driver/config carries driverSound.offerSoundStart, else keeps the choice on the phone and plays it
-        in the app only.'
+        saved. The offerSoundId key sent at all (an id or null) also marks the driver''s app as one with the 11 sounds (only
+        a build with the picker sends it). AdminDriverPreferences.offerSoundId shows it read only (null = none saved). A server
+        older than 0.18.346 sends no driverSound.offerSoundStart and refuses an unknown key in PUT /driver/preferences (400):
+        the app sends offerSoundId only when GET /driver/config carries driverSound.offerSoundStart, else keeps the choice
+        on the phone and plays it in the app only.'
       tags:
       - Driver · Account
       x-actor:
@@ -56412,8 +56414,9 @@ components:
           description: 'v0.18.346: DriverPreferences.offerSoundId: the driver''s own choice, kept on the server (GET / PUT
             /driver/preferences) so the offer push can carry it. Missing = the zone''s offerSoundStart. PUT: offerSoundId
             missing = unchanged (an app build without the picker never clears it); null = back to the zone''s start sound;
-            an id outside ids = 400 invalid_request, reason unknown_offer_sound, nothing saved. AdminDriverPreferences.offerSoundId
-            shows it read only (null = none saved).'
+            an id outside ids = 400 invalid_request, reason unknown_offer_sound, nothing saved. The offerSoundId key sent
+            at all (an id or null) also marks the driver''s app as one with the 11 sounds (only a build with the picker sends
+            it). AdminDriverPreferences.offerSoundId shows it read only (null = none saved).'
     DriverPreferencesUpdate:
       type: object
       required:
@@ -56434,10 +56437,12 @@ components:
           description: 'v0.18.346: DriverPreferences.offerSoundId: the driver''s own choice, kept on the server (GET / PUT
             /driver/preferences) so the offer push can carry it. Missing = the zone''s offerSoundStart. PUT: offerSoundId
             missing = unchanged (an app build without the picker never clears it); null = back to the zone''s start sound;
-            an id outside ids = 400 invalid_request, reason unknown_offer_sound, nothing saved. AdminDriverPreferences.offerSoundId
-            shows it read only (null = none saved). A server older than 0.18.346 sends no driverSound.offerSoundStart and
-            refuses an unknown key in PUT /driver/preferences (400): the app sends offerSoundId only when GET /driver/config
-            carries driverSound.offerSoundStart, else keeps the choice on the phone and plays it in the app only.'
+            an id outside ids = 400 invalid_request, reason unknown_offer_sound, nothing saved. The offerSoundId key sent
+            at all (an id or null) also marks the driver''s app as one with the 11 sounds (only a build with the picker sends
+            it). AdminDriverPreferences.offerSoundId shows it read only (null = none saved). A server older than 0.18.346
+            sends no driverSound.offerSoundStart and refuses an unknown key in PUT /driver/preferences (400): the app sends
+            offerSoundId only when GET /driver/config carries driverSound.offerSoundStart, else keeps the choice on the phone
+            and plays it in the app only.'
     EmergencyContact:
       type: object
       description: 'v0.18.26: EmergencyContact { name 1-80, phone (digits, optional leading +, 3-15 digits), relation? 0-40

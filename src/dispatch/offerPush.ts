@@ -1,6 +1,7 @@
 import type { Executor, Trx } from "../db/db.js";
 import { contract } from "../contract/contract.js";
 import { offerSoundNative } from "../push/offerSounds.js";
+import { driverSoundFor } from "../config/driverSound.js";
 import { notify } from "../notifications/service.js";
 import { ownLanguage, pickNoticeLanguage, TEXT_LANGUAGE } from "../notifications/noticeLanguage.js";
 
@@ -30,6 +31,22 @@ export function offerSound(kind: string): { sound: "offer" | "none"; vibrate: bo
   return { sound: OFFER_PUSH.sound[kind] ?? "none", vibrate: OFFER_PUSH.vibrate[kind] ?? false };
 }
 
+/**
+ * v0.18.346 (contract.json#driverSound.offerSounds.push; Fable check F1): the sound a loud offer push names. His saved id
+ * (not movera) → that sound; else, once his app sent the offerSoundId key (a build with the 11 channels), the trip zone's
+ * CountryRules.driverSound.offerSoundStart; else (an old build) nothing, so the push is exactly today's. movera is
+ * today's sound, so it is never named.
+ */
+export async function pushOfferSound(trx: Trx, driverId: string, tripId: string): Promise<string | undefined> {
+  const row = await trx.selectFrom("driver_phone_data").select(["offer_sound_id", "offer_sounds_app"]).where("driver_id", "=", driverId).executeTakeFirst();
+  if (offerSoundNative(row?.offer_sound_id) !== null) return row!.offer_sound_id as string;
+  if (row?.offer_sounds_app !== true) return undefined;
+  const zoneId = (await trx.selectFrom("trips").select("zone_id").where("trip_id", "=", tripId).executeTakeFirst())?.zone_id;
+  if (zoneId === undefined) return undefined;
+  const start = (await driverSoundFor(trx, zoneId)).offerSoundStart;
+  return offerSoundNative(start) === null ? undefined : start;
+}
+
 /** Writes the push for one offer_created event, inside the transaction that created the offer. */
 export async function queueOfferPush(trx: Trx, driverId: string, offer: Record<string, unknown>, now: Date): Promise<void> {
   const offerId = String(offer["offerId"]);
@@ -42,10 +59,7 @@ export async function queueOfferPush(trx: Trx, driverId: string, offer: Record<s
   const language: Lang = ownLanguage(driver?.language)
     ?? pickNoticeLanguage(null, (await trx.selectFrom("trips").innerJoin("zones", "zones.zone_id", "trips.zone_id").select("zones.country").where("trips.trip_id", "=", tripId).executeTakeFirst())?.country);
   const { sound, vibrate } = offerSound(kind);
-  // v0.18.346 (contract.json#driverSound.offerSounds.push): a loud push names the driver's own sound only when he saved
-  // one other than movera; otherwise the push stays exactly today's (an old app build has only today's channel).
-  const saved = sound === "offer" ? (await trx.selectFrom("driver_phone_data").select("offer_sound_id").where("driver_id", "=", driverId).executeTakeFirst())?.offer_sound_id : null;
-  const offerSoundId = offerSoundNative(saved) === null ? undefined : (saved as string);
+  const offerSoundId = sound === "offer" ? await pushOfferSound(trx, driverId, tripId) : undefined;
   const title = (sound === "offer" ? OFFER_PUSH.texts.title.exclusive : OFFER_PUSH.texts.title.radar)[language];
   await notify(
     trx,

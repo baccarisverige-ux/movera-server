@@ -164,7 +164,8 @@ export async function driverPreferences(ex: Executor, driverId: string): Promise
 
 /**
  * offerSoundId (v0.18.346): undefined = unchanged (an app build without the picker never clears it); null = back to the
- * zone's start sound; an id outside the 11 = 400 invalid_request reason unknown_offer_sound, nothing saved.
+ * zone's start sound; an id outside the 11 = 400 invalid_request reason unknown_offer_sound, nothing saved. The key sent
+ * at all (id or null) marks the driver's app as one with the 11 channels (offer_sounds_app, Fable check F1).
  */
 export async function saveDriverPreferences(trx: Trx, driverId: string, categoriesOff: string[], now: Date, offerSoundId?: string | null) {
   if (offerSoundId !== undefined && offerSoundId !== null && !isOfferSoundId(offerSoundId)) {
@@ -177,7 +178,7 @@ export async function saveDriverPreferences(trx: Trx, driverId: string, categori
     if (unknown.length) throw new ApiError("invalid_request", "Unknown ride category.", { reason: "unknown_category", details: unknown });
   }
   await ensureRow(trx, driverId);
-  await trx.updateTable("driver_phone_data").set({ categories_off: off, preferences_at: now, ...(offerSoundId === undefined ? {} : { offer_sound_id: offerSoundId }) }).where("driver_id", "=", driverId).execute();
+  await trx.updateTable("driver_phone_data").set({ categories_off: off, preferences_at: now, ...(offerSoundId === undefined ? {} : { offer_sound_id: offerSoundId, offer_sounds_app: true }) }).where("driver_id", "=", driverId).execute();
   return driverPreferences(trx, driverId);
 }
 

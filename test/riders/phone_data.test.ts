@@ -171,6 +171,13 @@ describe("driver ride preferences and emergency contacts", () => {
   it("v0.18.346: the driver's own offer sound — missing = unchanged, null = the zone's start, unknown refused; admin sees it read only", async () => {
     // Nothing saved: no offerSoundId (the zone's offerSoundStart plays).
     expect((await call(app, "GET", "/driver/preferences", driverA.headers)).json()).not.toHaveProperty("offerSoundId");
+    // Fable check F1: a save without the key (an old build) does not mark the app; the key (id or null) does.
+    const appFlag = async () => (await database.db.selectFrom("driver_phone_data").select("offer_sounds_app").where("driver_id", "=", driverA.id).executeTakeFirst())?.offer_sounds_app;
+    await call(app, "PUT", "/driver/preferences", driverA.headers, { categoriesOff: [] });
+    expect(await appFlag()).toBe(false);
+    await call(app, "PUT", "/driver/preferences", driverA.headers, { categoriesOff: [], offerSoundId: null });
+    expect(await appFlag()).toBe(true);
+    await database.db.updateTable("driver_phone_data").set({ offer_sounds_app: false }).where("driver_id", "=", driverA.id).execute();
     const saved = await call(app, "PUT", "/driver/preferences", driverA.headers, { categoriesOff: [], offerSoundId: "twin" });
     expect(saved.statusCode, saved.body).toBe(200);
     expect(saved.json()).toMatchObject({ categoriesOff: [], offerSoundId: "twin" });
