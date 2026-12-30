@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.345",
+  "version": "0.18.346",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -4727,6 +4727,18 @@
     },
     "bankDetails": {
       "mode": "stripe"
+    },
+    "driverSound": {
+      "voiceId": "clear",
+      "tripEvents": true,
+      "deviceIssues": true,
+      "navigationVoice": false,
+      "navigationLower": false,
+      "alwaysPlayRequests": true,
+      "flash": false,
+      "torch": true,
+      "vibrate": true,
+      "volume": 0.7
     }
   },
   "realtime": {
@@ -7125,6 +7137,49 @@
       "notBuilt": "A server that knows the setting but has no code for it yet refuses a value that is not off (400 invalid_document), so no switch stands on without doing anything.",
       "web": "Web (rider and driver web apps): one notice per ride AND kind: a chat notice replaces only an older chat notice of the same ride, never a Ride Check, a call or another notice of that ride."
     }
+  },
+  "driverSound": {
+    "note": "v0.18.346 (SOUND-VOICE-ACCESSIBILITY; owner 2026-12-30 \"Start build all those setting and add 10 different voices for trip !\", answers Q1-Q9; Rule 0; X-Api-Version stays 0.5; additive, nothing removed or renamed; no database step): the start values of the driver app's Sound & voice and Accessibility switches, per country, set by the admin like CountryRules.chat.",
+    "since": "0.18.346",
+    "settings": {
+      "where": "Admin › Pricing › Tips & limits per country › Driver sounds: CountryRules.driverSound of the country standard (a zone's own country_rules may set them), saved and published with the country_rules document (settings.edit / settings.publish), like CountryRules.chat. Never saved = configDefaults.driverSound.",
+      "fields": {
+        "voiceId": "The trip voice the driver app starts with: one of the 10 Movera voices (driverSound.settings.voiceIds), each made from the phone's own voice with its own pitch and speed. Everything that speaks uses it: trip events, rider messages read aloud, navigation, device issues, the test button. Default clear.",
+        "tripEvents": "Say trip events aloud: a new request that rings, rider cancelled, rider on the way, waiting time started, trip started, 1 minute to destination, arrived, route changed by the rider (owner Q4). Default true.",
+        "deviceIssues": "Say device issues aloud: no internet, GPS lost, phone sound off or very low, battery under 15% (owner Q5). Default true.",
+        "navigationVoice": "Movera's own turn guidance is spoken on the trip screen (owner Q7: start off). Default false.",
+        "navigationLower": "Navigation is spoken 30% lower than the other voice lines. Default false.",
+        "alwaysPlayRequests": "A ringing trip request plays even when the phone is on silent, while the app is open (Android also when locked; a locked iPhone needs Apple's critical alerts, not granted yet: owner Q6). Default true.",
+        "flash": "On a new ringing request and a new message the whole screen blinks white 3 times fast (owner Q8). Default false.",
+        "torch": "While flash is on, the phone torch flashes 3 times too; read only while flash is on. No torch, or the torch is busy: the screen blink only, never an error. Default true.",
+        "vibrate": "The phone vibrates on a new ringing request and a new message. Default true.",
+        "volume": "Loudness of every Movera sound and of the voice, from 0 to 1, inside the phone's own volume (Movera never changes the phone volume; owner Q9). Default 0.7."
+      },
+      "voiceIds": [
+        "clear",
+        "calm",
+        "warm",
+        "fast",
+        "soft",
+        "deep",
+        "bright",
+        "slow",
+        "low",
+        "strong"
+      ],
+      "ranges": {
+        "volume": [
+          0,
+          1
+        ]
+      },
+      "check": "Every key is optional (a missing key is its start value) and no other key is allowed. On save and publish of country_rules an unknown key, a voiceId outside voiceIds, a switch that is not true or false, or a volume outside 0 to 1 is refused: 400 invalid_document, nothing saved."
+    },
+    "apps": "GET /driver/config, and the document fetched again after every config_published of /driver/config/stream, carries DriverAppConfig.driverSound, written by the server from the zone's CountryRules.driverSound (its own country_rules, else its country's Standard), always complete: a missing or bad stored value is served as its start value.",
+    "driverChoiceWins": "A start value is used only until the driver changes that switch in the app; the driver's own choice is kept on the phone and always wins. The server never stores the driver's choice.",
+    "olderServer": "A server older than 0.18.346 sends no driverSound: the driver app uses configDefaults.driverSound.",
+    "voices": "The 10 voices are made on the phone from its own text-to-speech voice (voice, pitch, speed); no paid service and no text leaves the phone (owner Q2). The same 10 ids in every language; each app shows its own words for them.",
+    "rider": "Nothing for the rider app (owner Q1 2026-12-30: hearing not now, 2027)."
   },
   "tripPath": {
     "note": "v0.17.0 (owner 2026-10-29, driver past ride detail; CONTRACT.md §25): the route of an ended trip for the trip's own driver or rider, drawn on the past-ride map with pickup and drop-off pins.",
