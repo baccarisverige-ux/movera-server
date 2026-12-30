@@ -218,12 +218,35 @@ describe("G4 decision 1 + E6: a push with sound and vibration for a new offer", 
     // A saved Echo wins over the zone start.
     await setApp("echo", true);
     expect(await namedSound()).toEqual({ sound: "offer", offerSoundId: "echo" });
+    // A saved Movera wins too: exactly today's push, never the zone's Sonar.
+    await setApp("movera", true);
+    expect(await namedSound()).toEqual({ sound: "offer", offerSoundId: undefined });
     // Zone start movera (or none set): today's push.
     await setApp(null, true);
     await zoneStart("movera");
     expect(await namedSound()).toEqual({ sound: "offer", offerSoundId: undefined });
     await zoneStart(null);
     expect(await namedSound()).toEqual({ sound: "offer", offerSoundId: undefined });
+    await setApp(null, false);
+  });
+
+  it("F1: a saved Movera in a Sonar zone (app with the picker) gets exactly today's push on both platforms", async () => {
+    await zoneStart("sonar");
+    await setApp("movera", true);
+    for (const platform of ["android", "ios"] as const) await database.db.insertInto("push_devices").values({ token: `mv-${platform}`, actor: "driver", subject_id: drivers.A.id, session_id: null, provider: "fcm", platform, app_version: null, locale: null, updated_at: clock.now }).execute();
+    await book();
+    const sender = new FakeSender();
+    await new PushDispatcher(database.db, sender, { clock: () => clock.now, sleep: async () => {} }).sweep();
+    const sent = sender.sent.filter((m) => m.token.startsWith("mv-") && m.data?.["kind"] === "new_offer");
+    expect(sent).toHaveLength(2);
+    for (const m of sent) {
+      expect(m).not.toHaveProperty("offerSoundId");
+      const fcm = FcmSender.body(m) as Fcm;
+      expect(fcm.message.android.notification).toMatchObject({ channel_id: "movera_offers", sound: "movera_offer" });
+      expect(fcm.message.apns.payload.aps).toMatchObject({ sound: "movera_offer.caf" });
+    }
+    await database.db.deleteFrom("push_devices").where("token", "like", "mv-%").execute();
+    await zoneStart(null);
     await setApp(null, false);
   });
 

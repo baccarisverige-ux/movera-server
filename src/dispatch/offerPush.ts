@@ -1,6 +1,6 @@
 import type { Executor, Trx } from "../db/db.js";
 import { contract } from "../contract/contract.js";
-import { offerSoundNative } from "../push/offerSounds.js";
+import { isOfferSoundId, offerSoundNative } from "../push/offerSounds.js";
 import { driverSoundFor } from "../config/driverSound.js";
 import { notify } from "../notifications/service.js";
 import { ownLanguage, pickNoticeLanguage, TEXT_LANGUAGE } from "../notifications/noticeLanguage.js";
@@ -32,14 +32,15 @@ export function offerSound(kind: string): { sound: "offer" | "none"; vibrate: bo
 }
 
 /**
- * v0.18.346 (contract.json#driverSound.offerSounds.push; Fable check F1): the sound a loud offer push names. His saved id
- * (not movera) → that sound; else, once his app sent the offerSoundId key (a build with the 11 channels), the trip zone's
- * CountryRules.driverSound.offerSoundStart; else (an old build) nothing, so the push is exactly today's. movera is
- * today's sound, so it is never named.
+ * v0.18.346 (contract.json#driverSound.offerSounds.push; Fable check F1): the sound a loud offer push names. A saved id
+ * wins, movera included (movera = today's push); only with nothing saved and once his app sent the offerSoundId key (a
+ * build with the 11 channels), the trip zone's CountryRules.driverSound.offerSoundStart; else (an old build) nothing, so
+ * the push is exactly today's. movera is today's sound, so it is never named.
  */
 export async function pushOfferSound(trx: Trx, driverId: string, tripId: string): Promise<string | undefined> {
   const row = await trx.selectFrom("driver_phone_data").select(["offer_sound_id", "offer_sounds_app"]).where("driver_id", "=", driverId).executeTakeFirst();
-  if (offerSoundNative(row?.offer_sound_id) !== null) return row!.offer_sound_id as string;
+  const saved = row?.offer_sound_id;
+  if (isOfferSoundId(saved)) return offerSoundNative(saved) === null ? undefined : saved;
   if (row?.offer_sounds_app !== true) return undefined;
   const zoneId = (await trx.selectFrom("trips").select("zone_id").where("trip_id", "=", tripId).executeTakeFirst())?.zone_id;
   if (zoneId === undefined) return undefined;
