@@ -1,3 +1,4 @@
+import { offerSoundNative } from "./offerSounds.js";
 import { contract } from "../contract/contract.js";
 import { createSign } from "node:crypto";
 import { fitPush } from "./size.js";
@@ -116,6 +117,8 @@ export type PushMessage = {
   data: Record<string, string>;
   /** v0.18.6 (contract.json#driverOffers.push): offer = the Movera offer sound + vibration; none = quiet (Radar). */
   sound?: "offer" | "none";
+  /** v0.18.346 (contract.json#driverSound.offerSounds.push): the driver's saved offer sound; absent = today's sound. */
+  offerSoundId?: string;
   /** v0.18.6: seconds the push is still useful (until the offer runs out). */
   ttlSeconds?: number;
   /** Which app the device is (logs only, never sent to FCM; review of #337). */
@@ -164,6 +167,8 @@ export class FcmSender implements PushSender {
     if (message.sound !== undefined) {
       // v0.18.6 (G4 decision 1, E6): a new offer. Sound + vibration (Exclusive / assigned) or quiet (Radar).
       const loud = message.sound === "offer";
+      // v0.18.346: a saved sound other than movera uses its own channel / raw file / .caf; anything else today's values.
+      const own = loud ? offerSoundNative(message.offerSoundId) : null;
       return {
         message: {
           token: message.token,
@@ -174,13 +179,13 @@ export class FcmSender implements PushSender {
             ...(ttl ? { ttl: `${ttl}s` } : {}),
             notification: {
               click_action: "FLUTTER_NOTIFICATION_CLICK",
-              channel_id: loud ? NATIVE.androidChannel : NATIVE.androidQuietChannel,
-              ...(loud ? { sound: NATIVE.soundFile, default_vibrate_timings: true } : {}),
+              channel_id: loud ? (own?.androidChannel ?? NATIVE.androidChannel) : NATIVE.androidQuietChannel,
+              ...(loud ? { sound: own?.soundFile ?? NATIVE.soundFile, default_vibrate_timings: true } : {}),
             },
           },
           apns: {
             headers: { ...APNS_HEADERS, ...(ttl ? { "apns-expiration": String(Math.floor(Date.now() / 1000) + ttl) } : {}) },
-            payload: { aps: { ...aps(message), ...(loud ? { sound: NATIVE.iosSound, "interruption-level": "time-sensitive" } : {}) } },
+            payload: { aps: { ...aps(message), ...(loud ? { sound: own?.iosSound ?? NATIVE.iosSound, "interruption-level": "time-sensitive" } : {}) } },
           },
         },
       };

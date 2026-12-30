@@ -12,6 +12,8 @@ _props = OrderedDict()
 for _k in _DSF:
     if _k.startswith("batteryWarn"):
         _props[_k] = {**i(_DSF[_k], minimum=_DSR[_k][0], maximum=_DSR[_k][1]), "default": _DSD[_k]}
+    elif _k == "offerSoundStart":
+        _props[_k] = {**s(_DSF[_k], enum=_DS["settings"]["offerSoundIds"]), "default": _DSD[_k]}
     elif _k == "volume":
         _props[_k] = {**n(_DSF[_k], minimum=_DSR["volume"][0], maximum=_DSR["volume"][1]), "default": _DSD[_k]}
     else:
@@ -21,3 +23,18 @@ S["CountryRules"]["properties"]["driverSound"] = ref("DriverSoundSettings")
 S["DriverAppConfig"]["properties"]["driverSound"] = {"allOf": [ref("DriverSoundSettings")], "description": _V346 + _DS["apps"] + " " + _DS["olderServer"]}
 _g = PATHS["/driver/config"]["get"]
 _g["description"] = (_g.get("description", "") + " " + _V346 + _DS["apps"] + " " + _DS["noPush"] + " " + _DS["olderServer"]).strip()
+
+# Offer sounds (owner ~19:20 UTC 30 Dec): the driver's own choice on the preferences path, shown read only to the admin.
+_OS = _DS["offerSounds"]
+S["OfferSoundId"] = s(_V346 + _OS["note"] + " " + _OS["namesRule"], enum=_OS["ids"])
+assert "offerSoundId" not in S["DriverPreferences"]["properties"] and "offerSoundId" not in S["DriverPreferencesUpdate"]["properties"]
+S["DriverPreferences"]["properties"]["offerSoundId"] = {"allOf": [ref("OfferSoundId")], "description": _V346 + _OS["driverChoice"]}
+S["DriverPreferencesUpdate"]["properties"]["offerSoundId"] = {"oneOf": [ref("OfferSoundId"), {"type": "null"}], "description": _V346 + _OS["driverChoice"] + " " + _OS["olderServer"]}
+S["AdminDriverPreferences"]["properties"]["offerSoundId"] = {"oneOf": [ref("OfferSoundId"), {"type": "null"}], "description": _V346 + "The driver's own new-offer sound, read only; null = none saved (the zone's start sound plays)."}
+for _m in ("get", "put"):
+    _o = PATHS["/driver/preferences"][_m]
+    _o["description"] = (_o.get("description", "") + " " + _V346 + _OS["driverChoice"]).strip()
+_o = PATHS["/driver/preferences"]["put"]
+_o["description"] += " " + _OS["olderServer"]
+_o = PATHS["/admin/drivers/{driverId}/preferences"]["get"]
+_o["description"] = (_o.get("description", "") + " " + _V346 + "AdminDriverPreferences.offerSoundId: the driver's own new-offer sound (read only).").strip()

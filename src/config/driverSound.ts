@@ -2,6 +2,7 @@ import { z } from "zod";
 import { contract } from "../contract/contract.js";
 import type { Executor } from "../db/db.js";
 import { liveDocument } from "./service.js";
+import { isOfferSoundId, OFFER_SOUND_IDS } from "../push/offerSounds.js";
 
 /**
  * Contract v0.18.346 (contract.json#driverSound; SOUND-VOICE-ACCESSIBILITY, owner 2026-12-30, answers Q1-Q9): the start
@@ -14,11 +15,12 @@ import { liveDocument } from "./service.js";
  * 5 (1-20); critical < second < first after each missing key takes its start value, else 400 invalid_request reason
  * battery_warn_order. Served: three levels out of order are served as their three start values.
  * Trip voice (owner 19:05 UTC 30 Dec "Yes, one man voice, on/off only"): tripVoice, a switch, start true (replaces the draft's
- * 10 voice ids; never released).
+ * 10 voice ids; never released). offerSoundStart (owner ~19:20 UTC 30 Dec): one of the 11 offer sounds, start movera.
  */
 
 export type DriverSound = {
   tripVoice: boolean;
+  offerSoundStart: string;
   tripEvents: boolean;
   deviceIssues: boolean;
   batteryWarnFirst: number;
@@ -36,6 +38,7 @@ export type DriverSound = {
 /** The owner's start values (plan 4a, 2026-12-30); the contract copy's configDefaults.driverSound wins when it has them. */
 const FALLBACK: DriverSound = {
   tripVoice: true,
+  offerSoundStart: "movera",
   tripEvents: true,
   deviceIssues: true,
   batteryWarnFirst: 25,
@@ -51,6 +54,7 @@ const FALLBACK: DriverSound = {
 };
 
 const Volume = z.number().min(0).max(1);
+const OfferSound = z.string().refine((v) => isOfferSoundId(v));
 /** contract.json#driverSound.settings.ranges: whole battery percents. */
 export const BATTERY_RANGES = { batteryWarnFirst: [5, 50], batteryWarnSecond: [5, 50], batteryWarnCritical: [1, 20] } as const;
 const BATTERY_KEYS = ["batteryWarnFirst", "batteryWarnSecond", "batteryWarnCritical"] as const;
@@ -58,6 +62,7 @@ const Battery = (key: (typeof BATTERY_KEYS)[number]) => z.number().int().min(BAT
 /** Every key optional, no other key (contract.json#driverSound.settings.check). */
 const DriverSoundBody = z.strictObject({
   tripVoice: z.boolean().optional(),
+  offerSoundStart: OfferSound.optional(),
   tripEvents: z.boolean().optional(),
   deviceIssues: z.boolean().optional(),
   batteryWarnFirst: Battery("batteryWarnFirst").optional(),
@@ -87,6 +92,7 @@ export function driverSoundOf(rules: unknown): DriverSound {
     volume: Volume.safeParse(raw["volume"]).success ? (raw["volume"] as number) : d.volume,
   };
   for (const key of BOOLEAN_KEYS) out[key] = typeof raw[key] === "boolean" ? (raw[key] as boolean) : d[key];
+  out.offerSoundStart = isOfferSoundId(raw["offerSoundStart"]) ? raw["offerSoundStart"] : d.offerSoundStart;
   for (const key of BATTERY_KEYS) out[key] = Battery(key).safeParse(raw[key]).success ? (raw[key] as number) : d[key];
   if (!(out.batteryWarnCritical < out.batteryWarnSecond && out.batteryWarnSecond < out.batteryWarnFirst)) {
     out.batteryWarnFirst = d.batteryWarnFirst;
@@ -106,6 +112,7 @@ export function driverSoundProblem(document: unknown): string | null {
   if (issue.code === "unrecognized_keys") return `driverSound.${issue.keys[0]} is not a field`;
   const path = issue.path.length > 0 ? `driverSound.${issue.path.join(".")}` : "driverSound";
   if (path === "driverSound") return "driverSound must be an object";
+  if (path === "driverSound.offerSoundStart") return `driverSound.offerSoundStart must be one of ${OFFER_SOUND_IDS.join(", ")}`;
   if (path === "driverSound.volume") return "driverSound.volume must be a number from 0 to 1";
   for (const key of BATTERY_KEYS) if (path === `driverSound.${key}`) return `${path} must be a whole number from ${BATTERY_RANGES[key][0]} to ${BATTERY_RANGES[key][1]}`;
   return `${path} must be true or false`;

@@ -19562,7 +19562,11 @@ paths:
       operationId: getDriverPreferences
       summary: Own ride preferences
       description: 'v0.18.26: GET /driver/preferences -> DriverPreferences; PUT /driver/preferences DriverPreferencesUpdate
-        -> DriverPreferences.'
+        -> DriverPreferences. v0.18.346: DriverPreferences.offerSoundId: the driver''s own choice, kept on the server (GET
+        / PUT /driver/preferences) so the offer push can carry it. Missing = the zone''s offerSoundStart. PUT: offerSoundId
+        missing = unchanged (an app build without the picker never clears it); null = back to the zone''s start sound; an
+        id outside ids = 400 invalid_request, reason unknown_offer_sound, nothing saved. AdminDriverPreferences.offerSoundId
+        shows it read only (null = none saved).'
       tags:
       - Driver · Account
       x-actor:
@@ -19602,7 +19606,14 @@ paths:
         categoriesOff holds the trip''s category. Driver.categoryIds (given by the admin from the car) is unchanged by this
         choice. Owner 2026-11-04 ''Yes, respect it'': admin hand-sent offers (assign, radar to chosen drivers) and group /
         radar-zone sends skip him too; the send lists him in skipped with reason category_switched_off, and a single assign
-        to only him is 409 invalid_transition, reason category_switched_off.'
+        to only him is 409 invalid_transition, reason category_switched_off. v0.18.346: DriverPreferences.offerSoundId: the
+        driver''s own choice, kept on the server (GET / PUT /driver/preferences) so the offer push can carry it. Missing =
+        the zone''s offerSoundStart. PUT: offerSoundId missing = unchanged (an app build without the picker never clears it);
+        null = back to the zone''s start sound; an id outside ids = 400 invalid_request, reason unknown_offer_sound, nothing
+        saved. AdminDriverPreferences.offerSoundId shows it read only (null = none saved). A server older than 0.18.346 sends
+        no driverSound.offerSoundStart and refuses an unknown key in PUT /driver/preferences (400): the app sends offerSoundId
+        only when GET /driver/config carries driverSound.offerSoundStart, else keeps the choice on the phone and plays it
+        in the app only.'
       tags:
       - Driver · Account
       x-actor:
@@ -19820,7 +19831,8 @@ paths:
       summary: A driver's ride preferences (read-only, audited)
       description: 'v0.18.26: Owner 2026-11-04 ''Read-only on profile'': GET /admin/drivers/{driverId}/preferences (drivers.read;
         driver''s zones in scope, else 403 zone_out_of_scope; unknown 404 driver_not_found) -> AdminDriverPreferences { driverId,
-        categoriesOff, updatedAt }. Audit line driver.preferences_viewed.'
+        categoriesOff, updatedAt }. Audit line driver.preferences_viewed. v0.18.346: AdminDriverPreferences.offerSoundId:
+        the driver''s own new-offer sound (read only).'
       tags:
       - Admin · People
       x-actor:
@@ -56394,6 +56406,14 @@ components:
           - type: 'null'
           description: null until the driver saves once on the server; the app then uploads the choice it kept on the phone
             once (one-time upload) and afterwards follows the server.
+        offerSoundId:
+          allOf:
+          - $ref: '#/components/schemas/OfferSoundId'
+          description: 'v0.18.346: DriverPreferences.offerSoundId: the driver''s own choice, kept on the server (GET / PUT
+            /driver/preferences) so the offer push can carry it. Missing = the zone''s offerSoundStart. PUT: offerSoundId
+            missing = unchanged (an app build without the picker never clears it); null = back to the zone''s start sound;
+            an id outside ids = 400 invalid_request, reason unknown_offer_sound, nothing saved. AdminDriverPreferences.offerSoundId
+            shows it read only (null = none saved).'
     DriverPreferencesUpdate:
       type: object
       required:
@@ -56407,6 +56427,17 @@ components:
           maxItems: 50
           description: The ride categories the driver switched off in Ride preferences (CategoryId[]; an unknown id is 400
             invalid_request, reason unknown_category). Empty = every category his account and car allow.
+        offerSoundId:
+          oneOf:
+          - $ref: '#/components/schemas/OfferSoundId'
+          - type: 'null'
+          description: 'v0.18.346: DriverPreferences.offerSoundId: the driver''s own choice, kept on the server (GET / PUT
+            /driver/preferences) so the offer push can carry it. Missing = the zone''s offerSoundStart. PUT: offerSoundId
+            missing = unchanged (an app build without the picker never clears it); null = back to the zone''s start sound;
+            an id outside ids = 400 invalid_request, reason unknown_offer_sound, nothing saved. AdminDriverPreferences.offerSoundId
+            shows it read only (null = none saved). A server older than 0.18.346 sends no driverSound.offerSoundStart and
+            refuses an unknown key in PUT /driver/preferences (400): the app sends offerSoundId only when GET /driver/config
+            carries driverSound.offerSoundStart, else keeps the choice on the phone and plays it in the app only.'
     EmergencyContact:
       type: object
       description: 'v0.18.26: EmergencyContact { name 1-80, phone (digits, optional leading +, 3-15 digits), relation? 0-40
@@ -56545,6 +56576,12 @@ components:
           oneOf:
           - $ref: '#/components/schemas/Timestamp'
           - type: 'null'
+        offerSoundId:
+          oneOf:
+          - $ref: '#/components/schemas/OfferSoundId'
+          - type: 'null'
+          description: 'v0.18.346: The driver''s own new-offer sound, read only; null = none saved (the zone''s start sound
+            plays).'
     IceServer:
       type: object
       description: 'v0.18.38: ice.servers come from the server environment (STUN/TURN URLs; TURN gets time-limited credentials
@@ -72516,12 +72553,13 @@ components:
       description: 'v0.18.346: Admin › Pricing › Tips & limits per country › Driver sounds: CountryRules.driverSound of the
         country standard (a zone''s own country_rules may set them), saved and published with the country_rules document (settings.edit
         / settings.publish), like CountryRules.chat. Never saved = configDefaults.driverSound. Every key is optional (a missing
-        key is its start value) and no other key is allowed. On save and publish of country_rules an unknown key, a switch
-        that is not true or false, a volume outside 0 to 1, or a battery level that is not a whole number inside its range
-        is refused: 400 invalid_document, nothing saved. Battery levels out of order (driverSound.settings.order) are refused:
-        400 invalid_request, reason battery_warn_order, nothing saved. Order: batteryWarnCritical < batteryWarnSecond < batteryWarnFirst,
-        compared after each missing key takes its start value. A start value is used only until the driver changes that switch
-        in the app; the driver''s own choice is kept on the phone and always wins. The server never stores the driver''s choice.'
+        key is its start value) and no other key is allowed. On save and publish of country_rules an unknown key, an offerSoundStart
+        outside offerSoundIds, a switch that is not true or false, a volume outside 0 to 1, or a battery level that is not
+        a whole number inside its range is refused: 400 invalid_document, nothing saved. Battery levels out of order (driverSound.settings.order)
+        are refused: 400 invalid_request, reason battery_warn_order, nothing saved. Order: batteryWarnCritical < batteryWarnSecond
+        < batteryWarnFirst, compared after each missing key takes its start value. A start value is used only until the driver
+        changes that switch in the app; the driver''s own choice is kept on the phone and always wins. The server never stores
+        the driver''s choice.'
       properties:
         tripVoice:
           type: boolean
@@ -72530,6 +72568,24 @@ components:
             man voice, on/off only": replaces the 10 voices of the first draft). The voice is the phone''s best man voice
             for the app language; with none, the phone''s voice made deeper. Default true.'
           default: true
+        offerSoundStart:
+          type: string
+          enum:
+          - movera
+          - sonar
+          - echo
+          - hop
+          - twin
+          - ladder
+          - blip
+          - signal
+          - glide
+          - knock
+          - wave
+          description: 'The new-offer sound a driver starts with until they pick their own (DriverPreferences.offerSoundId):
+            one of the 11 ids of driverSound.offerSounds.ids, movera = today''s Movera offer sound (owner ~19:20 UTC 30 Dec
+            "Yes, use all 10 + today''s as no. 1", locked phone too; set approved as heard at Rules 635e622a). Default movera.'
+          default: movera
         tripEvents:
           type: boolean
           description: 'Say trip events aloud: a new request that rings, rider cancelled, rider on the way, waiting time started,
@@ -72598,3 +72654,21 @@ components:
             never changes the phone volume; owner Q9). Default 0.7.
           default: 0.7
       additionalProperties: false
+    OfferSoundId:
+      type: string
+      enum:
+      - movera
+      - sonar
+      - echo
+      - hop
+      - twin
+      - ladder
+      - blip
+      - signal
+      - glide
+      - knock
+      - wave
+      description: 'v0.18.346: The driver picks the sound of a new ringing offer out of 11 (owner ~19:20 UTC 30 Dec "Yes,
+        use all 10 + today''s as no. 1", locked phone too; set approved as heard at Rules 635e622a); it plays in the app and,
+        through the offer push, on a locked phone. Radar offers stay quiet. The names are the same in every language (owner
+        ~19:30 UTC 30 Dec "Same everywhere"); movera is shown as Movera.'

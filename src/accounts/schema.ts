@@ -25,6 +25,8 @@ export interface DriverPhoneDataTable {
   driver_id: string;
   categories_off: ColumnType<string[], string[] | undefined, string[]>;
   preferences_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** v0.18.346 migration 0258 (contract.json#driverSound.offerSounds): the driver's own offer sound; null = none saved. */
+  offer_sound_id: ColumnType<string | null, string | null | undefined, string | null>;
   emergency_contacts: ColumnType<unknown, string | undefined, string>;
   contacts_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
 }

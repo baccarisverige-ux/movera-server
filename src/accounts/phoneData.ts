@@ -1,3 +1,4 @@
+import { isOfferSoundId } from "../push/offerSounds.js";
 import "./schema.js";
 import { sql } from "kysely";
 import type { Executor, Trx } from "../db/db.js";
@@ -154,12 +155,21 @@ export async function importPlaces(trx: Trx, riderId: string, items: PlaceInput[
 const ensureRow = (trx: Trx, driverId: string) =>
   trx.insertInto("driver_phone_data").values({ driver_id: driverId }).onConflict((c) => c.column("driver_id").doNothing()).execute();
 
-export async function driverPreferences(ex: Executor, driverId: string) {
-  const row = await ex.selectFrom("driver_phone_data").select(["categories_off", "preferences_at"]).where("driver_id", "=", driverId).executeTakeFirst();
-  return { categoriesOff: row?.categories_off ?? [], updatedAt: row?.preferences_at?.toISOString() ?? null };
+/** v0.18.346 (contract.json#driverSound.offerSounds.driverChoice): offerSoundId only when the driver saved one (missing = the zone's start). */
+export async function driverPreferences(ex: Executor, driverId: string): Promise<{ categoriesOff: string[]; updatedAt: string | null; offerSoundId?: string }> {
+  const row = await ex.selectFrom("driver_phone_data").select(["categories_off", "preferences_at", "offer_sound_id"]).where("driver_id", "=", driverId).executeTakeFirst();
+  const sound = isOfferSoundId(row?.offer_sound_id) ? row.offer_sound_id : undefined;
+  return { categoriesOff: row?.categories_off ?? [], updatedAt: row?.preferences_at?.toISOString() ?? null, ...(sound === undefined ? {} : { offerSoundId: sound }) };
 }
 
-export async function saveDriverPreferences(trx: Trx, driverId: string, categoriesOff: string[], now: Date) {
+/**
+ * offerSoundId (v0.18.346): undefined = unchanged (an app build without the picker never clears it); null = back to the
+ * zone's start sound; an id outside the 11 = 400 invalid_request reason unknown_offer_sound, nothing saved.
+ */
+export async function saveDriverPreferences(trx: Trx, driverId: string, categoriesOff: string[], now: Date, offerSoundId?: string | null) {
+  if (offerSoundId !== undefined && offerSoundId !== null && !isOfferSoundId(offerSoundId)) {
+    throw new ApiError("invalid_request", "Unknown offer sound.", { reason: "unknown_offer_sound", details: [offerSoundId] });
+  }
   const off = [...new Set(categoriesOff)];
   if (off.length) {
     const known = await trx.selectFrom("categories").select("category_id").where("category_id", "in", off).execute();
@@ -167,7 +177,7 @@ export async function saveDriverPreferences(trx: Trx, driverId: string, categori
     if (unknown.length) throw new ApiError("invalid_request", "Unknown ride category.", { reason: "unknown_category", details: unknown });
   }
   await ensureRow(trx, driverId);
-  await trx.updateTable("driver_phone_data").set({ categories_off: off, preferences_at: now }).where("driver_id", "=", driverId).execute();
+  await trx.updateTable("driver_phone_data").set({ categories_off: off, preferences_at: now, ...(offerSoundId === undefined ? {} : { offer_sound_id: offerSoundId }) }).where("driver_id", "=", driverId).execute();
   return driverPreferences(trx, driverId);
 }
 
@@ -257,5 +267,7 @@ export async function adminDriverPreferences(trx: Trx, who: Principal, driverId:
   if (!who.zones.includes("*") && !row.zone_ids.some((z) => adminCoversZone(who, z))) throw new ApiError("forbidden", "This driver is outside your zones.", { reason: "zone_out_of_scope" });
   const prefs = await driverPreferences(trx, driverId);
   await audit(trx, { adminId: who.subjectId, action: "driver.preferences_viewed", targetType: "driver", targetId: driverId, detail: { count: prefs.categoriesOff.length }, at: now });
-  return { driverId, ...prefs };
+  // v0.18.346: the driver's own offer sound, read only (null = none saved).
+  const { offerSoundId, ...rest } = prefs;
+  return { driverId, ...rest, offerSoundId: offerSoundId ?? null };
 }
