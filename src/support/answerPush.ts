@@ -57,7 +57,9 @@ export async function pushStaffMessage(ex: Executor, ticket: Ticket, text: strin
     body: text.length > 300 ? `${text.slice(0, 299)}…` : text,
     deepLink: SUPPORT_ANSWER_PUSH.deepLink.rider.replace("{ticketId}", ticket.ticket_id),
     bell: true,
-    data: { ticketId: ticket.ticket_id },
+    // L-STAFF-PUSH-LANGUAGE: the title in every language, as the Movera message does (moveraMessage.ts), so the bell
+    // reads in the rider's language of the moment; the text a staff member wrote stays as written.
+    data: { ticketId: ticket.ticket_id, texts: { title: STAFF_TITLE } },
   }, now);
 }
 
