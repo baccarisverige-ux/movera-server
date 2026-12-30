@@ -35,7 +35,7 @@ export type PayoutBreakdownView = { rides: Money; tips: Money; ridesAndTips: Mon
 export type PayoutDetails = { breakdown: PayoutBreakdownView; adjustments: PayoutAdjustmentView[] };
 
 /** The payout row fields the details need (admin/payouts.ts PayoutRow). */
-export type PayoutDetailsRow = { payout_id: string; driver_id: string; currency: string; amount_minor: string | number; lines: unknown; status: string; period_start: Date };
+export type PayoutDetailsRow = { payout_id: string; driver_id: string; currency: string; amount_minor: string | number; lines: unknown; status: string; period_start: Date; settled_debt_minor?: string | number | null; payee_fleet_id?: string | null };
 
 /** A lost dispute's label: the server's text in the driver's language (own, else his country's, else en). */
 export const DISPUTE_LABEL: Record<Lang, string> = { sv: "Kortbetalning bestriden", en: "Card payment disputed", fr: "Paiement par carte contesté" };
@@ -151,7 +151,8 @@ async function debtsOf(ex: Executor, rows: readonly PayoutDetailsRow[], linked: 
       if (rest > 0) out.set(r.payout_id, { amount: money(-rest), state: "carried" });
       continue;
     }
-    let fromLastWeek = r.status === "paid" ? (netted.get(r.payout_id) ?? 0) : 0;
+    // 0.18.343 (debtModel.driverOwesNetting): a payout paid by hand that settled what he owed shows that part too.
+    let fromLastWeek = r.status === "paid" ? (netted.get(r.payout_id) ?? 0) + Number(r.settled_debt_minor ?? 0) : 0;
     if (r.status === "pending" && amount > 0) fromLastWeek = Math.min(amount, await nettedNow(ex, r));
     if (fromLastWeek > 0) {
       out.set(r.payout_id, { amount: money(-fromLastWeek), state: "fromLastWeek" });
@@ -188,12 +189,12 @@ async function heldOf(ex: Executor, ids: readonly string[]): Promise<Map<string,
 }
 
 /**
- * What the card transfer of an unpaid payout will net now (connect.ts claimTransfer: older open payouts below 0, only
- * for a driver with an active payout account and a payout not yet transferred). 0 otherwise.
+ * What paying an unpaid payout will net now: its open payouts below 0 (connect.ts claimTransfer for the card transfer;
+ * owner 2026-12-29 fault 6, debtModel.driverOwesNetting: also Mark as paid by hand, every open payout below 0). 0 for a
+ * payout already transferred or a company's money.
  */
 async function nettedNow(ex: Executor, r: PayoutDetailsRow): Promise<number> {
-  const account = await ex.selectFrom("driver_payout_accounts").select("status").where("driver_id", "=", r.driver_id).executeTakeFirst();
-  if (account?.status !== "active") return 0;
+  if (r.payee_fleet_id) return 0;
   if (await ex.selectFrom("card_transfers").select("payout_id").where("payout_id", "=", r.payout_id).executeTakeFirst()) return 0;
   const row = await ex
     .selectFrom("payouts as p")
@@ -202,7 +203,6 @@ async function nettedNow(ex: Executor, r: PayoutDetailsRow): Promise<number> {
     .where("p.currency", "=", r.currency)
     .where("p.amount_minor", "<", "0")
     .where("p.status", "in", ["pending", "pending_approval"])
-    .where("p.period_start", "<", r.period_start)
     .executeTakeFirst();
   return Math.max(0, -Number(row?.sum ?? 0));
 }

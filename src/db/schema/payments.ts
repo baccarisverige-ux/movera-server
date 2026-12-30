@@ -69,6 +69,8 @@ export interface PayoutsTable {
   payee_fleet_id: ColumnType<string | null, string | null | undefined, string | null>;
   /** 0230: made from stamped entries, split per payee; false = today's way. */
   payee_split: ColumnType<boolean, boolean | undefined, boolean>;
+  /** 0.18.343 (0257, debtModel.driverOwes.netting): the part settled against what he owed when paid by hand; null = none. */
+  settled_debt_minor: ColumnType<string | null, number | string | null | undefined, number | string | null>;
 }
 
 export interface WalletEntriesTable {

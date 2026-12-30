@@ -12,7 +12,9 @@ export type PromotionAction = "draft" | "start" | "pause" | "end" | "budget" | "
 
 export const PERMISSION_OF: Record<PromotionAction, string> = {
   draft: "riders.promotions",
-  voucher: "riders.promotions",
+  // Owner 2026-12-29 (fault 3 "Finance admin, max 500 kr"; contract.json#promotions.vouchers.moneyRules): a voucher is
+  // wallet money, so only a finance admin makes, pauses or ends one.
+  voucher: "finance.edit",
   start: "riders.promotions.start",
   pause: "riders.promotions.start",
   end: "riders.promotions.start",

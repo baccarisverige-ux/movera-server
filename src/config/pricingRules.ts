@@ -11,7 +11,7 @@ type Profile = { id: string; name: string; isDefault: boolean; days: number[]; w
 type Doc = {
   categories: Record<string, Category>;
   fees: Record<string, unknown>;
-  fixedRoutes: { id: string; from: string; to: string; price: Money }[];
+  fixedRoutes: { id: string; from: string; to: string; price: Money; fromPlace?: unknown; toPlace?: unknown }[];
   surge: { maxMultiplier: number; smart: { activeFrom?: string; activeTo?: string; profiles: Profile[] }; scheduled: { id: string; name?: string; multiplier: number; startsAt: string; endsAt: string }[] };
 };
 
@@ -72,6 +72,13 @@ export function pricingProblems(document: unknown): string[] {
   for (const route of doc.fixedRoutes) {
     if (!route.from.trim() || !route.to.trim()) add(`fixedRoutes.${route.id}`, "a fixed route needs a from and a to place");
     if (!(route.price.amountMinor > 0)) add(`fixedRoutes.${route.id}`, "a fixed route needs a price above 0");
+    // v0.18.343 (contract.json#pricing.fixedRoutePlaces): each place, when given, is a point with a radius of 50 to 5 000 m.
+    for (const key of ["fromPlace", "toPlace"] as const) {
+      const p = route[key] as { lat?: unknown; lng?: unknown; radiusMeters?: unknown } | null | undefined;
+      if (p === undefined || p === null) continue;
+      const ok = typeof p.lat === "number" && p.lat >= -90 && p.lat <= 90 && typeof p.lng === "number" && p.lng >= -180 && p.lng <= 180 && typeof p.radiusMeters === "number" && p.radiusMeters >= 50 && p.radiusMeters <= 5000;
+      if (!ok) add(`fixedRoutes.${route.id}.${key}`, "a place needs a point and a radius of 50 to 5000 m");
+    }
   }
   const smart = doc.surge.smart;
   if ((smart.activeFrom !== undefined && !TIME.test(smart.activeFrom)) || (smart.activeTo !== undefined && !TIME.test(smart.activeTo))) add("surge.smart.active", "active hours must be like 06:00");

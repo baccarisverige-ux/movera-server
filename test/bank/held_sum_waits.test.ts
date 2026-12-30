@@ -4,7 +4,7 @@ import { newId } from "../../src/ids.js";
 import { setCardStripe } from "../../src/payments/rideCard.js";
 import { Sim, type Driver, type Json } from "../e2e/harness.js";
 import { cardFake } from "../payments/cardFake.js";
-import { bankApproved } from "./bankReviewHelp.js";
+import { bankApproved, bankNotApproved } from "./bankReviewHelp.js";
 
 /** contract.json#bankPayouts.waitingSum (v0.18.332): what waits for the switch or for the driver's bank, never the running week. */
 const DAY = 86_400_000;
@@ -57,6 +57,8 @@ describe("heldBalance of an active account that is not paused", () => {
     await week(5000, 1);
     await zone(payouts === "on");
     if (bank === "approved") await bankApproved(db(), driver.id, sim.clock.now);
+    // v0.18.343 (driverBankDetails.approvedBank.stripeZone): a typed bank not approved yet keeps the card job waiting.
+    else await bankNotApproved(db(), driver.id, sim.clock.now);
     expect(await held()).toEqual(sek(waits));
   });
   it.each([["off"], ["on"]])("bank not approved, bank payouts %s: after what the driver owes from an earlier week, taken once", async (payouts) => {
@@ -64,6 +66,8 @@ describe("heldBalance of an active account that is not paused", () => {
     await week(1000, 2);
     await week(5000, 1);
     await zone(payouts === "on");
+    // v0.18.343 (driverBankDetails.approvedBank.stripeZone): a typed bank not approved yet keeps the card job waiting.
+    await bankNotApproved(db(), driver.id, sim.clock.now);
     expect(await held()).toEqual(sek(4800));
   });
   it("bank payouts on: a week that is paid to a company the driver left does not wait for the driver's bank", async () => {
@@ -72,6 +76,8 @@ describe("heldBalance of an active account that is not paused", () => {
     await week(3000, 2, { payee_split: true, payee_fleet_id: fleetId });
     await week(5000, 1);
     await zone(true);
+    // v0.18.343 (driverBankDetails.approvedBank.stripeZone): a typed bank not approved yet keeps the card job waiting.
+    await bankNotApproved(db(), driver.id, sim.clock.now);
     expect(await held()).toEqual(sek(5000));
   });
 });

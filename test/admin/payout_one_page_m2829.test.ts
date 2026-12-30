@@ -1,7 +1,11 @@
+import { vi } from "vitest";
+// Mark as paid on payout 2 below: the bank of every driver here is approved.
+vi.mock("../../src/drivers/bankApproved.js", () => import("../support/bankApproved.js"));
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Principal } from "../../src/auth/guard.js";
 import { driverPaidMovera } from "../../src/admin/driversOwing.js";
-import { driverPayouts, listPayouts, makePayouts, markPayoutPaid } from "../../src/admin/payouts.js";
+import { driverPayouts, listPayouts, makePayouts } from "../../src/admin/payouts.js";
+import { closePayoutByHand } from "../support/closePayout.js";
 import { adminDriverBonus } from "../../src/admin/trips.js";
 import type { TripRow } from "../../src/db/tripLog.js";
 import { owedByDriver } from "../../src/drivers/owes.js";
@@ -162,9 +166,17 @@ describe.each(CASES)("BQ-M28 + BQ-M29 x V44 x J8 ($name): a campaign entry, a la
     // with Driver paid Movera until they are booked, so book them first (payout 2), then pay payout 1's rest.
     const p2 = await pay(d1, WEEK2);
     expect(Number(p2.amount_minor)).toBe(c.bonusA + c.change);
-    await database.db.transaction().execute((trx) => driverPaidMovera(trx, SUPER, d1, { expectedOwed: m(rest1, c.currency), amount: m(rest1, c.currency), reason: "Bank transfer" }, PAID_AT));
-    await pay(d2, WEEK2);
-    await database.db.transaction().execute((trx) => markPayoutPaid(trx, SUPER, w2.p1.payout_id, {}, PAID_AT));
+    // v0.18.343 (debtModel.driverOwes.netting, owner 2026-12-29): payout 2 is set against payout 1's rest; paying it by
+    // hand settles that part of payout 1, then Driver paid Movera pays what is left and closes payout 1.
+    expect((await owedByDriver(database.db, [d1], c.currency)).get(d1)).toBe(rest1 - c.bonusA - c.change);
+    await closePayoutByHand(database.db, SUPER, p2.payout_id, PAID_AT);
+    expect((await owedByDriver(database.db, [d1], c.currency)).get(d1)).toBe(rest1 - c.bonusA - c.change);
+    await database.db.transaction().execute((trx) => driverPaidMovera(trx, SUPER, d1, { expectedOwed: m(rest1 - c.bonusA - c.change, c.currency), amount: m(rest1 - c.bonusA - c.change, c.currency), reason: "Bank transfer" }, PAID_AT));
+    const p2b = await pay(d2, WEEK2);
+    // v0.18.343 (debtModel.driverOwes.netting): the same for the second driver: his payout 2 paid by hand first.
+    await closePayoutByHand(database.db, SUPER, p2b.payout_id, PAID_AT);
+    // v0.18.343 (payoutSummary.markPaidBelowZero): a payout below 0 is closed only by Driver paid Movera.
+    await closePayoutByHand(database.db, SUPER, w2.p1.payout_id, PAID_AT);
     const [j8, m26] = [await payoutRow(w1.p1.payout_id), await payoutRow(w2.p1.payout_id)];
     expect(j8.status).toBe("paid");
     expect(m26.status).toBe("paid");

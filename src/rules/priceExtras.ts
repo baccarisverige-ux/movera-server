@@ -12,8 +12,6 @@ export type PriceExtras = {
 };
 
 const KEYS = ["fixedRouteId", "pickupInAirportZone", "dropoffInAirportZone"] as const;
-/** What the rider sends and must repeat on POST /trips. */
-const RIDER_KEYS = ["fixedRouteId"] as const;
 
 /** The extras of a request, without the ones left at their "nothing asked" value (0 seats, false, absent). */
 export function extrasOf(body: Record<string, unknown> | null | undefined): PriceExtras {
@@ -26,11 +24,13 @@ export function extrasOf(body: Record<string, unknown> | null | undefined): Pric
   return out as PriceExtras;
 }
 
-/** The trip asks for what its quote was priced with (only the rider's own extras are compared). */
-export function sameExtras(a: Record<string, unknown> | null | undefined, b: Record<string, unknown> | null | undefined): boolean {
-  const x = extrasOf(a);
-  const y = extrasOf(b);
-  return RIDER_KEYS.every((key) => x[key] === y[key]);
+/**
+ * The trip asks for what its quote was priced with (only the rider's own extras are compared). What the rider sends
+ * and must repeat on POST /trips: Fable money check 2026-12-29 fault 12 (contract.json#pricing.fixedRoutePlaces): none
+ * any more; the fixed route is the server's choice from the ride's places (fixedRoutePlaces.ts). So it always holds.
+ */
+export function sameExtras(_a: Record<string, unknown> | null | undefined, _b: Record<string, unknown> | null | undefined): boolean {
+  return true;
 }
 
 /** v0.7.1: babySeats / childSeats (v0.6.0, read for one release) above 0 on any category but Child Seat. */
@@ -39,8 +39,7 @@ export function asksSeatOutsideChildSeat(body: Record<string, unknown> | null | 
   return categoryId !== "child_seat" && (n("babySeats") > 0 || n("childSeats") > 0);
 }
 
-/** What the rider may set: only the fixed route (airport flags they send are ignored, v0.7.1). */
-export function riderExtras(body: Record<string, unknown> | null | undefined): PriceExtras {
-  const route = body?.["fixedRouteId"];
-  return typeof route === "string" && route !== "" ? { fixedRouteId: route } : {};
+/** What the rider may set: nothing since v0.18.343 (the fixed route is the server's; airport flags are ignored, v0.7.1). */
+export function riderExtras(_body: Record<string, unknown> | null | undefined): PriceExtras {
+  return {};
 }

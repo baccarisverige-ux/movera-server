@@ -21,7 +21,7 @@ describe("pricing document checks (admin demo validateZoneBook)", () => {
     d.categories.premium.perKm = sek(-1);
     d.categories.pet.waiting.noShowFee = sek(-5);
     d.fees.reservationFee = sek(-1);
-    d.fixedRoutes = [{ id: "R1", from: " ", to: "B", categoryId: "economy", price: sek(0) }];
+    d.fixedRoutes = [{ id: "R1", from: " ", to: "B", categoryId: "economy", price: sek(0), fromPlace: { lat: 59.33, lng: 18.06, radiusMeters: 10 } }];
     d.surge.smart.activeFrom = "25:00";
     d.surge.smart.profiles[0].isDefault = true;
     d.surge.smart.profiles[1].name = " ";
@@ -38,6 +38,7 @@ describe("pricing document checks (admin demo validateZoneBook)", () => {
       "fees.reservationFee: fees must be 0 or more",
       "fixedRoutes.R1: a fixed route needs a from and a to place",
       "fixedRoutes.R1: a fixed route needs a price above 0",
+      "fixedRoutes.R1.fromPlace: a place needs a point and a radius of 50 to 5000 m",
       "surge.smart.active: active hours must be like 06:00",
       "surge.smart.profiles: smart surge needs exactly one Normal (fallback) profile",
       "surge.smart.rush: every time profile needs a name",
@@ -59,10 +60,11 @@ describe("pricing document checks (admin demo validateZoneBook)", () => {
 describe("request extras", () => {
   it("keeps only what prices the ride (v0.7.1: the rider sends only a fixed route; seats and airport flags are not extras)", () => {
     expect(extrasOf({ babySeats: 0, childSeats: 2, airportPickup: false, airportDropoff: true, fixedRouteId: "R1", pickupInAirportZone: true, other: 1 })).toEqual({ fixedRouteId: "R1", pickupInAirportZone: true });
-    expect(riderExtras({ fixedRouteId: "R1", pickupInAirportZone: true, airportPickup: true })).toEqual({ fixedRouteId: "R1" });
+    // v0.18.343 (pricing.fixedRoutePlaces): the rider sets nothing; the fixed route is the server's choice from the places.
+    expect(riderExtras({ fixedRouteId: "R1", pickupInAirportZone: true, airportPickup: true })).toEqual({});
     expect(extrasOf(null)).toEqual({});
     expect(sameExtras({ fixedRouteId: "R1", pickupInAirportZone: true }, { fixedRouteId: "R1" })).toBe(true);
-    expect(sameExtras({ fixedRouteId: "R1" }, { fixedRouteId: "R2" })).toBe(false);
+    expect(sameExtras({ fixedRouteId: "R1" }, { fixedRouteId: "R2" })).toBe(true);
   });
 
   it("v0.7.1: overlapping scheduled windows, the higher counts; else 1", () => {

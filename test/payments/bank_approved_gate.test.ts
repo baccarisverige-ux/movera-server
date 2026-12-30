@@ -7,9 +7,12 @@ import { PLACES, Sim, type Admin, type Driver, type Rider } from "../e2e/harness
 import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 import { insertTrip } from "../support/seed.js";
 import { cardFake } from "./cardFake.js";
+import { bankNotApproved } from "../bank/bankReviewHelp.js";
 
 /**
- * Money leaves to a driver only while his bank is approved (src/drivers/bankApproved.ts). Here nobody's bank is: the payout
+ * Money leaves to a driver only while his bank is approved (src/drivers/bankApproved.ts). Here nobody's bank is (the driver
+ * typed one that nobody approved: v0.18.343 driverBankDetails.approvedBank.stripeZone pays an active Connect account
+ * without any typed bank, stripe_zone_bank.test.ts): the payout
  * waits as it is, also a company's (its owner's bank counts). A payout of 0 or less and a transfer Stripe has already made are
  * not stopped. With an approved bank: bank_approved_doors.test.ts. All against a fake Stripe.
  */
@@ -42,6 +45,10 @@ beforeAll(async () => {
   owner = await sim.owner();
   fleetId = (await db().selectFrom("fleets").select("fleet_id").limit(1).executeTakeFirstOrThrow()).fleet_id;
   await db().updateTable("drivers").set({ fleet_id: null, fleet_linked_at: null, zone_ids: ["Z001"] }).where("driver_id", "=", driver.id).execute();
+  // v0.18.343 (driverBankDetails.approvedBank.stripeZone): the driver and the company's owner each typed a bank nobody approved.
+  await bankNotApproved(db(), driver.id, sim.clock.now);
+  const boss = (await db().selectFrom("fleets").select("owner_driver_id").where("fleet_id", "=", fleetId).executeTakeFirstOrThrow()).owner_driver_id;
+  if (boss) await bankNotApproved(db(), boss, sim.clock.now);
 });
 afterAll(async () => {
   setCardStripe(null);
@@ -68,10 +75,16 @@ describe("Mark as paid", () => {
     expect(await row(id)).toEqual(before);
     expect([await paidRows(id), await notices()]).toEqual([0, told]);
   });
-  it.each([0, -5000])("a payout of %s is closed as before", async (amount) => {
-    const id = await payout(amount);
+  it("a payout of 0 is closed as before", async () => {
+    const id = await payout(0);
     expect((await owner.post(`/admin/payouts/${id}/paid`, {})).status).toBe(200);
     expect((await row(id)).status).toBe("paid");
+  });
+  it("a payout below 0 is refused as payout_below_zero, whatever the bank (v0.18.343 payoutSummary.markPaidBelowZero)", async () => {
+    const id = await payout(-5000);
+    const res = await owner.post(`/admin/payouts/${id}/paid`, {});
+    expect([res.status, res.body["reason"]]).toEqual([409, "payout_below_zero"]);
+    expect((await row(id)).status).toBe("pending");
   });
   it("a company's payout: refused, too, while the bank of the company's owner is not approved", async () => {
     const id = await payout(7000, { source: "weekly", payee_fleet_id: fleetId, payee_split: true });

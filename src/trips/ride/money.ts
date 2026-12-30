@@ -1,3 +1,4 @@
+import { alertOnce } from "../../payments/cardEvents.js";
 import { sql } from "kysely";
 import type { OfflineReason } from "../../db/schema.js";
 import { markSetOffline } from "../../drivers/offlineReason.js";
@@ -152,8 +153,24 @@ export async function chargeRiderFee(trx: Trx, trip: TripRow, kind: "cancel" | "
     await trx.updateTable("trips").set({ payment_status: "captured", wallet_applied_minor: 0, cancellation: JSON.stringify({ ...cancellation, feeStatus: "paid" }) }).where("trip_id", "=", trip.trip_id).execute();
     return;
   }
-  await trx.insertInto("rider_fees").values({ trip_id: trip.trip_id, rider_id: trip.rider_id, kind, currency: fee.currency, amount_minor: fee.amountMinor, status: "owed", created_at: now }).execute();
-  await feeIntoWallet(trx, { tripId: trip.trip_id, riderId: trip.rider_id, amount: fee, at: now }, now);
+  // Fable money check 2026-12-29 fault 11 (contract.json#debtModel.feeRoom): the fee written to the wallet is at
+  // most the room left above the database floor of its currency; the rest is waived (Movera carries it), so the floor
+  // never makes the cancel or the no-show fail. No room at all: the fee row is waived.
+  const floor = Number((await trx.selectFrom("wallet_floors").select("floor_minor").where("currency", "=", fee.currency).executeTakeFirst())?.floor_minor ?? 0);
+  const room = Math.max(0, (await walletBalance(trx, trip.rider_id, fee.currency, true)) - floor);
+  const written = Math.min(fee.amountMinor, room);
+  // Money check 2026-12-29 (contract.json#alertDesk kind fee_waived): a waived part is shown to the admins, once per ride.
+  if (written < fee.amountMinor) {
+    await alertOnce(trx, `fee_waived:${trip.trip_id}`, { zoneId: trip.zone_id, tripId: trip.trip_id, title: "A rider fee was waived at the wallet floor", detail: JSON.stringify({ waived: fee.amountMinor - Math.max(0, written), fee: fee.amountMinor, currency: fee.currency, riderId: trip.rider_id }) }, now);
+  }
+  if (written <= 0) {
+    await trx.insertInto("rider_fees").values({ trip_id: trip.trip_id, rider_id: trip.rider_id, kind, currency: fee.currency, amount_minor: fee.amountMinor, status: "waived", created_at: now }).execute();
+    // The trip says so too (its view sends the stored feeStatus; Fable check of 2026-12-29).
+    await trx.updateTable("trips").set({ cancellation: sql`cancellation || '{"feeStatus":"waived"}'::jsonb` }).where("trip_id", "=", trip.trip_id).where("cancellation", "is not", null).execute();
+    return;
+  }
+  await trx.insertInto("rider_fees").values({ trip_id: trip.trip_id, rider_id: trip.rider_id, kind, currency: fee.currency, amount_minor: written, status: "owed", created_at: now }).execute();
+  await feeIntoWallet(trx, { tripId: trip.trip_id, riderId: trip.rider_id, amount: { amountMinor: written, currency: fee.currency }, at: now }, now);
   // Credit in the wallet pays it at once (must-fix 5): the row says paid, the trip's feeStatus too.
   await settleFeesToWallet(trx, trip.rider_id, fee.currency, null, now);
   await refreshOutstanding(trx, trip.rider_id, now);

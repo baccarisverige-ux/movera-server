@@ -317,8 +317,9 @@ describe("breakdown.debt: carried, fromLastWeek, settled", () => {
     expect(Number(old.amount_minor)).toBe(-12000);
     await entry(d, "trip", 50000, new Date("2026-11-11T10:00:00Z"));
     const next = await pay(d, WEEK2);
-    // No active payout account: no transfer nets anything.
-    expect((await adminItem(d, next.payout_id)).breakdown["debt"]).toBeUndefined();
+    // v0.18.343 round 2 (debtModel.driverOwesNetting.markPaid, owner 2026-12-29 "Yes, add them"): without an active payout
+    // account Mark as paid by hand nets the older week too, so it shows the same.
+    expect((await adminItem(d, next.payout_id)).breakdown["debt"]).toEqual({ amount: sek(-12000), state: "fromLastWeek" });
     await database.db.insertInto("driver_payout_accounts").values({ driver_id: d, account_id: `acct_${d}`, status: "active", created_at: clock.now, updated_at: clock.now }).execute();
     expect((await adminItem(d, next.payout_id)).breakdown["debt"]).toEqual({ amount: sek(-12000), state: "fromLastWeek" });
     // Paid by the transfer: the plan's netted owes.

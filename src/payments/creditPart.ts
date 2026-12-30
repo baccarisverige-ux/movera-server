@@ -25,8 +25,12 @@ export async function creditPartOf(ex: Executor, trip: TripRow, rest: number): P
   const debtPaid = await ex.selectFrom("wallet_entries").select(sql<string>`coalesce(-sum(amount_minor), 0)`.as("n")).where("trip_id", "=", trip.trip_id).where("kind", "=", "card_debt_paid").executeTakeFirst();
   const used = Math.min(creditUsed(trip) + Math.max(0, Number(debtPaid?.n ?? 0)), paidByRider(trip));
   if (rest <= 0 || used <= 0) return 0;
-  const before = await ex.selectFrom("refunds").select(sql<string>`coalesce(sum(amount_minor), 0)`.as("n")).where("trip_id", "=", trip.trip_id).where("status", "=", "done").where(sql<boolean>`destination IS DISTINCT FROM 'card'`).executeTakeFirstOrThrow();
-  const otherMoney = isCardMethod(trip.payment_method) ? 0 : paidByRider(trip) - used;
+  // Fable money check 2026-12-29 fault 5 (contract.json#cardPayments.refundRealMoneyCap): on a card ride the card's
+  // real money is what goes back first (its part is capped in cardRefund.ts), so only what went back to her credit before
+  // counts here; a failed card refund handed to her (Swish, bank) is card money, never credit.
+  const card = isCardMethod(trip.payment_method);
+  const before = await ex.selectFrom("refunds").select(sql<string>`coalesce(sum(amount_minor), 0)`.as("n")).where("trip_id", "=", trip.trip_id).where("status", "=", "done").where(card ? sql<boolean>`destination = 'wallet'` : sql<boolean>`destination IS DISTINCT FROM 'card'`).executeTakeFirstOrThrow();
+  const otherMoney = card ? 0 : paidByRider(trip) - used;
   const back = (refunded: number) => Math.min(used, Math.max(0, refunded - otherMoney));
   return back(Number(before.n) + rest) - back(Number(before.n));
 }

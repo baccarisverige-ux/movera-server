@@ -1,11 +1,11 @@
-# Movera API v0.18.342 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.343 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.342
+  version: 0.18.343
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.342 in this folder; this file must agree with them.
+    v0.18.343 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.342
+  version: 0.18.343
   source: contract.json
 paths:
   /auth/otp/request:
@@ -3859,6 +3859,10 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      description: 'v0.18.343 (money check of 2026-12-29; additive; X-Api-Version stays 0.5): on a pay-in-car trip a cashCollected
+        below the cash part owed (the preview''s cashDue) is never booked: complete answers 409 conflict, reason price_changed,
+        with a fresh preview (error.preview), with or without previewId, and the trip is not completed. The driver app shows
+        the sheet again with the amount owed. A count equal to the amount owed settles the ride and every fee it carries.'
   /trips/{tripId}/no-show:
     post:
       operationId: markNoShow
@@ -6905,7 +6909,14 @@ paths:
         for the whole ride or a part of it; the discount stays Movera''s cost. A reversal entry that exists (an older server
         wrote one on a full refund) stays as it is: one opposite entry (kind movera_credit, −credit), never edited or deleted,
         at most one reversal per trip; if the credit was already paid out, the next payout is reduced by it and the driver''s
-        balance may go below 0.'
+        balance may go below 0. v0.18.343 (money check of 2026-12-29; additive; X-Api-Version stays 0.5): the card part of
+        a refund is never more than the real money still with Movera on the card payments of the ride: what they took, less
+        what was given back to them, less refunds already paid another way (Swish, bank), less lost bank disputes. What is
+        left of the refund goes to the credit part (wallet). On a card ride the credit part counts only refunds that went
+        to the wallet. v0.18.343 (money check of 2026-12-29; additive; X-Api-Version stays 0.5): an old cancel or no-show
+        fee that a later ride carried (its outstanding_fee line) comes back to the rider once: when the no-show is reversed,
+        the refund room of the ride that carried it no longer holds that fee; when that ride was refunded first, the reversal
+        gives back only what its refunds left.'
       tags:
       - Admin · Trips
       x-actor:
@@ -7335,7 +7346,15 @@ paths:
         409 conflict, reason bank_not_approved, when the bank of the one who is paid is not approved: the driver''s own, or
         for a payout closed as paid to a company outside Movera the company owner''s. Nothing is written (a transfer Stripe
         refused stays open too) and the driver is told nothing. confirmBankHold does not pass it. It comes after already_paid,
-        run_not_approved and the company stop.'
+        run_not_approved and the company stop. v0.18.343 (money check of 2026-12-29; additive; X-Api-Version stays 0.5): Mark
+        as paid (POST /admin/payouts/{payoutId}/paid) is for money Movera sends. On a payout below 0 (the driver owes Movera)
+        it answers 409 conflict, reason payout_below_zero, and nothing is written; such a payout is settled only with Driver
+        paid Movera (the amount received is recorded). Admin hides Mark as paid on a payout below 0. v0.18.343 round 2: POST
+        /admin/payouts/{payoutId}/paid on a payout above 0 of his own money first settles his open payouts below 0 (oldest
+        first), in the same transaction: written as paid_to_movera entries linked to them (the same as paidMovera; a payout
+        below 0 covered in full becomes paid), audited payout.settled_debt with the entries. Only the rest is sent: the payoutSent
+        notice names the rest. The card transfer already did this for older weeks; it now takes every open payout below 0,
+        later weeks too.'
       tags:
       - Admin · Money
       x-actor:
@@ -16470,7 +16489,11 @@ paths:
         / route_quote_used; a route quote made at another trip version → 409 version_mismatch on PATCH. Zone switch off →
         409 route_change_off; status outside statuses → 409 invalid_transition. accept / refuse with another changeId or a
         change no longer pending → 409 route_change_not_pending. beforePickup false and the trip still before pickup (beforePickupStatuses)
-        → 409 route_change_before_pickup_off.'
+        → 409 route_change_before_pickup_off. v0.18.343 (money check of 2026-12-29; additive; X-Api-Version stays 0.5): the
+        driver''s accept is checked against the trip as it is at that moment. When the trip''s fare moved after the rider
+        sent the change only by waiting charged at boarding (also an admin''s waiting change), the change is applied and that
+        waiting is kept on the new price. When it moved for any other reason, the accept ends the change as expired: nothing
+        is applied, the extra hold and the rider''s raise are released, and the rider may send the change again.'
       tags:
       - Trips
       x-actor:
@@ -18691,7 +18714,10 @@ paths:
         code conflict, decide by reason); an Apple Pay or Google Pay ride without a saved agreement: 402 wallet_no_higher_price
         (cardPayments.errors); nothing changes. The same change sent again after the bank''s check finds its own waiting hold.
         A change to a cheaper ride gives the extra hold back. A hold made again before pickup is for the price of that moment,
-        less the extra holds that last to the ride''s end.'
+        less the extra holds that last to the ride''s end. v0.18.343 (money check of 2026-12-29; additive; X-Api-Version stays
+        0.5): a booked ride''s time or route is changed only while a cancel would still be free: inside the category''s cancel-fee
+        minutes the change answers 409 conflict, reason change_too_late, even when the change window (freeChangeBeforeMin)
+        is still open.'
       tags:
       - Trips
       x-actor:
@@ -27261,12 +27287,38 @@ paths:
         most it can pay; targetId = the code as typed, upper case). No rider can use a code before it exists, so the voucher
         list gets no new state. Over it without approvalAware: 409 conflict, reason admin_update_required, nothing made. A
         single admin approves the own request with secondFactor in the same call (adminApproval.selfApproval). Audited voucher.create.requested,
-        .approved, .rejected, .self_approved_2fa.'
+        .approved, .rejected, .self_approved_2fa. CHANGED by v0.18.343 round 2: see moneyRules.secondAdminNote (finance admins,
+        its own amount, never self-approved). v0.18.343 (money check of 2026-12-29; additive; X-Api-Version stays 0.5): POST
+        /admin/vouchers answers 409 conflict, reason vouchers_not_ready, and makes no voucher, until the voucher money rules
+        (own permission or second admin, a per-voucher maximum, the country switch) are built and the owner has decided them.
+        Listing, pause, resume, end and redeem of vouchers that exist are as before. REPLACED in the same version (round 2,
+        owner 2026-12-29 "Finance admin, max 500 kr"): the stop is lifted and promotions.vouchers.moneyRules applies; vouchers_not_ready
+        is no longer answered. v0.18.343 round 2: v0.18.343 round 2 (owner 2026-12-29; additive; X-Api-Version stays 0.5):
+        fault 3 of the money check (Rules plan/reports/FABLE-MONEY-DEEP-2026-12-29.md). A voucher is wallet money, so it follows
+        money rules: only a finance admin makes one, at most maxPerRider per rider, a code that can pay more than secondAdminAbove
+        in all waits for a second finance admin, the code''s country must be in the admin''s scope, a finance admin pauses,
+        resumes and ends it, and only a rider of the code''s country redeems it. POST /admin/vouchers, /pause, /resume and
+        /end need finance.edit (was riders.promotions to make, riders.promotions.start to pause, resume and end): 403 missing_permission
+        otherwise. The code''s country must be in the admin''s scope (all zones, or one of the admin''s zones is in that country):
+        403 zone_out_of_scope, nothing made, also on pause, resume and end. The currency must be the country''s wallet currency
+        (SE SEK, FR EUR, TN TND): 400 wallet_currency_mismatch. amountMinor (what one rider gets) above it: 400 invalid_request,
+        reason voucher_too_large, details [''max <minor> <CUR>''], nothing made. The owner said 500 kr; 45 EUR and 150 TND
+        are the same ratio as adminApproval''s default maximum (2 000 kr / 180 EUR / 600 TND), to be confirmed by the owner.
+        The most a code can pay = min(amountMinor x maxUsesTotal, budgetMinor) (as secondApproval). Up to secondAdminAbove:
+        201 Voucher at once. Above it: always a second admin, whatever the adminApproval switch and its maximum say (owner:
+        "second admin above 200 kr"): with approvalAware true, 202 PendingApproval (action money.voucher_create, Approval.amount
+        = the most it can pay, targetId = the code upper case), NO code exists yet; without approvalAware 409 conflict admin_update_required,
+        nothing filed. The approver needs finance.edit (403 missing_permission), is never the requester (403 own_request;
+        no self-approval with a code for vouchers) and must have the code''s country in scope (403 zone_out_of_scope). On
+        approval every rule is checked again with the requester''s rights; the code is made in the approver''s transaction
+        (a code taken in between: 409 voucher_code_taken). POST /rider/vouchers/redeem: the rider''s country (the zone of
+        the last trip, else the zone last seen in) must be the code''s country; unknown or another country answers voucher_invalid
+        (the one answer; no hint which part failed), nothing credited.'
       tags:
       - Admin · Promotions
       x-actor:
       - admin
-      x-permission: riders.promotions
+      x-permission: finance.edit
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/RequestId'
@@ -27339,7 +27391,10 @@ paths:
         03:35): POST /rider/vouchers/redeem counts the wrong codes of each rider (an answer 400 voucher_invalid). After 5
         wrong codes in 15 minutes every redeem of that rider, a right code too, answers 429 rate_limited, reason voucher_tries_limit,
         with Retry-After (seconds left) for 15 minutes; nothing is credited, nothing else is counted. A right code is not
-        counted and does not reset the count. The count lives in the database (rule 33), never in one server copy.'
+        counted and does not reset the count. The count lives in the database (rule 33), never in one server copy. v0.18.343
+        round 2: POST /rider/vouchers/redeem: the rider''s country (the zone of the last trip, else the zone last seen in)
+        must be the code''s country; unknown or another country answers voucher_invalid (the one answer; no hint which part
+        failed), nothing credited.'
       tags:
       - Rider · Payments
       x-actor:
@@ -32700,12 +32755,18 @@ paths:
         voucher_ended. The same state again (pause a paused code, resume a running one) answers 200 with no change. Unknown
         id: 404 not_found, reason voucher_not_found. Pause, resume and end work also while promotions are switched off in
         the country. Credit a rider already has is never taken back. A paused code redeems as voucher_invalid, an ended one
-        as voucher_expired (vouchers.redeem). Audited voucher.pause, voucher.resume, voucher.end (with the reason).'
+        as voucher_expired (vouchers.redeem). Audited voucher.pause, voucher.resume, voucher.end (with the reason). CHANGED
+        by v0.18.343 round 2: permission finance.edit (moneyRules.status). v0.18.343 round 2: POST /admin/vouchers, /pause,
+        /resume and /end need finance.edit (was riders.promotions to make, riders.promotions.start to pause, resume and end):
+        403 missing_permission otherwise. promotions.vouchers.stop as written in v0.18.261, with finance.edit: POST /admin/vouchers/{voucherId}/pause
+        | resume { expectedVersion }, /end { expectedVersion, reason 3-300 }. Version not current: 409 version_mismatch; any
+        step on an ended code: 409 voucher_ended; the same state again: 200, no change. Audited voucher.pause, voucher.resume,
+        voucher.end.'
       tags:
       - Admin promotions
       x-actor:
       - admin
-      x-permission: riders.promotions.start
+      x-permission: finance.edit
       parameters:
       - name: voucherId
         in: path
@@ -32761,12 +32822,18 @@ paths:
         voucher_ended. The same state again (pause a paused code, resume a running one) answers 200 with no change. Unknown
         id: 404 not_found, reason voucher_not_found. Pause, resume and end work also while promotions are switched off in
         the country. Credit a rider already has is never taken back. A paused code redeems as voucher_invalid, an ended one
-        as voucher_expired (vouchers.redeem). Audited voucher.pause, voucher.resume, voucher.end (with the reason).'
+        as voucher_expired (vouchers.redeem). Audited voucher.pause, voucher.resume, voucher.end (with the reason). CHANGED
+        by v0.18.343 round 2: permission finance.edit (moneyRules.status). v0.18.343 round 2: POST /admin/vouchers, /pause,
+        /resume and /end need finance.edit (was riders.promotions to make, riders.promotions.start to pause, resume and end):
+        403 missing_permission otherwise. promotions.vouchers.stop as written in v0.18.261, with finance.edit: POST /admin/vouchers/{voucherId}/pause
+        | resume { expectedVersion }, /end { expectedVersion, reason 3-300 }. Version not current: 409 version_mismatch; any
+        step on an ended code: 409 voucher_ended; the same state again: 200, no change. Audited voucher.pause, voucher.resume,
+        voucher.end.'
       tags:
       - Admin promotions
       x-actor:
       - admin
-      x-permission: riders.promotions.start
+      x-permission: finance.edit
       parameters:
       - name: voucherId
         in: path
@@ -32822,12 +32889,18 @@ paths:
         voucher_ended. The same state again (pause a paused code, resume a running one) answers 200 with no change. Unknown
         id: 404 not_found, reason voucher_not_found. Pause, resume and end work also while promotions are switched off in
         the country. Credit a rider already has is never taken back. A paused code redeems as voucher_invalid, an ended one
-        as voucher_expired (vouchers.redeem). Audited voucher.pause, voucher.resume, voucher.end (with the reason).'
+        as voucher_expired (vouchers.redeem). Audited voucher.pause, voucher.resume, voucher.end (with the reason). CHANGED
+        by v0.18.343 round 2: permission finance.edit (moneyRules.status). v0.18.343 round 2: POST /admin/vouchers, /pause,
+        /resume and /end need finance.edit (was riders.promotions to make, riders.promotions.start to pause, resume and end):
+        403 missing_permission otherwise. promotions.vouchers.stop as written in v0.18.261, with finance.edit: POST /admin/vouchers/{voucherId}/pause
+        | resume { expectedVersion }, /end { expectedVersion, reason 3-300 }. Version not current: 409 version_mismatch; any
+        step on an ended code: 409 voucher_ended; the same state again: 200, no change. Audited voucher.pause, voucher.resume,
+        voucher.end.'
       tags:
       - Admin promotions
       x-actor:
       - admin
-      x-permission: riders.promotions.start
+      x-permission: finance.edit
       parameters:
       - name: voucherId
         in: path
@@ -39442,6 +39515,13 @@ components:
           allOf:
           - $ref: '#/components/schemas/AdminBankReview'
           description: Admin view only. v0.18.332 (contract.json#driverBankDetails.review.adminViews).
+        settledAgainstDebt:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'v0.18.343 round 2: admin view only, on a paid payout: the part of it that settled the driver''s minus
+            payouts ("of which settled against debt"). Payout.settledAgainstDebt (Money, admin view only, optional): the part
+            of a payout paid by hand that was settled against what he owed; the admin payout row shows "of which settled against
+            debt". Payout.breakdown.debt fromLastWeek also counts it (both views).'
       description: 'v0.18.13: v0.18.13 (audit M1): one payout is in ONE currency: the unpaid entries of a driver''s period
         are paid per currency (a driver with kr and € entries gets two payouts); amounts of different currencies are never
         added.'
@@ -39683,6 +39763,13 @@ components:
           description: 'v0.18.209 (contract.json#moveraCredit): v0.18.209 (contract.json#moveraCredit.kpi; optional, absent
             from an older server): Σ movera_credit entries of the day''s trips, reversals included: "Promotion cost (Movera
             pays)". Already taken off moveraEarnings; not taken off again.'
+        cardLosses:
+          type: integer
+          description: 'v0.18.343: v0.18.343 (money check of 2026-12-29; additive; X-Api-Version stays 0.5): KpiDay.cardLosses:
+            card money of the day''s trips that did not stay with Movera: lost bank disputes (the disputed amount) and written-off
+            card debts, counted on the trip''s day. moveraEarnings has it taken off once (the driver''s share given back after
+            a lost dispute is an adjustment entry, as before). Absent on a day summed before the server had it (never shown
+            as 0).'
     KpiReport:
       type: object
       description: 'v0.9.0: GET /admin/kpis.'
@@ -40985,7 +41072,10 @@ components:
       - max
       description: 'Cancel fee rule. live: freeMin = minutes after accept; reservation: freeMin = minutes before pickup. fixed:
         value is minor units; percent: value is 0–100 of the fare, rounded half-up to a whole minor unit, then clamped to
-        min/max.'
+        min/max. v0.18.343: v0.18.343 (money check of 2026-12-29; additive; X-Api-Version stays 0.5): a cancel or no-show
+        fee written to the rider''s wallet is at most what the wallet can take above its floor (dbFloor of the currency);
+        a fee with no room is written waived and nothing goes to the wallet. A percent cancel rule is saved and published
+        only with a maximum (max.amountMinor above 0): 400 bad_request, reason fee_max_required.'
       properties:
         freeMin:
           type: integer
@@ -43798,6 +43888,58 @@ components:
           $ref: '#/components/schemas/CategoryId'
         price:
           $ref: '#/components/schemas/Money'
+        fromPlace:
+          type: object
+          description: 'v0.18.343: Where the ride starts. v0.18.343 (money check of 2026-12-29; additive; X-Api-Version stays
+            0.5): a fixed route is the server''s own choice: it applies when the ride''s pickup lies inside the route''s fromPlace
+            and its drop-off inside its toPlace (each a point lat, lng with radiusMeters 50 to 5000; distance on the earth''s
+            surface). The rider no longer chooses it: an id the app sends (fixedRouteId) is ignored for the price. A route
+            without both places is never applied. The admin names the places on a map (a design job; the owner sees the picture
+            first).'
+          required:
+          - lat
+          - lng
+          - radiusMeters
+          properties:
+            lat:
+              type: number
+              minimum: -90
+              maximum: 90
+            lng:
+              type: number
+              minimum: -180
+              maximum: 180
+            radiusMeters:
+              type: integer
+              minimum: 50
+              maximum: 5000
+          additionalProperties: false
+        toPlace:
+          type: object
+          description: 'v0.18.343: Where the ride ends. v0.18.343 (money check of 2026-12-29; additive; X-Api-Version stays
+            0.5): a fixed route is the server''s own choice: it applies when the ride''s pickup lies inside the route''s fromPlace
+            and its drop-off inside its toPlace (each a point lat, lng with radiusMeters 50 to 5000; distance on the earth''s
+            surface). The rider no longer chooses it: an id the app sends (fixedRouteId) is ignored for the price. A route
+            without both places is never applied. The admin names the places on a map (a design job; the owner sees the picture
+            first).'
+          required:
+          - lat
+          - lng
+          - radiusMeters
+          properties:
+            lat:
+              type: number
+              minimum: -90
+              maximum: 90
+            lng:
+              type: number
+              minimum: -180
+              maximum: 180
+            radiusMeters:
+              type: integer
+              minimum: 50
+              maximum: 5000
+          additionalProperties: false
     SurgeStep:
       type: object
       required:
@@ -47119,7 +47261,8 @@ components:
               unknown or expired: complete prices the trip as now. If the app sent previewId with cashCollected and that no
               longer equals the cash part of the new price: 409 conflict, reason price_changed, with a fresh preview (error.preview);
               the trip is not completed and the driver is never trapped by a 400. Without previewId (older apps) cashCollected
-              keeps its old rule (at most the fare less the wallet, else 400 cash_above_fare).'
+              may not be above the fare less the wallet (400 cash_above_fare) and may not be below the cash part owed (409
+              price_changed with a fresh preview, see cashCount).'
           cashCollected:
             allOf:
             - $ref: '#/components/schemas/Money'
@@ -69094,7 +69237,8 @@ components:
         voucher_ended. The same state again (pause a paused code, resume a running one) answers 200 with no change. Unknown
         id: 404 not_found, reason voucher_not_found. Pause, resume and end work also while promotions are switched off in
         the country. Credit a rider already has is never taken back. A paused code redeems as voucher_invalid, an ended one
-        as voucher_expired (vouchers.redeem). Audited voucher.pause, voucher.resume, voucher.end (with the reason).'
+        as voucher_expired (vouchers.redeem). Audited voucher.pause, voucher.resume, voucher.end (with the reason). CHANGED
+        by v0.18.343 round 2: permission finance.edit (moneyRules.status).'
       required:
       - expectedVersion
       properties:
@@ -69114,7 +69258,8 @@ components:
         voucher_ended. The same state again (pause a paused code, resume a running one) answers 200 with no change. Unknown
         id: 404 not_found, reason voucher_not_found. Pause, resume and end work also while promotions are switched off in
         the country. Credit a rider already has is never taken back. A paused code redeems as voucher_invalid, an ended one
-        as voucher_expired (vouchers.redeem). Audited voucher.pause, voucher.resume, voucher.end (with the reason).'
+        as voucher_expired (vouchers.redeem). Audited voucher.pause, voucher.resume, voucher.end (with the reason). CHANGED
+        by v0.18.343 round 2: permission finance.edit (moneyRules.status).'
       required:
       - expectedVersion
       - reason

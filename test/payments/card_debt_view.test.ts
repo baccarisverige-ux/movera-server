@@ -274,7 +274,7 @@ describe("W3: Movera credit pays the card debt", () => {
   it("a voucher pays the debt", async () => {
     const t = await seedDebt(2_000);
     const local = (d: Date) => d.toISOString().slice(0, 16);
-    const marketing = { subjectId: "adm_marketing", role: "content", perms: ["riders.promotions"] };
+    const marketing = { subjectId: "adm_finance", role: "finance", perms: ["finance.edit"] };
     await db().transaction().execute((trx) => createVoucher(trx, marketing as never, { code: `DEBT-${++seq}`, country: "SE", currency: "SEK", timeZone: "UTC", amountMinor: 5_000, maxUsesTotal: 10, budgetMinor: 100_000, startsLocal: local(new Date(sim.clock.now.getTime() - 86_400_000)), endsLocal: local(new Date(sim.clock.now.getTime() + 86_400_000)) }, sim.clock.now));
     await db().transaction().execute((trx) => redeemVoucher(trx, rider.id, `DEBT-${seq}`, sim.clock.now));
     expect(await debtRow(t)).toMatchObject({ status: "paid", paid_by: "credit" });

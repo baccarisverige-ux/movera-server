@@ -246,7 +246,7 @@ describe("review 2026-12-13", () => {
     }
   });
 
-  it("extras: server-added keys (airport at pickup and drop-off) never make equal requests differ; a rider extra the root lacked breaks the lock", async () => {
+  it("extras: server-added keys (airport at pickup and drop-off) never make equal requests differ; a fixedRouteId the rider sends changes nothing (v0.18.343)", async () => {
     // An airport zone around the drop-off AND around both pickups: the root's stored price_extras carry
     // pickupInAirportZone and dropoffInAirportZone (server keys), the raw lock request carries neither.
     const box = (s: number, w: number, n: number, e: number) => ({ south: s, west: w, north: n, east: e, polygon: JSON.stringify([[s, w], [n, w], [n, e], [s, e]]) });
@@ -259,18 +259,12 @@ describe("review 2026-12-13", () => {
       sim.clock.now = new Date(ROOT_AT.getTime() + 60_000);
       const same = quoteOf((await lock(rider, NORTH_150, quoteOf(root)["quoteId"], ["economy"])).body);
       expect(same["priceLock"]).toMatchObject({ result: "kept" });
-      // A rider extra the root did not have (a fixed route): not the same ride, priced as today.
+      // v0.18.343 (pricing.fixedRoutePlaces): a fixedRouteId the rider sends is not an extra any more (the server chooses
+      // the fixed route from the places): the lock is kept as for the same ride.
       await sim.publish(owner, "pricing", "Z001", (d) => ({ ...d, fixedRoutes: [{ id: "R-lock", from: "A", to: "B", categoryId: "economy", price: { amountMinor: 39900, currency: "SEK" } }] }));
       const withRoute = await rider.quote({ pickup: NORTH_150, dropoff: DROPOFF, stops: [], categoryIds: ["economy"], fixedRouteId: "R-lock", lockFromQuoteId: quoteOf(root)["quoteId"] });
       expect(withRoute.status, JSON.stringify(withRoute.body)).toBe(201);
-      expect(quoteOf(withRoute.body)).not.toHaveProperty("priceLock");
-      // And the other way: a root WITH the fixed route, a lock request without it.
-      const routed = await rider.quote({ pickup: ROOT_PICKUP, dropoff: DROPOFF, stops: [], categoryIds: ["economy"], fixedRouteId: "R-lock" });
-      expect(routed.status).toBe(201);
-      const without = await lock(rider, NORTH_150, quoteOf(routed.body)["quoteId"], ["economy"]);
-      expect(quoteOf(without.body)).not.toHaveProperty("priceLock");
-      const withSame = await rider.quote({ pickup: NORTH_150, dropoff: DROPOFF, stops: [], categoryIds: ["economy"], fixedRouteId: "R-lock", lockFromQuoteId: quoteOf(routed.body)["quoteId"] });
-      expect(quoteOf(withSame.body)["priceLock"]).toMatchObject({ rootQuoteId: quoteOf(routed.body)["quoteId"] });
+      expect(quoteOf(withRoute.body)["priceLock"]).toMatchObject({ result: "kept" });
     } finally {
       await sim.publish(owner, "pricing", "Z001", (d) => ({ ...d, fixedRoutes: [] }));
       await sim.db.updateTable("zones").set({ south: 0, north: 0.0001, west: 0, east: 0.0001, polygon: JSON.stringify([[0, 0], [0.0001, 0], [0.0001, 0.0001], [0, 0.0001]]) } as never).where("zone_id", "in", ["ZAPD", "ZAPP"]).execute();

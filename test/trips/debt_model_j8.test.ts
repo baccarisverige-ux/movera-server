@@ -502,7 +502,13 @@ describe("J8 DB floor (debtModel.dbFloor, owner 15:00 'Any amount')", () => {
   it("a balance below the floor is refused by the database (the old ≥ 0 rule is gone, a spend still never goes below 0)", async () => {
     await database.db.updateTable("wallet_floors").set({ floor_minor: -10_000 }).where("currency", "=", "SEK").execute();
     await feeOwed(9_000);
-    await expect(feeOwed(2_000)).rejects.toThrow(/floor/);
+    // v0.18.343 (debtModel.dbFloor.feeRoom): a fee is written only up to the room left (1 000 of the 2 000); the
+    // database itself still refuses any write below the floor.
+    const capped = await feeOwed(2_000);
+    expect(Number((await database.db.selectFrom("rider_fees").select("amount_minor").where("trip_id", "=", capped).executeTakeFirstOrThrow()).amount_minor)).toBe(1_000);
+    const { feeIntoWallet } = await import("../../src/riders/debt.js");
+    const below = await insertTrip(database.db, riderId, { status: "no_show" });
+    await expect(database.db.transaction().execute((trx) => feeIntoWallet(trx, { tripId: below, riderId, amount: { amountMinor: 1, currency: "SEK" }, at: clock.now }, clock.now))).rejects.toThrow(/floor/);
     const { moveWallet } = await import("../../src/riders/wallet.js");
     await expect(database.db.transaction().execute((trx) => moveWallet(trx, riderId, "SEK", -1, clock.now))).rejects.toThrow(/wallet spend refused/);
     await database.db.updateTable("wallet_floors").set({ floor_minor: -90_000 }).where("currency", "=", "SEK").execute();
@@ -548,7 +554,9 @@ describe("J8 round 2: Driver paid Movera settles the carried rest first (must-fi
     expect((await database.db.selectFrom("payouts").select("status").where("payout_id", "=", "pyt_leak_part").executeTakeFirstOrThrow()).status).toBe("pending");
     expect((await nextPayoutLines()).map((l) => l.code)).not.toContain("paid_to_movera");
     const { owedByDriver } = await import("../../src/drivers/owes.js");
-    expect((await owedByDriver(database.db, [drivers.A.id], "SEK")).get(drivers.A.id)).toBe(4_000);
+    // v0.18.343 round 2 (debtModel.driverOwesNetting.owed, owner 2026-12-29 "Yes, add them"): the open +10 kr payout
+    // just made is set against the 40 kr: 30 kr owed.
+    expect((await owedByDriver(database.db, [drivers.A.id], "SEK")).get(drivers.A.id)).toBe(3_000);
   });
 });
 

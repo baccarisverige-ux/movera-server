@@ -68,15 +68,24 @@ export async function queueRefundOn(trx: Executor, tripId: string, intentId: str
 
 /** Queues `amount` back to the card over the trip's pieces (never more than the pieces took). Returns what was queued. */
 export async function queueCardRefund(trx: Executor, tripId: string, amount: number, now: Date, refundId?: string): Promise<number> {
-  let left = amount;
-  for (const piece of await cardPiecesOf(trx, tripId)) {
+  const pieces = await cardPiecesOf(trx, tripId);
+  // Fable money check 2026-12-29 fault 5 (contract.json#cardPayments.refundRealMoneyCap): never more real money back
+  // than the card brought in. What the card paid, less what went back to the card (refund steps not declined), less the
+  // real money already given back another way (Swish, bank, hers to choose: a failed card refund ends there), less the
+  // money the bank took back in a lost dispute. The rest of a refund falls to the credit rule (creditPart.ts).
+  const otherReal = await trx.selectFrom("refunds").select(sql<string>`coalesce(sum(amount_minor), 0)`.as("n")).where("trip_id", "=", tripId).where("status", "=", "done").where(sql<boolean>`destination IS DISTINCT FROM 'card' AND destination IS DISTINCT FROM 'wallet'`).executeTakeFirstOrThrow();
+  const lost = await trx.selectFrom("card_disputes").select(sql<string>`coalesce(sum(amount_minor), 0)`.as("n")).where("trip_id", "=", tripId).where("status", "=", "lost").executeTakeFirstOrThrow();
+  const room = pieces.reduce((sum, p) => sum + p.amount - p.refunded, 0) - Number(otherReal.n) - Number(lost.n);
+  let left = Math.min(amount, Math.max(0, room));
+  const asked = left;
+  for (const piece of pieces) {
     if (left <= 0) break;
     const back = Math.min(left, piece.amount - piece.refunded);
     if (back <= 0) continue;
     await insertRefundOp(trx, tripId, piece.intentId, back, now, refundId);
     left -= back;
   }
-  return amount - left;
+  return asked - left;
 }
 
 async function insertRefundOp(trx: Executor, tripId: string, intentId: string, amount: number, now: Date, refundId?: string): Promise<void> {

@@ -7,7 +7,7 @@ import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { audit } from "./audit.js";
 import { owedByDriver, owesLimitOf, type OwesLimit } from "../drivers/owes.js";
-import { PAID_AFTER_PAYOUT } from "../drivers/paidAfterPayout.js";
+import { OPEN_PLUS_OWN, PAID_AFTER_PAYOUT } from "../drivers/paidAfterPayout.js";
 import { freezePayoutSummary } from "./payoutSummary.js";
 
 /**
@@ -19,15 +19,23 @@ import { freezePayoutSummary } from "./payoutSummary.js";
 type Money = { amountMinor: number; currency: string };
 const REASON_MAX = 300;
 
-/** The same sum as drivers/owes.ts owedByDriver, for every driver at once: unpaid entries + open payouts below 0. */
+/**
+ * The same sum as drivers/owes.ts owedByDriver, for every driver at once: unpaid entries + open payouts below 0, less his
+ * open payouts above 0 (his own money), never above what he owes (owner 2026-12-29, debtModel.driverOwesNetting).
+ */
 export const NET_PER_DRIVER = sql`
-  SELECT driver_id, currency, sum(s)::bigint AS net FROM (
-    SELECT e.driver_id, e.currency, sum(e.amount_minor - CASE WHEN e.kind IN ('trip', 'tip') THEN coalesce(e.cash_minor, 0) ELSE 0 END) AS s
-      FROM earnings_entries e WHERE e.payout_id IS NULL GROUP BY e.driver_id, e.currency
-    UNION ALL
-    SELECT p.driver_id, p.currency, sum(p.amount_minor + ${PAID_AFTER_PAYOUT}) AS s
-      FROM payouts p WHERE p.amount_minor < 0 AND p.status IN ('pending', 'pending_approval') GROUP BY p.driver_id, p.currency
-  ) parts GROUP BY driver_id, currency HAVING sum(s) < 0`;
+  SELECT driver_id, currency, (s + LEAST(plus, GREATEST(0, -s)))::bigint AS net FROM (
+    SELECT driver_id, currency, sum(s) AS s, sum(plus) AS plus FROM (
+      SELECT e.driver_id, e.currency, sum(e.amount_minor - CASE WHEN e.kind IN ('trip', 'tip') THEN coalesce(e.cash_minor, 0) ELSE 0 END) AS s, 0 AS plus
+        FROM earnings_entries e WHERE e.payout_id IS NULL GROUP BY e.driver_id, e.currency
+      UNION ALL
+      SELECT p.driver_id, p.currency, sum(p.amount_minor + ${PAID_AFTER_PAYOUT}) AS s, 0 AS plus
+        FROM payouts p WHERE p.amount_minor < 0 AND p.status IN ('pending', 'pending_approval') GROUP BY p.driver_id, p.currency
+      UNION ALL
+      SELECT p.driver_id, p.currency, 0 AS s, sum(p.amount_minor) AS plus
+        FROM payouts p WHERE ${OPEN_PLUS_OWN} GROUP BY p.driver_id, p.currency
+    ) parts GROUP BY driver_id, currency
+  ) sums WHERE s + LEAST(plus, GREATEST(0, -s)) < 0`;
 
 type OwingRow = { driver_id: string; currency: string; owed: string; first_name: string | null; last_name: string | null; zone_id: string | null; country: string | null; last_paid_at: Date | null };
 

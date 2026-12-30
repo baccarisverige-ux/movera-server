@@ -38,7 +38,7 @@ beforeAll(async () => {
     await database.db.insertInto("config_live").values({ doc: doc as never, zone_id: "Z001", version: 1, document: JSON.stringify(sample(doc)), published_at: clock.now, published_by: null }).execute();
   }
   await database.db.transaction().execute((trx) =>
-    createVoucher(trx, { subjectId: "adm_dv", role: "content", perms: ["riders.promotions"] }, {
+    createVoucher(trx, { subjectId: "adm_dv", role: "finance", perms: ["finance.edit"] }, {
       code: "DV-TEST-1", country: "SE", currency: "SEK", timeZone: "Europe/Stockholm", amountMinor: 2500, maxUsesTotal: 100, budgetMinor: 100000,
       startsLocal: "2026-12-01T00:00", endsLocal: "2026-12-31T00:00",
     }, clock.now),
@@ -50,7 +50,12 @@ afterAll(async () => {
   await database.drop();
 });
 
-const rider = async (i = 0) => (await signIn(app, TEST_PHONES[i]!, "rider")).headers;
+// v0.18.343 (promotions.vouchers.moneyRules.riderCountry): the rider was last seen in Stockholm (SE, the code's country).
+const rider = async (i = 0) => {
+  const { headers } = await signIn(app, TEST_PHONES[i]!, "rider");
+  await database.db.updateTable("riders").set({ last_seen_zone_id: "Z001" }).where("phone", "=", TEST_PHONES[i]!).execute();
+  return headers;
+};
 const riderConfig = async (headers: Record<string, string>) => (await call(app, "GET", "/rider/config?zoneId=Z001", headers)).json();
 
 describe("RiderAppConfig.vouchersEnabled (v0.18.227 P2b D-V)", () => {

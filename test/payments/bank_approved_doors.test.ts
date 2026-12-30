@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { newId } from "../../src/ids.js";
 import { releaseHeldShares, transferRun } from "../../src/payments/connect.js";
 import { setCardStripe } from "../../src/payments/rideCard.js";
-import { bankApproved } from "../bank/bankReviewHelp.js";
+import { bankApproved, bankNotApproved } from "../bank/bankReviewHelp.js";
 import { PLACES, Sim, type Admin, type Driver, type Rider } from "../e2e/harness.js";
 import { bankPayoutsOnEverywhere } from "../support/bankPayouts.js";
 import { insertTrip } from "../support/seed.js";
@@ -184,6 +184,8 @@ describe("the card job", () => {
   });
   it("a plan stored before, new or refused by Stripe, is not sent while the bank is not approved, in either kind of zone; after it, once", async () => {
     await account();
+    // v0.18.343 (driverBankDetails.approvedBank.stripeZone): a typed bank not approved yet keeps the card job waiting.
+    await bankNotApproved(db(), driver.id, sim.clock.now);
     const [fresh, refused] = [await payout(5000), await payout(5000)];
     await plan(fresh);
     await plan(refused, { refusals: 1 });
@@ -274,7 +276,9 @@ describe("weeks that waited", () => {
 
 describe("what is not stopped, because no money leaves", () => {
   it("a payout of 0 or less, Create payout, the approval of a run", async () => {
-    for (const amount of [0, -5000]) expect(await pay(await payout(amount))).toEqual([200, undefined]);
+    expect(await pay(await payout(0))).toEqual([200, undefined]);
+    // v0.18.343 (payoutSummary.markPaidBelowZero): below 0 Mark as paid is refused before any bank check; Driver paid Movera settles it.
+    expect(await pay(await payout(-5000))).toEqual([409, "payout_below_zero"]);
     const from = new Date(sim.clock.now.getTime() - 24 * HOUR);
     await db().insertInto("earnings_entries").values({ entry_id: newId("ern", sim.clock.now.getTime() + ++n), driver_id: driver.id, kind: "adjustment", currency: "SEK", amount_minor: 4000, at: new Date(sim.clock.now.getTime() - HOUR) } as never).execute();
     const created = await owner.post("/admin/payouts", { driverId: driver.id, from: from.toISOString(), to: sim.clock.now.toISOString() });
@@ -288,6 +292,8 @@ describe("what is not stopped, because no money leaves", () => {
   });
   it.each([["bonus", 4000], ["correction", -4000]] as const)("Add or take money (%s %s): saved for the next payout, a waiting payout stays as it is and nothing is sent", async (type, amountMinor) => {
     await account();
+    // v0.18.343 (driverBankDetails.approvedBank.stripeZone): a typed bank not approved yet keeps the card job waiting.
+    await bankNotApproved(db(), driver.id, sim.clock.now);
     const id = await payout(5000);
     const res = await owner.post(`/admin/drivers/${driver.id}/payout-adjustments`, { type, amount: { amountMinor, currency: "SEK" }, reason: "Weekend" });
     expect(res.status, JSON.stringify(res.body)).toBe(201);

@@ -161,7 +161,7 @@ describe("review: realtime", () => {
 });
 
 describe("review: money", () => {
-  it("R3 a short cash count leaves the carried fee owed", async () => {
+  it("R3 a short cash count is refused (v0.18.343 completePreview.cashCount); the full count settles the carried fee", async () => {
     const first = await accepted();
     await step(first.tripId, "head-to-pickup", first.version);
     await step(first.tripId, "arrive", first.version + 1);
@@ -176,11 +176,14 @@ describe("review: money", () => {
     await advance(60);
     await step(next.tripId, "board", v++);
     await step(next.tripId, "start", v++);
-    // The driver only took the ride's 217 kr, not the 65 kr owed.
-    const done = await step(next.tripId, "complete", v, { cashCollected: { amountMinor: 21700, currency: "SEK" } });
+    // Only the ride's 217 kr, not the 65 kr owed: nothing is completed, a fresh preview asks for 282 kr.
+    const short = await step(next.tripId, "complete", v, { cashCollected: { amountMinor: 21700, currency: "SEK" } });
+    expect(short.statusCode).toBe(409);
+    expect(short.json()).toMatchObject({ reason: "price_changed", preview: { cashDue: { amountMinor: 28200 } } });
+    const done = await step(next.tripId, "complete", v, { cashCollected: { amountMinor: 28200, currency: "SEK" } });
     expect(done.json()).toMatchObject({ status: "completed", paymentStatus: "captured", fare: { amountMinor: 28200 } });
-    expect((await call(app, "GET", "/rider/profile", rider)).json().outstanding).toEqual({ amountMinor: 6500, currency: "SEK" });
-    expect((await riderView(first.tripId)).cancellation.feeStatus).toBe("owed");
+    expect((await call(app, "GET", "/rider/profile", rider)).json().outstanding ?? null).toBeNull();
+    expect((await riderView(first.tripId)).cancellation.feeStatus).toBe("paid");
   });
 
   it("R4 arrive is refused 3 km from the pickup", async () => {

@@ -231,6 +231,10 @@ describe("J8b: the cases that already worked stay as they were", () => {
     // Owed counts the unpaid entries together: 100 − 30 = +70 kr, nothing owed; no click is possible.
     expect(await owed(d, "SEK")).toBe(0);
     await step(d, STEP_W1);
+    // v0.18.343 (debtModel.driverOwes.netting, owner 2026-12-29): the open +100 kr payout covers the 30 kr he owes.
+    expect(await owed(d, "SEK")).toBe(0);
+    // The +100 kr payout was paid outside this test (its money left): then the 30 kr is owed again.
+    await database.db.updateTable("payouts").set({ status: "paid", paid_at: IN_W2, paid_by: "test" }).where("driver_id", "=", d).where("amount_minor", ">", "0").execute();
     expect(await owed(d, "SEK")).toBe(3_000);
     await paid(d, SEK(3_000), SEK(3_000), IN_W2);
     await step(d, STEP_W2);
@@ -454,12 +458,14 @@ describe("J8b round 2 (supervisor SF1-SF3, Rules audits/impact/j8b-supervisor.md
       const refused = results.filter((r) => r.status === "rejected").map((r) => (r as PromiseRejectedResult).reason);
       for (const reason of refused) expect(reason).toBeInstanceOf(ApiError);
       expect(refused.length).toBe(1);
-      expect(["already_paid", "owed_changed"]).toContain(refused[0].options.reason);
+      // Money fix 2026-12-29 fault 2 (contract.json#payoutSummary.markPaidBelowZero): Mark as paid never settles a payout
+      // below zero (payout_below_zero, or already_paid when the click was first), so the click always wins.
+      expect(["already_paid", "payout_below_zero"]).toContain(refused[0].options.reason);
       const after = (await payouts(d))[0]!;
       expect([after.amount, after.status]).toEqual([-3_000, "paid"]);
       const entries = await paidEntries(d);
-      // The click won: 30 recorded once, linked. Mark as paid won: nothing recorded.
-      expect(entries).toEqual(refused[0].options.reason === "already_paid" ? [{ amount: 3_000, payoutId: after.id }] : []);
+      // The click won: 30 recorded once, linked.
+      expect(entries).toEqual([{ amount: 3_000, payoutId: after.id }]);
       expect(await owed(d, cur)).toBe(0);
     }
   });

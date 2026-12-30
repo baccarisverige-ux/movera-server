@@ -131,7 +131,7 @@ async function drivenTrip() {
     await moveTo("A", { lat: NORRMALM.lat + ((SODERMALM.lat - NORRMALM.lat) * i) / 8, lng: NORRMALM.lng + ((SODERMALM.lng - NORRMALM.lng) * i) / 8 });
   }
   const current = (await call(app, "GET", `/trips/${tripId}`, drivers.A.headers)).json();
-  const done = await step(tripId, "complete", current.version ?? started.version, { cashCollected: { amountMinor: 10000, currency: "SEK" } });
+  const done = await step(tripId, "complete", current.version ?? started.version);
   expect(done.json()).toMatchObject({ status: "completed" });
   return tripId;
 }

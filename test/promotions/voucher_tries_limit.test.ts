@@ -23,7 +23,7 @@ beforeAll(async () => {
   cacheLiveDocuments(0);
   await database.db.transaction().execute(async (trx) => {
     for (const code of ["TRY-OK-1", "TRY-OK-2", "TRY-OK-3"]) {
-      await createVoucher(trx, { subjectId: "adm_vt", role: "content", perms: ["riders.promotions"] }, {
+      await createVoucher(trx, { subjectId: "adm_vt", role: "finance", perms: ["finance.edit"] }, {
         code, country: "SE", currency: "SEK", timeZone: "Europe/Stockholm", amountMinor: 500, maxUsesTotal: 100, budgetMinor: 100000,
         startsLocal: "2026-12-01T00:00", endsLocal: "2026-12-31T00:00",
       }, clock.now);
@@ -35,7 +35,12 @@ afterAll(async () => {
   await database.drop();
 });
 
-const rider = async (i: number) => (await signIn(app, TEST_PHONES[i]!, "rider")).headers;
+// v0.18.343 (promotions.vouchers.moneyRules.riderCountry): the rider was last seen in Stockholm (SE, the codes' country).
+const rider = async (i: number) => {
+  const { headers } = await signIn(app, TEST_PHONES[i]!, "rider");
+  await database.db.updateTable("riders").set({ last_seen_zone_id: "Z001" }).where("phone", "=", TEST_PHONES[i]!).execute();
+  return headers;
+};
 let n = 0;
 const redeem = (headers: Record<string, string>, code: string) => call(app, "POST", "/rider/vouchers/redeem", { ...headers, "idempotency-key": `vt-${++n}` }, { code });
 const wrong = (headers: Record<string, string>) => redeem(headers, `NOPE-${n + 1}`);

@@ -93,7 +93,9 @@ describe("a payment by Stripe whose message never came", () => {
     Object.assign(fake.holds.find((h) => h.id === id)!, { status: "succeeded", amountReceivedMinor: 6500 });
     await cardJobRun(db(), at(3 * DAY));
     expect(await fee(tripId)).toBe("paid");
-  });
+    // 97 card job rounds: since v0.18.343 round 2 (driverBankDetails.approvedBank.stripeZone) a payout of an active Connect
+    // account is looked at further each round, so this one case takes longer than the 20 s default.
+  }, 60_000);
 
   it("another amount or currency at Stripe: no fee changes, marked for the admin; cancelled there: cancelled here", async () => {
     const wrong = await openFee({ status: "succeeded", received: 6400 });

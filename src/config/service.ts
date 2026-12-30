@@ -37,7 +37,7 @@ import { contract } from "../contract/contract.js";
 import { cleaningFeeProblem, pricingProblems, sameCleaningFee } from "./pricingRules.js";
 import { cleaningClaimsProblem } from "../cleaning/settings.js";
 import { KEPT_KEYS, checkRemoveKeys, withKeptKeys } from "./keptKeys.js";
-import { refuseLongRide } from "./longRideNotBuilt.js";
+import { refuseLongRide, refusePercentWithoutMax } from "./longRideNotBuilt.js";
 import { checkSuperSwitchesDraft, publishSuperSwitches, refuseSuperSwitchChange, SUPER_SWITCH_KEYS, superSwitchesRemoved, withLiveSuperSwitches, withoutSuperSwitches } from "./superSwitches.js";
 import type { SecondFactorProof } from "../admin/secondFactor.js";
 import { refuseAwayPush } from "./awayPushNotBuilt.js";
@@ -383,6 +383,7 @@ export async function putDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: string
     checkDocument(input.doc, zone, input.document);
   }
   refuseLongRide(input.doc, input.document); // Job 21 takes this out.
+  refusePercentWithoutMax(input.doc, input.document);
   refuseAwayPush(input.doc, input.document); // The build of chat.awayPush takes this out.
   refuseCleaningCharge(input.doc, input.document); // The release of the cleaning fee's payout part takes this out.
   // v0.18.300 (contract.json#bankPayouts.draftSave): only a Super admin saves another value of the switch. A restore is
@@ -459,6 +460,7 @@ export async function publishDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: st
   delete document["usesStandard"];
   checkDocument(input.doc, zone, document);
   refuseLongRide(input.doc, document); // Job 21 takes this out.
+  refusePercentWithoutMax(input.doc, document);
   refuseAwayPush(input.doc, document); // The build of chat.awayPush takes this out.
   refuseCleaningCharge(input.doc, document); // The release of the cleaning fee's payout part takes this out.
   await checkCleaningFee(trx, input.doc, input.zoneId, document);
