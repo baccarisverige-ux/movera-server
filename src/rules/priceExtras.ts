@@ -12,11 +12,6 @@ export type PriceExtras = {
 };
 
 const KEYS = ["fixedRouteId", "pickupInAirportZone", "dropoffInAirportZone"] as const;
-/**
- * What the rider sends and must repeat on POST /trips. Fable money check 2026-12-29 fault 12 (contract.json#pricing.
- * fixedRoutePlaces): none any more; the fixed route is the server's choice from the ride's places (fixedRoutePlaces.ts).
- */
-const RIDER_KEYS = [] as const satisfies readonly (keyof PriceExtras)[];
 
 /** The extras of a request, without the ones left at their "nothing asked" value (0 seats, false, absent). */
 export function extrasOf(body: Record<string, unknown> | null | undefined): PriceExtras {
@@ -29,11 +24,13 @@ export function extrasOf(body: Record<string, unknown> | null | undefined): Pric
   return out as PriceExtras;
 }
 
-/** The trip asks for what its quote was priced with (only the rider's own extras are compared). */
-export function sameExtras(a: Record<string, unknown> | null | undefined, b: Record<string, unknown> | null | undefined): boolean {
-  const x = extrasOf(a);
-  const y = extrasOf(b);
-  return RIDER_KEYS.every((key) => x[key] === y[key]);
+/**
+ * The trip asks for what its quote was priced with (only the rider's own extras are compared). What the rider sends
+ * and must repeat on POST /trips: Fable money check 2026-12-29 fault 12 (contract.json#pricing.fixedRoutePlaces): none
+ * any more; the fixed route is the server's choice from the ride's places (fixedRoutePlaces.ts). So it always holds.
+ */
+export function sameExtras(_a: Record<string, unknown> | null | undefined, _b: Record<string, unknown> | null | undefined): boolean {
+  return true;
 }
 
 /** v0.7.1: babySeats / childSeats (v0.6.0, read for one release) above 0 on any category but Child Seat. */
