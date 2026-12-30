@@ -4122,8 +4122,8 @@ paths:
         There is no rule limiting which zone a driver may read (unchanged). v0.18.346: GET /driver/config, and the document
         fetched again after every config_published of /driver/config/stream, carries DriverAppConfig.driverSound, written
         by the server from the zone''s CountryRules.driverSound (its own country_rules, else its country''s Standard), always
-        complete: a missing or bad stored value is served as its start value. A server older than 0.18.346 sends no driverSound:
-        the driver app uses configDefaults.driverSound.'
+        complete: a missing or bad stored value is served as its start value; three battery levels out of order are served
+        as their three start values. A server older than 0.18.346 sends no driverSound: the driver app uses configDefaults.driverSound.'
   /driver/config/stream:
     get:
       operationId: streamDriverConfig
@@ -44453,7 +44453,8 @@ components:
           description: 'v0.18.346: GET /driver/config, and the document fetched again after every config_published of /driver/config/stream,
             carries DriverAppConfig.driverSound, written by the server from the zone''s CountryRules.driverSound (its own
             country_rules, else its country''s Standard), always complete: a missing or bad stored value is served as its
-            start value. A server older than 0.18.346 sends no driverSound: the driver app uses configDefaults.driverSound.'
+            start value; three battery levels out of order are served as their three start values. A server older than 0.18.346
+            sends no driverSound: the driver app uses configDefaults.driverSound.'
     CategoryPricingWaiting:
       type: object
       description: Waiting at pickup for one category; RiderAppConfig / DriverAppConfig waiting.byCategory carry the same
@@ -72513,9 +72514,12 @@ components:
         country standard (a zone''s own country_rules may set them), saved and published with the country_rules document (settings.edit
         / settings.publish), like CountryRules.chat. Never saved = configDefaults.driverSound. Every key is optional (a missing
         key is its start value) and no other key is allowed. On save and publish of country_rules an unknown key, a voiceId
-        outside voiceIds, a switch that is not true or false, or a volume outside 0 to 1 is refused: 400 invalid_document,
-        nothing saved. A start value is used only until the driver changes that switch in the app; the driver''s own choice
-        is kept on the phone and always wins. The server never stores the driver''s choice.'
+        outside voiceIds, a switch that is not true or false, a volume outside 0 to 1, or a battery level that is not a whole
+        number inside its range is refused: 400 invalid_document, nothing saved. Battery levels out of order (driverSound.settings.order)
+        are refused: 400 invalid_request, reason battery_warn_order, nothing saved. Order: batteryWarnCritical < batteryWarnSecond
+        < batteryWarnFirst, compared after each missing key takes its start value. A start value is used only until the driver
+        changes that switch in the app; the driver''s own choice is kept on the phone and always wins. The server never stores
+        the driver''s choice.'
       properties:
         voiceId:
           type: string
@@ -72541,9 +72545,32 @@ components:
           default: true
         deviceIssues:
           type: boolean
-          description: 'Say device issues aloud: no internet, GPS lost, phone sound off or very low, battery under 15% (owner
-            Q5). Default true.'
+          description: 'Say device issues aloud: no internet, GPS lost, phone sound off or very low, low battery at batteryWarnFirst,
+            batteryWarnSecond and batteryWarnCritical (owner Q5, Q5+). Default true.'
           default: true
+        batteryWarnFirst:
+          type: integer
+          minimum: 5
+          maximum: 50
+          description: 'Battery percent of the first low battery warning: an ORANGE banner at the top of the driver app plus
+            the spoken device warning (spoken only when deviceIssues is on; the banner shows even with the voice off). Integer
+            5 to 50, above batteryWarnSecond. Owner ~16:05 and ~17:30 local 30 Dec 2026 (Q5+). Default 25.'
+          default: 25
+        batteryWarnSecond:
+          type: integer
+          minimum: 5
+          maximum: 50
+          description: Battery percent of the second low battery warning (the same orange banner and spoken warning again).
+            Integer 5 to 50, below batteryWarnFirst and above batteryWarnCritical. Owner ~16:05 and ~17:30 local 30 Dec 2026
+            (Q5+). Default 15.
+          default: 15
+        batteryWarnCritical:
+          type: integer
+          minimum: 1
+          maximum: 20
+          description: Battery percent at and below which the banner turns RED (the same layout and spoken warning). Integer
+            1 to 20, below batteryWarnSecond. Owner ~16:05 and ~17:30 local 30 Dec 2026 (Q5+). Default 5.
+          default: 5
         navigationVoice:
           type: boolean
           description: 'Movera''s own turn guidance is spoken on the trip screen (owner Q7: start off). Default false.'
@@ -72559,8 +72586,8 @@ components:
           default: true
         flash:
           type: boolean
-          description: On a new ringing request and a new message the whole screen blinks white 3 times fast (owner Q8). Default
-            false.
+          description: On a new ringing request and a new message the screen blinks white 3 times (soft white, the screen
+            stays visible) and, with torch on, the phone light flashes (owner Q8 final "White blink + torch"). Default false.
           default: false
         torch:
           type: boolean

@@ -11,7 +11,7 @@ import { livePickupEtaProblem } from "./livePickupEta.js";
 import { ownTurnsProblem } from "../maps/ownTurns/settings.js";
 import { mapCarsProblem } from "../riders/nearbyRoads/settings.js";
 import { staleFixProblem } from "../drivers/fixAge.js";
-import { driverSoundProblem } from "./driverSound.js";
+import { driverSoundOrderProblem, driverSoundProblem } from "./driverSound.js";
 import { searchStopProblem } from "../dispatch/searchStop.js";
 import { reofferProblem } from "../dispatch/reoffer.js";
 import { oldPositionSecondsProblem } from "../dispatch/oldPosition.js";
@@ -262,6 +262,9 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
   if (doc === "country_rules") {
     const sound = driverSoundProblem(document);
     if (sound !== null) throw badRequest(`The country_rules document is not valid: ${sound}.`, "invalid_document");
+    // Battery levels out of order have their own reason (contract.json#driverSound.settings.order).
+    const order = driverSoundOrderProblem(document);
+    if (order !== null) throw new ApiError("invalid_request", `The country_rules document is not valid: ${order.message}.`, { reason: "battery_warn_order", details: order.details });
   }
   // v0.18.228 (contract.json#debtWallet.settings): RiderAppConfig.cardDebtRetry, checked before the schema so the reason is its own.
   const debtRetry = cardDebtRetryProblem(doc, document);

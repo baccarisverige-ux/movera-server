@@ -4732,6 +4732,9 @@
       "voiceId": "clear",
       "tripEvents": true,
       "deviceIssues": true,
+      "batteryWarnFirst": 25,
+      "batteryWarnSecond": 15,
+      "batteryWarnCritical": 5,
       "navigationVoice": false,
       "navigationLower": false,
       "alwaysPlayRequests": true,
@@ -7146,11 +7149,14 @@
       "fields": {
         "voiceId": "The trip voice the driver app starts with: one of the 10 Movera voices (driverSound.settings.voiceIds), each made from the phone's own voice with its own pitch and speed. Everything that speaks uses it: trip events, rider messages read aloud, navigation, device issues, the test button. Default clear.",
         "tripEvents": "Say trip events aloud: a new request that rings, rider cancelled, rider on the way, waiting time started, trip started, 1 minute to destination, arrived, route changed by the rider (owner Q4). Default true.",
-        "deviceIssues": "Say device issues aloud: no internet, GPS lost, phone sound off or very low, battery under 15% (owner Q5). Default true.",
+        "deviceIssues": "Say device issues aloud: no internet, GPS lost, phone sound off or very low, low battery at batteryWarnFirst, batteryWarnSecond and batteryWarnCritical (owner Q5, Q5+). Default true.",
+        "batteryWarnFirst": "Battery percent of the first low battery warning: an ORANGE banner at the top of the driver app plus the spoken device warning (spoken only when deviceIssues is on; the banner shows even with the voice off). Integer 5 to 50, above batteryWarnSecond. Owner ~16:05 and ~17:30 local 30 Dec 2026 (Q5+). Default 25.",
+        "batteryWarnSecond": "Battery percent of the second low battery warning (the same orange banner and spoken warning again). Integer 5 to 50, below batteryWarnFirst and above batteryWarnCritical. Owner ~16:05 and ~17:30 local 30 Dec 2026 (Q5+). Default 15.",
+        "batteryWarnCritical": "Battery percent at and below which the banner turns RED (the same layout and spoken warning). Integer 1 to 20, below batteryWarnSecond. Owner ~16:05 and ~17:30 local 30 Dec 2026 (Q5+). Default 5.",
         "navigationVoice": "Movera's own turn guidance is spoken on the trip screen (owner Q7: start off). Default false.",
         "navigationLower": "Navigation is spoken 30% lower than the other voice lines. Default false.",
         "alwaysPlayRequests": "A ringing trip request plays even when the phone is on silent, while the app is open (Android also when locked; a locked iPhone needs Apple's critical alerts, not granted yet: owner Q6). Default true.",
-        "flash": "On a new ringing request and a new message the whole screen blinks white 3 times fast (owner Q8). Default false.",
+        "flash": "On a new ringing request and a new message the screen blinks white 3 times (soft white, the screen stays visible) and, with torch on, the phone light flashes (owner Q8 final \"White blink + torch\"). Default false.",
         "torch": "While flash is on, the phone torch flashes 3 times too; read only while flash is on. No torch, or the torch is busy: the screen blink only, never an error. Default true.",
         "vibrate": "The phone vibrates on a new ringing request and a new message. Default true.",
         "volume": "Loudness of every Movera sound and of the voice, from 0 to 1, inside the phone's own volume (Movera never changes the phone volume; owner Q9). Default 0.7."
@@ -7168,14 +7174,27 @@
         "strong"
       ],
       "ranges": {
+        "batteryWarnFirst": [
+          5,
+          50
+        ],
+        "batteryWarnSecond": [
+          5,
+          50
+        ],
+        "batteryWarnCritical": [
+          1,
+          20
+        ],
         "volume": [
           0,
           1
         ]
       },
-      "check": "Every key is optional (a missing key is its start value) and no other key is allowed. On save and publish of country_rules an unknown key, a voiceId outside voiceIds, a switch that is not true or false, or a volume outside 0 to 1 is refused: 400 invalid_document, nothing saved."
+      "check": "Every key is optional (a missing key is its start value) and no other key is allowed. On save and publish of country_rules an unknown key, a voiceId outside voiceIds, a switch that is not true or false, a volume outside 0 to 1, or a battery level that is not a whole number inside its range is refused: 400 invalid_document, nothing saved. Battery levels out of order (driverSound.settings.order) are refused: 400 invalid_request, reason battery_warn_order, nothing saved.",
+      "order": "batteryWarnCritical < batteryWarnSecond < batteryWarnFirst, compared after each missing key takes its start value."
     },
-    "apps": "GET /driver/config, and the document fetched again after every config_published of /driver/config/stream, carries DriverAppConfig.driverSound, written by the server from the zone's CountryRules.driverSound (its own country_rules, else its country's Standard), always complete: a missing or bad stored value is served as its start value.",
+    "apps": "GET /driver/config, and the document fetched again after every config_published of /driver/config/stream, carries DriverAppConfig.driverSound, written by the server from the zone's CountryRules.driverSound (its own country_rules, else its country's Standard), always complete: a missing or bad stored value is served as its start value; three battery levels out of order are served as their three start values.",
     "driverChoiceWins": "A start value is used only until the driver changes that switch in the app; the driver's own choice is kept on the phone and always wins. The server never stores the driver's choice.",
     "olderServer": "A server older than 0.18.346 sends no driverSound: the driver app uses configDefaults.driverSound.",
     "voices": "The 10 voices are made on the phone from its own text-to-speech voice (voice, pitch, speed); no paid service and no text leaves the phone (owner Q2). The same 10 ids in every language; each app shows its own words for them.",
