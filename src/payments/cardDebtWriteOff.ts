@@ -1,4 +1,5 @@
 import { sql } from "kysely";
+import { resumTripDay } from "../admin/kpis.js";
 import { audit } from "../admin/audit.js";
 import { contract } from "../contract/contract.js";
 import type { Db, Executor } from "../db/db.js";
@@ -142,6 +143,8 @@ export async function writeOffErasedDebts(db: Db, now: Date, limit = 200): Promi
           .executeTakeFirst();
         if (Number(res.numUpdatedRows) !== 1) return false;
         await audit(trx, { adminId: null, action: "card_debt.write_off", targetType: "trip", targetId: d.trip_id, zoneId: d.zone_id ?? null, detail: { debtId: locked.debt_id, riderId: d.rider_id, amountMinor: Number(locked.amount_minor), currency: locked.currency, tries, reason: "erased_rider", rule: reason }, at: now });
+        // 0.18.343 (contract.json#kpis.money.cardLosses): the written-off debt counts on its trip's day.
+        await resumTripDay(trx, d.trip_id, now);
         return true;
       });
       if (done) out.writtenOff++;

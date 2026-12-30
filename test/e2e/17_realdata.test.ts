@@ -93,8 +93,18 @@ describe("payouts (contract.json#payouts, fixtures/payouts.json)", () => {
     expect(mine.body["nextPayoutTimeZone"]).toBe("Europe/Stockholm");
     expect(mine.body["nextPayoutLocal"]).toMatch(/^\d{4}-\d{2}-\d{2}T08:00$/);
     expect(new Date(mine.body["nextPayoutAt"]).getUTCDay()).toBe(1);
-    const paid = await owner.post(`/admin/payouts/${made.body["payoutId"]}/paid`, { note: "Swish 26/10" });
-    expect(paid.body).toMatchObject({ status: "paid", paidBy: owner.id });
+    const amount = made.body["amount"]["amountMinor"] as number;
+    if (amount < 0) {
+      // v0.18.343 (payoutSummary.markPaidBelowZero): a pay-in-car week below 0 is settled with Driver paid Movera.
+      expect((await owner.post(`/admin/payouts/${made.body["payoutId"]}/paid`, { note: "Swish 26/10" })).body["reason"]).toBe("payout_below_zero");
+      const owed = { amountMinor: -amount, currency: made.body["amount"]["currency"] };
+      const settled = await owner.post(`/admin/drivers/${driver.id}/paid-movera`, { expectedOwed: owed, amount: owed, reason: "Swish 26/10" });
+      expect(settled.status, JSON.stringify(settled.body)).toBe(200);
+      expect((await owner.get(`/admin/payouts?driverId=${driver.id}`)).body["items"][0]).toMatchObject({ status: "paid", paidBy: owner.id });
+    } else {
+      const paid = await owner.post(`/admin/payouts/${made.body["payoutId"]}/paid`, { note: "Swish 26/10" });
+      expect(paid.body).toMatchObject({ status: "paid", paidBy: owner.id });
+    }
     expect((await owner.post(`/admin/payouts/${made.body["payoutId"]}/paid`, {})).body["reason"]).toBe("already_paid");
     expect((await owner.get("/admin/payouts?status=failed")).body["items"]).toEqual([]);
     const future = await owner.post("/admin/payouts", { driverId: driver.id, from: "2026-10-26T00:00:00Z", to: "2026-10-30T00:00:00Z" });

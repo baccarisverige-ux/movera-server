@@ -10,7 +10,35 @@ import { fitPush } from "./size.js";
 
 export type ServiceAccount = { projectId: string; clientEmail: string; privateKey: string; tokenUri: string };
 
-export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<{ status: number; text: () => Promise<string> }>;
+export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{ status: number; text: () => Promise<string> }>;
+
+/**
+ * Fable FABLE-OFFERS-SCALE-BACKUP-2026-12-29 MEDIUM 3: every call to Google has a time limit, so one hanging call never
+ * holds a push (an Exclusive offer lives 15 s). Past it the request is aborted and the call fails (the caller retries).
+ */
+export const GOOGLE_CALL_TIMEOUT_MS = 5_000;
+
+/** [fetchFn] with a time limit: aborts the request and rejects once [ms] have passed, also if fetch ignores the signal. */
+export async function fetchWithTimeout(fetchFn: FetchLike, url: string, init: Parameters<FetchLike>[1], ms: number): ReturnType<FetchLike> {
+  const controller = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error(`Google did not answer within ${ms} ms`));
+    }, ms);
+    timer.unref?.();
+  });
+  try {
+    const res = await Promise.race([fetchFn(url, { ...init, signal: controller.signal }), timeout]);
+    // The body is read under the same time limit; a body that cannot be read is empty (the status still counts, so a
+    // push Google took is never sent twice).
+    const text = await Promise.race([res.text(), timeout]).catch(() => "");
+    return { status: res.status, text: async () => text };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export const SCOPES = ["https://www.googleapis.com/auth/firebase.messaging", "https://www.googleapis.com/auth/firebase.readonly"];
 
@@ -53,6 +81,7 @@ export class GoogleAccessTokens {
     private readonly account: ServiceAccount,
     private readonly fetchFn: FetchLike,
     private readonly clock: () => Date = () => new Date(),
+    private readonly options: { timeoutMs?: number } = {},
   ) {}
 
   async get(): Promise<string> {
@@ -69,7 +98,7 @@ export class GoogleAccessTokens {
   private async fetchToken(): Promise<string> {
     const now = this.clock();
     const body = new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: signAssertion(this.account, SCOPES, now) }).toString();
-    const res = await this.fetchFn(this.account.tokenUri, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body });
+    const res = await fetchWithTimeout(this.fetchFn, this.account.tokenUri, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body }, this.options.timeoutMs ?? GOOGLE_CALL_TIMEOUT_MS);
     const text = await res.text();
     if (res.status !== 200) throw new Error(`Google token endpoint answered ${res.status}`);
     const json = JSON.parse(text) as { access_token?: string; expires_in?: number };
@@ -120,6 +149,7 @@ export class FcmSender implements PushSender {
     private readonly baseUrl = "https://fcm.googleapis.com",
     /** v0.18.156: one clear line when FCM refuses an iOS message with 401 (the APNs key in Firebase). */
     private readonly warn?: (message: string) => void,
+    private readonly options: { timeoutMs?: number } = {},
   ) {}
 
   /** The FCM v1 message. Web gets data only (the service worker shows it and opens deepLink on tap). */
@@ -175,12 +205,14 @@ export class FcmSender implements PushSender {
     }
     let res: { status: number; text: () => Promise<string> };
     try {
-      res = await this.fetchFn(`${this.baseUrl}/v1/projects/${encodeURIComponent(this.account.projectId)}/messages:send`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${access}`, "content-type": "application/json" },
-        body: JSON.stringify(FcmSender.body(message)),
-      });
+      res = await fetchWithTimeout(
+        this.fetchFn,
+        `${this.baseUrl}/v1/projects/${encodeURIComponent(this.account.projectId)}/messages:send`,
+        { method: "POST", headers: { authorization: `Bearer ${access}`, "content-type": "application/json" }, body: JSON.stringify(FcmSender.body(message)) },
+        this.options.timeoutMs ?? GOOGLE_CALL_TIMEOUT_MS,
+      );
     } catch {
+      // A network error or the time limit: try again (the dispatcher retries once).
       return "retry";
     }
     if (res.status === 200) return "sent";

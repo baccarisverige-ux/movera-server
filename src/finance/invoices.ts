@@ -92,7 +92,15 @@ export async function writeSellerSnapshot(trx: Executor, trip: TripRow, now: Dat
   if (trip.ended_at === null) return;
   const cancellation = (trip.cancellation ?? null) as { feeKind?: string; driverShare?: Money } | null;
   const fareLines = ((trip.fare_lines as FareLine[] | null) ?? []).filter((l) => !NOT_LINES.has(l.code));
-  const lines = fareLines.map((l) => ({ lineType: l.code === "cancel_fee" ? (cancellation?.feeKind === "no_show" ? "no_show" : "cancel") : l.code, amountMinor: Number(l.amount.amountMinor) }));
+  const lines: { lineType: string; amountMinor: number }[] = [];
+  for (const l of fareLines) {
+    // Fault 13 (0.18.343, contract.json#sellerDetails.invoice.lineTypesNote): the route-change floor line (fare line code
+    // adjustment, "never below half") is a minimum adjustment of the ride: written as minimum_adjust, one line with it.
+    const lineType = l.code === "cancel_fee" ? (cancellation?.feeKind === "no_show" ? "no_show" : "cancel") : l.code === "adjustment" ? "minimum_adjust" : l.code;
+    const same = lineType === "minimum_adjust" ? lines.find((x) => x.lineType === lineType) : undefined;
+    if (same) same.amountMinor += Number(l.amount.amountMinor);
+    else lines.push({ lineType, amountMinor: Number(l.amount.amountMinor) });
+  }
   if (lines.length === 0) return; // a free end: no money, no snapshot
   const feeTrip = lines.some((l) => l.lineType === "cancel" || l.lineType === "no_show");
   const share = Number(cancellation?.driverShare?.amountMinor ?? 0);

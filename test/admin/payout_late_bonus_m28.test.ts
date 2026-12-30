@@ -1,6 +1,9 @@
+import { vi } from "vitest";
+vi.mock("../../src/drivers/bankApproved.js", () => import("../support/bankApproved.js"));
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Principal } from "../../src/auth/guard.js";
-import { driverPayouts, listPayouts, makePayouts, markPayoutPaid } from "../../src/admin/payouts.js";
+import { driverPayouts, listPayouts, makePayouts } from "../../src/admin/payouts.js";
+import { closePayoutByHand } from "../support/closePayout.js";
 import { adminDriverBonus, adminReassign } from "../../src/admin/trips.js";
 import type { TripRow } from "../../src/db/tripLog.js";
 import { commissionOf } from "../../src/rules/commission.js";
@@ -32,15 +35,15 @@ const entry = (tripId: string, driverId: string, kind: "trip" | "bonus", amount:
   database.db.insertInto("earnings_entries").values({ entry_id: `ern_m28_${++n}`, driver_id: driverId, trip_id: tripId, kind, currency, amount_minor: amount, gross_minor: null, commission_minor: null, cash_minor: cash, at }).execute();
 
 /** A paid (completed, cash) trip with its trip entry, as finish.ts leaves it. */
-async function paidTrip(driverId: string, t: { currency: string; fare: number; earnings: number; lines?: Array<{ code: string; amount: Money }> }): Promise<TripRow> {
+async function paidTrip(driverId: string, t: { currency: string; fare: number; earnings: number; lines?: Array<{ code: string; amount: Money }>; card?: boolean }): Promise<TripRow> {
   const id = await insertTrip(database.db, riderId, { status: "completed", driverId });
   const lines = t.lines ?? [{ code: "base", amount: m(t.fare, t.currency) }];
   await database.db.updateTable("trips").set({
     currency: t.currency, fare_minor: t.fare, booked_fare_minor: t.fare, fare_lines: JSON.stringify(lines), driver_earnings_minor: t.earnings, pickup_pay_minor: 0, driver_bonus_minor: 0,
-    commission_minor: commissionOf(t.fare, lines, t.earnings, 0, 0), driver_adjustments_minor: 0, lost_driver_paid_minor: 0, payment_method: "cash", ended_at: IN,
-    ended_by_command: "complete", payment_status: "captured", cash_collected_minor: t.fare,
+    commission_minor: commissionOf(t.fare, lines, t.earnings, 0, 0), driver_adjustments_minor: 0, lost_driver_paid_minor: 0, payment_method: t.card ? "card" : "cash", ended_at: IN,
+    ended_by_command: "complete", payment_status: "captured", cash_collected_minor: t.card ? 0 : t.fare,
   }).where("trip_id", "=", id).execute();
-  await entry(id, driverId, "trip", t.earnings, t.currency, t.fare);
+  await entry(id, driverId, "trip", t.earnings, t.currency, t.card ? 0 : t.fare);
   return row(id);
 }
 const row = async (id: string) => (await database.db.selectFrom("trips").selectAll().where("trip_id", "=", id).executeTakeFirstOrThrow()) as unknown as TripRow;
@@ -51,7 +54,7 @@ async function lateBonus(tripId: string, amount: Money, at = LATER) {
 }
 const pay = async (driverId: string, week: { from: Date; to: Date }) =>
   (await database.db.transaction().execute((trx) => makePayouts(trx, { driverId, from: week.from, to: week.to, source: "manual", by: null }, new Date(week.to.getTime() + 3_600_000))))[0]!;
-const markPaid = (payoutId: string, at: Date) => database.db.transaction().execute((trx) => markPayoutPaid(trx, SUPER, payoutId, {}, at));
+const markPaid = (payoutId: string, at: Date) => closePayoutByHand(database.db, SUPER, payoutId, at);
 /** Both views of one payout's summary. */
 async function summary(driverId: string, payoutId: string) {
   const mine = (await driverPayouts(database.db, driverId, { limit: 10 })).items.find((p) => p.payoutId === payoutId)!;
@@ -138,7 +141,8 @@ describe.each(CASES)("BQ-M28 ($name): an after-paid-end bonus lowers Movera gets
 
   it("payout 1 marked paid after the late bonus was written (not booked in it yet): frozen without it; payout 2 takes it off once", async () => {
     const d = await insertDriver(database.db);
-    const t = await paidTrip(d, { currency: c.currency, fare: c.fare, earnings: c.earnings, ...(lines ? { lines } : {}) });
+    // v0.18.343 (payoutSummary.markPaidBelowZero): Mark as paid is for a payout above 0, so this ride is paid by card.
+    const t = await paidTrip(d, { currency: c.currency, fare: c.fare, earnings: c.earnings, card: true, ...(lines ? { lines } : {}) });
     const p1 = await pay(d, WEEK1);
     await lateBonus(t.trip_id, m(c.bonus, c.currency));
     await markPaid(p1.payout_id, new Date("2026-11-11T09:00:00Z"));

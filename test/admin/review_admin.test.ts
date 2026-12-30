@@ -197,14 +197,16 @@ describe("review: admin tools", () => {
     expect(re.json().message).toMatch(/^A trip can carry at most \d[\d ]*,\d{2} kr of bonus; adjust the limit in Pricing\.$/);
   });
 
-  it("R4 the refund cap is what was paid: nothing collected, nothing to refund", async () => {
+  it("R4 the refund cap is what was paid: a cash count of 0 is refused, the full count leaves the fare to refund", async () => {
     const { tripId, version } = await accepted();
     const { version: v } = await toBoard(tripId, version, 60);
     await step(tripId, "start", v);
-    const done = await step(tripId, "complete", v + 1, { cashCollected: sek(0) });
+    // v0.18.343 (completePreview.cashCount): the booked cash is what the rider owes; a lower count completes nothing.
+    expect((await step(tripId, "complete", v + 1, { cashCollected: sek(0) })).json()).toMatchObject({ reason: "price_changed" });
+    const done = await step(tripId, "complete", v + 1, { cashCollected: sek(21700) });
     expect(done.json().status).toBe("completed");
-    const res = await adminPost(`/trips/${tripId}/refund`, { expectedVersion: done.json().version, amount: sek(21700), reason: "x" });
-    expect(res.json()).toMatchObject({ reason: "refund_too_large", message: "At most 0,00 kr is left to refund." }); // BQ-O17
+    const res = await adminPost(`/trips/${tripId}/refund`, { expectedVersion: done.json().version, amount: sek(21701), reason: "x" });
+    expect(res.json()).toMatchObject({ reason: "refund_too_large", message: "At most 217,00 kr is left to refund." }); // BQ-O17
   });
 
   it("R5 wallet money that arrives after boarding stays in the wallet", async () => {

@@ -320,6 +320,9 @@ export async function confirmUpgrade(trx: Trx, riderId: string, tripId: string, 
       fare_minor: fareMinor,
       fare_lines: JSON.stringify(lines),
       booked_fare_minor: Number(q.total_minor),
+      // Fable money check 2026-12-29 fault 10 (contract.json#onTrip.routeChange.rebookedPrice): the new price is of the
+      // route as it is now, so earlier route changes are inside it; the early-end cap must not count them again.
+      route_delta_minor: 0,
       driver_earnings_minor: earnings,
       commission_minor: commissionOf(fareMinor, lines, earnings, 0, 0),
       surge_multiplier: q.surge_multiplier,

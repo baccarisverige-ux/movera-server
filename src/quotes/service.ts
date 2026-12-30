@@ -18,7 +18,8 @@ import { liveDocument } from "../config/service.js";
 import { zoneAt } from "../config/zoneLookup.js";
 import { legKey, type LatLng, type RouteLeg, type Router } from "../maps/routing.js";
 import { FareError, priceFare, type FareLine, type PricingDocument } from "../rules/fare.js";
-import { asksSeatOutsideChildSeat, riderExtras, type PriceExtras } from "../rules/priceExtras.js";
+import { asksSeatOutsideChildSeat, type PriceExtras } from "../rules/priceExtras.js";
+import { fixedRouteExtras } from "../rules/fixedRoutePlaces.js";
 import { airportExtras } from "../pricing/airport.js";
 import { surgeFor, type DocSurge } from "../pricing/surge.js";
 import { haversineKm } from "../maps/routing.js";
@@ -183,7 +184,10 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
   const cardDebt = await quoteCardDebt(trx, riderId, pricing.document.currency, options.contractVersion); // v0.18.228 debtWallet.nextRide
 
   // v0.7.1 (§3.5, §16): the rider's fixed route; the airport fees from the airport zones (the server decides).
-  const extras: PriceExtras = { ...riderExtras(body as unknown as Record<string, unknown>), ...(await airportExtras(trx, body.pickup, body.dropoff)) };
+  // Fable money check 2026-12-29 fault 12 (contract.json#pricing.fixedRoutePlaces): the fixed route is the server's choice
+  // from the two places (per category, below); a fixedRouteId the rider sends is not read.
+  const extras: PriceExtras = { ...(await airportExtras(trx, body.pickup, body.dropoff)) };
+  const extrasOf = (categoryId: string): PriceExtras => ({ ...extras, ...fixedRouteExtras(pricing.document, categoryId, body.pickup, body.dropoff) });
   const docSurge = (pricing.document as unknown as { surge?: DocSurge }).surge;
 
   const wanted = body.categoryIds ?? Object.keys(pricing.document.categories).sort(byCatalogOrder);
@@ -211,7 +215,7 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
     let fare;
     try {
       // Stops are quoted with no waiting; the fare at the end adds what really happened.
-      fare = priceFare(pricing.document, { categoryId, km, minutes, kind, stopWaitSeconds: body.stops.map(() => 0), surgeMultiplier: surge.multiplier, ...extras });
+      fare = priceFare(pricing.document, { categoryId, km, minutes, kind, stopWaitSeconds: body.stops.map(() => 0), surgeMultiplier: surge.multiplier, ...extrasOf(categoryId) });
     } catch (error) {
       if (error instanceof FareError) throw new ApiError("unavailable", "Prices for this area are not usable right now.", { reason: "pricing_invalid" });
       throw error;
@@ -234,7 +238,7 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
         route_source: leg.source,
         route_polyline: leg.polyline ?? null,
         surge_multiplier: fare.surgeMultiplier,
-        price_extras: JSON.stringify(extras),
+        price_extras: JSON.stringify(extrasOf(categoryId)),
         currency: fare.total.currency,
         total_minor: fare.total.amountMinor,
         fare_lines: JSON.stringify(fare.fareLines),

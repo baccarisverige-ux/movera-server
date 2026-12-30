@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Principal } from "../../src/auth/guard.js";
-import { driverPayouts, listPayouts, makePayouts, markPayoutPaid } from "../../src/admin/payouts.js";
+import { driverPayouts, listPayouts, makePayouts } from "../../src/admin/payouts.js";
+import { closePayoutByHand } from "../support/closePayout.js";
 import { freezePaidPayoutSummaries } from "../../src/admin/payoutSummary.js";
 import type { TripRow } from "../../src/db/tripLog.js";
 import { commissionOf } from "../../src/rules/commission.js";
@@ -40,7 +41,7 @@ async function paidTrip(driverId: string, t: { currency: string; fare: number; e
   return (await database.db.selectFrom("trips").selectAll().where("trip_id", "=", id).executeTakeFirstOrThrow()) as unknown as TripRow;
 }
 const pay = async (driverId: string) => (await database.db.transaction().execute((trx) => makePayouts(trx, { driverId, from: FROM, to: TO, source: "manual", by: null }, new Date("2026-11-19T00:00:00Z"))))[0]!;
-const markPaid = (payoutId: string) => database.db.transaction().execute((trx) => markPayoutPaid(trx, SUPER, payoutId, {}, PAID_AT));
+const markPaid = (payoutId: string) => closePayoutByHand(database.db, SUPER, payoutId, PAID_AT);
 async function views(driverId: string) {
   const mine = (await driverPayouts(database.db, driverId, { limit: 10 })).items[0]!;
   const admin = (await listPayouts(database.db, SUPER, { limit: 10, driverId })).items[0]!;

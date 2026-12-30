@@ -1,4 +1,5 @@
 import { sql } from "kysely";
+import { resumTripDay } from "../admin/kpis.js";
 import type { Executor, Trx } from "../db/db.js";
 import { credit } from "../trips/ride/money.js";
 import "./cardSchema.js";
@@ -124,6 +125,8 @@ export async function handleCardEvent(trx: Trx, event: { type: string; data: { o
       await alertOnce(trx, `dispute:${disputeId}`, { zoneId: trip?.zone_id ?? null, tripId: trip?.trip_id ?? null, driverId: trip?.driver_id ?? null, title: "Card dispute (chargeback) on a ride", detail: `${disputeId} · ${o["reason"] ?? ""}` }, now);
       if (event.type !== "charge.dispute.closed") return true;
       await trx.updateTable("card_disputes").set({ closed_at: now }).where("dispute_id", "=", disputeId).execute();
+      // 0.18.343 (contract.json#kpis.money.cardLosses): a lost dispute counts on its trip's day; a stored day is re-summed.
+      if (status === "lost" && trip) await resumTripDay(trx, trip.trip_id, now);
       if (status === "lost" && trip?.driver_id) {
         // Loaded here, not at the top: trips/projection pulls in the incident and alert modules, and a static import
         // from this card module makes a start-up import cycle (main.ts).

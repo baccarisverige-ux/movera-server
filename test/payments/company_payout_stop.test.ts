@@ -195,8 +195,11 @@ describe("the manual admin payout", () => {
     expect((await admin.post(`/admin/payouts/${payoutId}/paid`, {})).status).toBe(200);
   });
 
-  it("a member's payout of 0 or less (cash rides: they owe Movera) sends nothing to the driver and is closed as before", async () => {
-    for (const amount of [0, -3000]) expect((await admin.post(`/admin/payouts/${await pendingPayout(member, amount)}/paid`, {})).status).toBe(200);
+  it("a member's payout of 0 (cash rides) sends nothing to the driver and is closed as before; below 0 only Driver paid Movera closes it", async () => {
+    expect((await admin.post(`/admin/payouts/${await pendingPayout(member, 0)}/paid`, {})).status).toBe(200);
+    // v0.18.343 (payoutSummary.markPaidBelowZero).
+    const below = await admin.post(`/admin/payouts/${await pendingPayout(member, -3000)}/paid`, {});
+    expect([below.status, below.body["reason"]]).toEqual([409, "payout_below_zero"]);
   });
 
   it("the company's owner is marked paid as before", async () => {

@@ -474,7 +474,10 @@ export async function adminReverseNoShow(trx: Trx, who: Principal, tripId: strin
     const backAtStripe = await trx.selectFrom("stripe_payments").select(sql<string>`coalesce(sum(amount_minor - overpaid_minor), 0)`.as("n")).where("purpose", "=", "rider_fee").where("ref_id", "=", fee.trip_id).where("status", "in", ["refund_pending", "refunded"]).where("paid_twice", "=", false).executeTakeFirst();
     const byCard = ((await cardPaidOfFees(trx, [fee.trip_id], undefined, ["succeeded"])).get(fee.trip_id) ?? 0) + Number(backAtStripe?.n ?? 0);
     await flagCardPaymentsForRefund(trx, fee.trip_id);
-    const toWallet = Math.max(0, Number(fee.amount_minor) - byCard);
+    // Fault 13 (0.18.343, contract.json#finish.refund.carriedFee): a fee a later ride carried (its outstanding_fee line)
+    // comes back once. What refunds of that ride already gave back is not given again here.
+    const carrierLeft = fee.carried_by ? await carrierRoom(trx, fee.carried_by) : Number.POSITIVE_INFINITY;
+    const toWallet = Math.max(0, Math.min(Number(fee.amount_minor) - byCard, carrierLeft));
     if (toWallet > 0) await creditWallet(trx, trip.rider_id, { amountMinor: toWallet, currency: fee.currency }, trip.trip_id, now);
     await trx.updateTable("rider_fees").set({ status: "refunded", settled_at: now, settled_in_wallet: true }).where("trip_id", "=", trip.trip_id).execute();
     // Checker round 1 (M3): live 0.18.7 apps know only paid / owed / waived (statusWords.feeStatus): the wire says waived,
@@ -644,6 +647,21 @@ export function refundView(r: { refund_id: string; trip_id: string; currency: st
 
 export { paidByRider };
 
+/** The old fees a ride carried (rider_fees.carried_by) that were given back since (status refunded). */
+async function carriedFeesBack(ex: Executor, tripId: string): Promise<number> {
+  const row = await ex.selectFrom("rider_fees").select(sql<string>`coalesce(sum(amount_minor), 0)`.as("n")).where("carried_by", "=", tripId).where("status", "=", "refunded").executeTakeFirstOrThrow();
+  return Number(row.n);
+}
+
+/** What a ride that carried an old fee can still give back: what the rider paid, less refunds, lost disputes and fees given back. */
+async function carrierRoom(ex: Executor, carrierId: string): Promise<number> {
+  const carrier = (await ex.selectFrom("trips").selectAll().where("trip_id", "=", carrierId).executeTakeFirst()) as TripRow | undefined;
+  if (!carrier) return 0;
+  const done = await ex.selectFrom("refunds").select(sql<string>`coalesce(sum(amount_minor), 0)`.as("n")).where("trip_id", "=", carrierId).where("status", "=", "done").executeTakeFirstOrThrow();
+  const lost = await ex.selectFrom("card_disputes").select(sql<string>`coalesce(sum(amount_minor), 0)`.as("n")).where("trip_id", "=", carrierId).where("status", "=", "lost").executeTakeFirstOrThrow();
+  return Math.max(0, paidByRider(carrier) - Number(done.n) - Number(lost.n) - (await carriedFeesBack(ex, carrierId)));
+}
+
 /** What can still be refunded: what the rider paid (paidByRider), less the refunds already made. */
 async function refundRoom(ex: Executor, trip: TripRow, amount: Money, now: Date) {
   sameCurrency(trip, amount, "The refund");
@@ -663,8 +681,11 @@ async function refundRoom(ex: Executor, trip: TripRow, amount: Money, now: Date)
   const neverPaid = isCardMethod(trip.payment_method) && cardNeverPaid(trip, now, await noHoldFrom(ex)) ? cardPays(trip) : 0;
   // Nor a card part that was written off (under Stripe's smallest charge, or an erased rider's debt).
   const writtenOff = Number((await ex.selectFrom("rider_card_debts").select((eb) => eb.fn.coalesce(eb.fn.sum<string>("amount_minor"), sql<string>`0`).as("n")).where("trip_id", "=", trip.trip_id).where("status", "=", "written_off").executeTakeFirstOrThrow()).n);
+  // Fault 13 (0.18.343, contract.json#finish.refund.carriedFee): an old fee this ride carried that was given back by its
+  // no-show's reversal is not in the room any more.
+  const feesBack = await carriedFeesBack(ex, trip.trip_id);
   const paid = paidByRider(trip) - neverPaid - writtenOff;
-  const left = paid - Number(done.n) - lost;
+  const left = paid - Number(done.n) - lost - feesBack;
   if (amount.amountMinor > left) throw badRequest(`At most ${moneyText({ amountMinor: Math.max(0, left), currency: trip.currency as CurrencyCode })} is left to refund.${neverPaid > 0 ? " The card was never charged for this ride." : writtenOff > 0 ? " A card part was never paid and is written off." : ""}`, "refund_too_large");
   return { paid, left, inquiryOpen };
 }

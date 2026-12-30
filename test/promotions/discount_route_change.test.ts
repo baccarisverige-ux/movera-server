@@ -381,7 +381,7 @@ describe("a route change: the discount on the price is the one she gets", () => 
   describe("a fixed-price route with the discount", () => {
     const FIXED = { amountMinor: 39900, currency: "SEK" };
     beforeAll(async () => {
-      await sim.publish(owner, "pricing", "Z001", (doc) => ({ ...doc, fixedRoutes: [{ id: "R1", from: "Sergels torg", to: "Medborgarplatsen", categoryId: "economy", price: FIXED }] }));
+      await sim.publish(owner, "pricing", "Z001", (doc) => ({ ...doc, fixedRoutes: [{ id: "R1", from: "Sergels torg", to: "Medborgarplatsen", categoryId: "economy", price: FIXED, fromPlace: { lat: PLACES.sergels.lat, lng: PLACES.sergels.lng, radiusMeters: 300 }, toPlace: { lat: PLACES.medborgar.lat, lng: PLACES.medborgar.lng, radiusMeters: 300 } }] }));
       await sim.publish(owner, "driver_app_config", "Z001", (doc) => ({ ...doc, routeChange: { ...(doc["routeChange"] ?? {}), fixedPriceTrips: "switch_to_normal" } }));
     });
     async function fixedRide(method: string): Promise<{ tripId: string; quote: Json; discount: number }> {
