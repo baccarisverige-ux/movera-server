@@ -52,4 +52,20 @@ describe("a message of only spaces", () => {
     expect(said.status).toBe(200);
     expect(said.body["messages"]).toMatchObject([{ text: "Is anybody there?" }, { text: "Yes." }]);
   });
+  it("is refused as a staff answer or a finishing answer when it holds only invisible spaces; nothing is written", async () => {
+    const id = (await rider.post("/support/tickets", { ...ticket, text: "Hello?" })).body["ticketId"] as string;
+    const admin = await sim.admin("support", ["Z001"]);
+    await sim.db.updateTable("support_tickets").set({ zone_id: "Z001" }).where("ticket_id", "=", id).execute();
+    const INVISIBLE = " \u200B\u200C\u200D\u2060\u180E\uFEFF\u00A0 ";
+    expect((await admin.post(`/admin/tickets/${id}/reply`, { text: INVISIBLE })).status).toBe(400);
+    expect((await admin.post(`/admin/tickets/${id}/reply`, { text: INVISIBLE, status: "resolved" })).status).toBe(400);
+    expect((await admin.post(`/admin/tickets/${id}/finish`, { text: INVISIBLE })).status).toBe(400);
+    const row = await sim.db.selectFrom("support_tickets").select(["status", "waiting_since"]).where("ticket_id", "=", id).executeTakeFirstOrThrow();
+    expect(row.status).toBe("open");
+    expect(row.waiting_since).not.toBeNull();
+    const messages = await sim.db.selectFrom("ticket_messages").select("sender").where("ticket_id", "=", id).execute();
+    expect(messages.filter((m) => m.sender === "support")).toHaveLength(0);
+    const said = await admin.post(`/admin/tickets/${id}/reply`, { text: "Yes \u200B." });
+    expect(said.status).toBe(200);
+  });
 });
