@@ -4123,7 +4123,10 @@ paths:
         fetched again after every config_published of /driver/config/stream, carries DriverAppConfig.driverSound, written
         by the server from the zone''s CountryRules.driverSound (its own country_rules, else its country''s Standard), always
         complete: a missing or bad stored value is served as its start value; three battery levels out of order are served
-        as their three start values. A server older than 0.18.346 sends no driverSound: the driver app uses configDefaults.driverSound.'
+        as their three start values. A country_rules publish sends no config_published on /driver/config/stream (the existing
+        pattern, like dontMatchAgain): phones read new start values on their next GET /driver/config. Start values only matter
+        until the driver sets their own, so no stream event is needed. A server older than 0.18.346 sends no driverSound:
+        the driver app uses configDefaults.driverSound.'
   /driver/config/stream:
     get:
       operationId: streamDriverConfig

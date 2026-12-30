@@ -22,4 +22,4 @@ S["DriverSoundSettings"] = obj(_props, [], _V346 + _DS["settings"]["where"] + " 
 S["CountryRules"]["properties"]["driverSound"] = ref("DriverSoundSettings")
 S["DriverAppConfig"]["properties"]["driverSound"] = {"allOf": [ref("DriverSoundSettings")], "description": _V346 + _DS["apps"] + " " + _DS["olderServer"]}
 _g = PATHS["/driver/config"]["get"]
-_g["description"] = (_g.get("description", "") + " " + _V346 + _DS["apps"] + " " + _DS["olderServer"]).strip()
+_g["description"] = (_g.get("description", "") + " " + _V346 + _DS["apps"] + " " + _DS["noPush"] + " " + _DS["olderServer"]).strip()

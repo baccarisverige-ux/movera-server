@@ -7195,6 +7195,7 @@
       "order": "batteryWarnCritical < batteryWarnSecond < batteryWarnFirst, compared after each missing key takes its start value."
     },
     "apps": "GET /driver/config, and the document fetched again after every config_published of /driver/config/stream, carries DriverAppConfig.driverSound, written by the server from the zone's CountryRules.driverSound (its own country_rules, else its country's Standard), always complete: a missing or bad stored value is served as its start value; three battery levels out of order are served as their three start values.",
+    "noPush": "A country_rules publish sends no config_published on /driver/config/stream (the existing pattern, like dontMatchAgain): phones read new start values on their next GET /driver/config. Start values only matter until the driver sets their own, so no stream event is needed.",
     "driverChoiceWins": "A start value is used only until the driver changes that switch in the app; the driver's own choice is kept on the phone and always wins. The server never stores the driver's choice.",
     "olderServer": "A server older than 0.18.346 sends no driverSound: the driver app uses configDefaults.driverSound.",
     "voices": "The 10 voices are made on the phone from its own text-to-speech voice (voice, pitch, speed); no paid service and no text leaves the phone (owner Q2). The same 10 ids in every language; each app shows its own words for them.",
