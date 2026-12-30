@@ -116,13 +116,17 @@ async function messagesOf(ex: Executor, ticketId: string): Promise<MessageRow[]>
 
 /** Plan job 19: how long the same ticket sent again (with another key) gives the first one back. */
 const SAME_TICKET_MS = 60_000;
+/** L-TICKET-TWICE-TOPIC: the topics that are safety (high priority in openTicket below); never folded into another ticket. */
+const SAFETY_TOPICS: readonly string[] = ["safety"];
 
 /**
  * Plan job 19, the safety net against double tickets: the person's ticket about the same ride (or none) with the same
- * subject and first message, made in the last 60 seconds and not solved or closed (those take no more messages). The
- * lock makes two sends at the same moment wait for each other.
+ * topic, subject and first message, made in the last 60 seconds and not solved or closed (those take no more messages).
+ * The lock makes two sends at the same moment wait for each other.
+ * L-TICKET-TWICE-TOPIC: a safety ticket is never given back: every safety send is its own ticket.
  */
-async function sameTicketJustOpened(trx: Trx, who: Who, body: { tripId?: string; subject: string; text: string }, now: Date): Promise<string | undefined> {
+async function sameTicketJustOpened(trx: Trx, who: Who, body: { tripId?: string; category: string; subject: string; text: string }, now: Date): Promise<string | undefined> {
+  if (SAFETY_TOPICS.includes(body.category)) return undefined;
   await sql`SELECT pg_advisory_xact_lock(hashtext(${`support_ticket:${who.actor}:${who.subjectId}`}))`.execute(trx);
   const same = await trx
     .selectFrom("support_tickets as t")
@@ -130,6 +134,7 @@ async function sameTicketJustOpened(trx: Trx, who: Who, body: { tripId?: string;
     .where("t.opened_by", "=", who.actor)
     .where(who.actor === "rider" ? "t.rider_id" : "t.driver_id", "=", who.subjectId)
     .where("t.trip_id", body.tripId ? "=" : "is", body.tripId ?? null)
+    .where("t.category", "=", body.category)
     .where("t.subject", "=", body.subject)
     .where("t.status", "in", ["open", "pending"])
     .where("t.created_at", ">", new Date(now.getTime() - SAME_TICKET_MS))
@@ -204,7 +209,7 @@ export async function openTicket(trx: Trx, who: Who, body: { tripId?: string; ca
       category: body.category,
       subject: body.subject,
       // A ride dispute or a safety question is looked at first.
-      priority: body.category === "safety" ? "high" : "normal",
+      priority: SAFETY_TOPICS.includes(body.category) ? "high" : "normal",
       ...(assignee ? givenTo(assignee, now) : {}),
       created_at: now,
       updated_at: now,
