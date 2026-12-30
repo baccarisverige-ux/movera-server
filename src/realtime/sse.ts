@@ -5,6 +5,12 @@ import { SESSION_ENDED_COMMENT, streamOwnerOf, watchOf } from "./sessionWatch.js
 /** Server-sent events (contract §4): `id:` is the sequence, `data:` one JSON event, a comment every 15 s. */
 
 export const HEARTBEAT_MS = 15_000;
+/**
+ * L-LIVE-STREAM-SLOW-READER (audit S04 B5 / P10): a stream whose reader stops reading is closed once this much is
+ * waiting in its write buffer, so one stuck phone cannot fill the server's memory. The app opens the stream again
+ * with its cursor (Last-Event-ID) and reads the rest from the database.
+ */
+export const STREAM_BUFFER_CAP_BYTES = 4 * 1024 * 1024;
 
 export function wantsEventStream(request: FastifyRequest): boolean {
   const accept = request.headers.accept;
@@ -69,8 +75,19 @@ export function openEventStream(request: FastifyRequest, reply: FastifyReply, he
     for (const fn of closers) fn();
     raw.end();
   };
+  /** Every write after the opening line goes through here: above the cap the stream is closed. */
+  const write = (text: string): boolean => {
+    if (done) return false;
+    const ok = raw.write(text);
+    if (raw.writableLength > STREAM_BUFFER_CAP_BYTES) {
+      request.log?.warn({ buffered: raw.writableLength, cap: STREAM_BUFFER_CAP_BYTES, path: request.routeOptions?.url }, "event stream closed: the reader does not read");
+      finish();
+      return false;
+    }
+    return ok;
+  };
   const beat = setInterval(() => {
-    if (!done) raw.write(": heartbeat\n\n");
+    write(": heartbeat\n\n");
   }, heartbeatMs);
   request.raw.on("close", finish);
   open.add(finish);
@@ -96,25 +113,19 @@ export function openEventStream(request: FastifyRequest, reply: FastifyReply, he
   if (owner !== undefined && watch !== undefined) {
     closers.push(
       watch.add(owner, (comment = SESSION_ENDED_COMMENT) => {
-        if (!done) raw.write(`: ${comment}\n\n`);
+        write(`: ${comment}\n\n`);
         finish();
       }),
     );
   }
   return {
-    send: (id, data) => {
-      if (done) return false;
-      return raw.write(`id: ${id}\ndata: ${JSON.stringify(data)}\n\n`);
-    },
+    send: (id, data) => write(`id: ${id}\ndata: ${JSON.stringify(data)}\n\n`),
     cursor: (id) => {
-      if (!done) raw.write(`id: ${id}\n\n`);
+      write(`id: ${id}\n\n`);
     },
-    event: (name, data) => {
-      if (done) return false;
-      return raw.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
-    },
+    event: (name, data) => write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`),
     comment: (text) => {
-      if (!done) raw.write(`: ${text.replace(/\n/g, " ")}\n\n`);
+      write(`: ${text.replace(/\n/g, " ")}\n\n`);
     },
     close: finish,
     closed: () => done,

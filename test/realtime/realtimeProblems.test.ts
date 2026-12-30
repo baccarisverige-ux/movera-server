@@ -379,7 +379,7 @@ describe("T5 realtime problems (AUDIT-S04, fail today)", () => {
   });
 
   // B5 / P10: send() returns raw.write()'s boolean and no caller looks at it; nothing pauses or closes a stuck reader.
-  it.fails("B5/P10: a stream whose reader never drains is closed above a buffer cap (src/realtime/sse.ts:60-63)", () => {
+  it("B5/P10: a stream whose reader never drains is closed above a buffer cap (src/realtime/sse.ts:60-63)", () => {
     class StuckSocket extends EventEmitter {
       writableLength = 0;
       writeHead() {}
