@@ -1,11 +1,11 @@
-# Movera API v0.18.345 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.346 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.345
+  version: 0.18.346
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.345 in this folder; this file must agree with them.
+    v0.18.346 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.345
+  version: 0.18.346
   source: contract.json
 paths:
   /auth/otp/request:
@@ -4119,7 +4119,14 @@ paths:
         picked when it opened; the server does not move an open stream to another zone, so the app reopens it (app rule above).
         ?zoneId= always wins (unchanged). A zone that does not exist is 404 zone_not_found (config and stream); on GET /driver/config
         a zone with nothing published (own or country standard) is 404 config_not_published and the app keeps its document.
-        There is no rule limiting which zone a driver may read (unchanged).'
+        There is no rule limiting which zone a driver may read (unchanged). v0.18.346: GET /driver/config, and the document
+        fetched again after every config_published of /driver/config/stream, carries DriverAppConfig.driverSound, written
+        by the server from the zone''s CountryRules.driverSound (its own country_rules, else its country''s Standard), always
+        complete: a missing or bad stored value is served as its start value; three battery levels out of order are served
+        as their three start values. A country_rules publish sends no config_published on /driver/config/stream (the existing
+        pattern, like dontMatchAgain): phones read new start values on their next GET /driver/config. Start values only matter
+        until the driver sets their own, so no stream event is needed. A server older than 0.18.346 sends no driverSound:
+        the driver app uses configDefaults.driverSound.'
   /driver/config/stream:
     get:
       operationId: streamDriverConfig
@@ -19555,7 +19562,12 @@ paths:
       operationId: getDriverPreferences
       summary: Own ride preferences
       description: 'v0.18.26: GET /driver/preferences -> DriverPreferences; PUT /driver/preferences DriverPreferencesUpdate
-        -> DriverPreferences.'
+        -> DriverPreferences. v0.18.346: DriverPreferences.offerSoundId: the driver''s own choice, kept on the server (GET
+        / PUT /driver/preferences) so the offer push can carry it. Missing = the zone''s offerSoundStart. PUT: offerSoundId
+        missing = unchanged (an app build without the picker never clears it); null = back to the zone''s start sound; an
+        id outside ids = 400 invalid_request, reason unknown_offer_sound, nothing saved. The offerSoundId key sent at all
+        (an id or null) also marks the driver''s app as one with the 11 sounds (only a build with the picker sends it). AdminDriverPreferences.offerSoundId
+        shows it read only (null = none saved).'
       tags:
       - Driver · Account
       x-actor:
@@ -19595,7 +19607,15 @@ paths:
         categoriesOff holds the trip''s category. Driver.categoryIds (given by the admin from the car) is unchanged by this
         choice. Owner 2026-11-04 ''Yes, respect it'': admin hand-sent offers (assign, radar to chosen drivers) and group /
         radar-zone sends skip him too; the send lists him in skipped with reason category_switched_off, and a single assign
-        to only him is 409 invalid_transition, reason category_switched_off.'
+        to only him is 409 invalid_transition, reason category_switched_off. v0.18.346: DriverPreferences.offerSoundId: the
+        driver''s own choice, kept on the server (GET / PUT /driver/preferences) so the offer push can carry it. Missing =
+        the zone''s offerSoundStart. PUT: offerSoundId missing = unchanged (an app build without the picker never clears it);
+        null = back to the zone''s start sound; an id outside ids = 400 invalid_request, reason unknown_offer_sound, nothing
+        saved. The offerSoundId key sent at all (an id or null) also marks the driver''s app as one with the 11 sounds (only
+        a build with the picker sends it). AdminDriverPreferences.offerSoundId shows it read only (null = none saved). A server
+        older than 0.18.346 sends no driverSound.offerSoundStart and refuses an unknown key in PUT /driver/preferences (400):
+        the app sends offerSoundId only when GET /driver/config carries driverSound.offerSoundStart, else keeps the choice
+        on the phone and plays it in the app only.'
       tags:
       - Driver · Account
       x-actor:
@@ -19813,7 +19833,8 @@ paths:
       summary: A driver's ride preferences (read-only, audited)
       description: 'v0.18.26: Owner 2026-11-04 ''Read-only on profile'': GET /admin/drivers/{driverId}/preferences (drivers.read;
         driver''s zones in scope, else 403 zone_out_of_scope; unknown 404 driver_not_found) -> AdminDriverPreferences { driverId,
-        categoriesOff, updatedAt }. Audit line driver.preferences_viewed.'
+        categoriesOff, updatedAt }. Audit line driver.preferences_viewed. v0.18.346: AdminDriverPreferences.offerSoundId:
+        the driver''s own new-offer sound (read only).'
       tags:
       - Admin · People
       x-actor:
@@ -41808,6 +41829,8 @@ components:
                 invalid_request reason approve_wait_out_of_range. Changes are audited like every config publish. Editable
                 even while the methods are not ready. Read by the later hold step (one server reader).'
           additionalProperties: false
+        driverSound:
+          $ref: '#/components/schemas/DriverSoundSettings'
       x-server-only: true
     FeeRule:
       type: object
@@ -44441,6 +44464,14 @@ components:
               description: stripe = the Stripe Connect button (today); typed = the driver types his bank in the app.
               default: stripe
           additionalProperties: false
+        driverSound:
+          allOf:
+          - $ref: '#/components/schemas/DriverSoundSettings'
+          description: 'v0.18.346: GET /driver/config, and the document fetched again after every config_published of /driver/config/stream,
+            carries DriverAppConfig.driverSound, written by the server from the zone''s CountryRules.driverSound (its own
+            country_rules, else its country''s Standard), always complete: a missing or bad stored value is served as its
+            start value; three battery levels out of order are served as their three start values. A server older than 0.18.346
+            sends no driverSound: the driver app uses configDefaults.driverSound.'
     CategoryPricingWaiting:
       type: object
       description: Waiting at pickup for one category; RiderAppConfig / DriverAppConfig waiting.byCategory carry the same
@@ -56377,6 +56408,15 @@ components:
           - type: 'null'
           description: null until the driver saves once on the server; the app then uploads the choice it kept on the phone
             once (one-time upload) and afterwards follows the server.
+        offerSoundId:
+          allOf:
+          - $ref: '#/components/schemas/OfferSoundId'
+          description: 'v0.18.346: DriverPreferences.offerSoundId: the driver''s own choice, kept on the server (GET / PUT
+            /driver/preferences) so the offer push can carry it. Missing = the zone''s offerSoundStart. PUT: offerSoundId
+            missing = unchanged (an app build without the picker never clears it); null = back to the zone''s start sound;
+            an id outside ids = 400 invalid_request, reason unknown_offer_sound, nothing saved. The offerSoundId key sent
+            at all (an id or null) also marks the driver''s app as one with the 11 sounds (only a build with the picker sends
+            it). AdminDriverPreferences.offerSoundId shows it read only (null = none saved).'
     DriverPreferencesUpdate:
       type: object
       required:
@@ -56390,6 +56430,19 @@ components:
           maxItems: 50
           description: The ride categories the driver switched off in Ride preferences (CategoryId[]; an unknown id is 400
             invalid_request, reason unknown_category). Empty = every category his account and car allow.
+        offerSoundId:
+          oneOf:
+          - $ref: '#/components/schemas/OfferSoundId'
+          - type: 'null'
+          description: 'v0.18.346: DriverPreferences.offerSoundId: the driver''s own choice, kept on the server (GET / PUT
+            /driver/preferences) so the offer push can carry it. Missing = the zone''s offerSoundStart. PUT: offerSoundId
+            missing = unchanged (an app build without the picker never clears it); null = back to the zone''s start sound;
+            an id outside ids = 400 invalid_request, reason unknown_offer_sound, nothing saved. The offerSoundId key sent
+            at all (an id or null) also marks the driver''s app as one with the 11 sounds (only a build with the picker sends
+            it). AdminDriverPreferences.offerSoundId shows it read only (null = none saved). A server older than 0.18.346
+            sends no driverSound.offerSoundStart and refuses an unknown key in PUT /driver/preferences (400): the app sends
+            offerSoundId only when GET /driver/config carries driverSound.offerSoundStart, else keeps the choice on the phone
+            and plays it in the app only.'
     EmergencyContact:
       type: object
       description: 'v0.18.26: EmergencyContact { name 1-80, phone (digits, optional leading +, 3-15 digits), relation? 0-40
@@ -56528,6 +56581,12 @@ components:
           oneOf:
           - $ref: '#/components/schemas/Timestamp'
           - type: 'null'
+        offerSoundId:
+          oneOf:
+          - $ref: '#/components/schemas/OfferSoundId'
+          - type: 'null'
+          description: 'v0.18.346: The driver''s own new-offer sound, read only; null = none saved (the zone''s start sound
+            plays).'
     IceServer:
       type: object
       description: 'v0.18.38: ice.servers come from the server environment (STUN/TURN URLs; TURN gets time-limited credentials
@@ -72494,3 +72553,127 @@ components:
           - string
           - 'null'
       additionalProperties: false
+    DriverSoundSettings:
+      type: object
+      description: 'v0.18.346: Admin › Pricing › Tips & limits per country › Driver sounds: CountryRules.driverSound of the
+        country standard (a zone''s own country_rules may set them), saved and published with the country_rules document (settings.edit
+        / settings.publish), like CountryRules.chat. Never saved = configDefaults.driverSound. Every key is optional (a missing
+        key is its start value) and no other key is allowed. On save and publish of country_rules an unknown key, an offerSoundStart
+        outside offerSoundIds, a switch that is not true or false, a volume outside 0 to 1, or a battery level that is not
+        a whole number inside its range is refused: 400 invalid_document, nothing saved. Battery levels out of order (driverSound.settings.order)
+        are refused: 400 invalid_request, reason battery_warn_order, nothing saved. Order: batteryWarnCritical < batteryWarnSecond
+        < batteryWarnFirst, compared after each missing key takes its start value. A start value is used only until the driver
+        changes that switch in the app; the driver''s own choice is kept on the phone and always wins. The server stores only
+        the driver''s offer sound (DriverPreferences.offerSoundId); his other sound choices stay on the phone.'
+      properties:
+        tripVoice:
+          type: boolean
+          description: 'Start value of the driver''s Trip voice switch: Movera''s ONE man trip voice speaks (trip events,
+            rider messages read aloud, navigation, device issues, the test button) when on (owner 19:05 UTC 30 Dec "Yes, one
+            man voice, on/off only": replaces the 10 voices of the first draft). The voice is the phone''s best man voice
+            for the app language; with none, the phone''s voice made deeper. Default true.'
+          default: true
+        offerSoundStart:
+          type: string
+          enum:
+          - movera
+          - sonar
+          - echo
+          - hop
+          - twin
+          - ladder
+          - blip
+          - signal
+          - glide
+          - knock
+          - wave
+          description: 'The new-offer sound a driver starts with until they pick their own (DriverPreferences.offerSoundId):
+            one of the 11 ids of driverSound.offerSounds.ids, movera = today''s Movera offer sound (owner ~19:20 UTC 30 Dec
+            "Yes, use all 10 + today''s as no. 1", locked phone too; set approved as heard at Rules 635e622a). Default movera.'
+          default: movera
+        tripEvents:
+          type: boolean
+          description: 'Say trip events aloud: a new request that rings, rider cancelled, rider on the way, waiting time started,
+            trip started, 1 minute to destination, arrived, route changed by the rider (owner Q4). Default true.'
+          default: true
+        deviceIssues:
+          type: boolean
+          description: 'Say device issues aloud: no internet, GPS lost, phone sound off or very low, low battery at batteryWarnFirst,
+            batteryWarnSecond and batteryWarnCritical (owner Q5, Q5+). Default true.'
+          default: true
+        batteryWarnFirst:
+          type: integer
+          minimum: 5
+          maximum: 50
+          description: 'Battery percent of the first low battery warning: an ORANGE banner at the top of the driver app plus
+            the spoken device warning (spoken only when deviceIssues is on; the banner shows even with the voice off). Integer
+            5 to 50, above batteryWarnSecond. Owner ~16:05 and ~17:30 local 30 Dec 2026 (Q5+). Default 25.'
+          default: 25
+        batteryWarnSecond:
+          type: integer
+          minimum: 5
+          maximum: 50
+          description: Battery percent of the second low battery warning (the same orange banner and spoken warning again).
+            Integer 5 to 50, below batteryWarnFirst and above batteryWarnCritical. Owner ~16:05 and ~17:30 local 30 Dec 2026
+            (Q5+). Default 15.
+          default: 15
+        batteryWarnCritical:
+          type: integer
+          minimum: 1
+          maximum: 20
+          description: Battery percent at and below which the banner turns RED (the same layout and spoken warning). Integer
+            1 to 20, below batteryWarnSecond. Owner ~16:05 and ~17:30 local 30 Dec 2026 (Q5+). Default 5.
+          default: 5
+        navigationVoice:
+          type: boolean
+          description: 'Movera''s own turn guidance is spoken on the trip screen (owner Q7: start off). Default false.'
+          default: false
+        navigationLower:
+          type: boolean
+          description: Navigation is spoken 30% lower than the other voice lines. Default false.
+          default: false
+        alwaysPlayRequests:
+          type: boolean
+          description: 'A ringing trip request plays even when the phone is on silent, while the app is open (Android also
+            when locked; a locked iPhone needs Apple''s critical alerts, not granted yet: owner Q6). Default true.'
+          default: true
+        flash:
+          type: boolean
+          description: On a new ringing request and a new message the screen blinks white 3 times (soft white, the screen
+            stays visible) and, with torch on, the phone light flashes (owner Q8 final "White blink + torch"). Default false.
+          default: false
+        torch:
+          type: boolean
+          description: 'While flash is on, the phone torch flashes 3 times too; read only while flash is on. No torch, or
+            the torch is busy: the screen blink only, never an error. Default true.'
+          default: true
+        vibrate:
+          type: boolean
+          description: The phone vibrates on a new ringing request and a new message. Default true.
+          default: true
+        volume:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Loudness of every Movera sound and of the voice, from 0 to 1, inside the phone's own volume (Movera
+            never changes the phone volume; owner Q9). Default 0.7.
+          default: 0.7
+      additionalProperties: false
+    OfferSoundId:
+      type: string
+      enum:
+      - movera
+      - sonar
+      - echo
+      - hop
+      - twin
+      - ladder
+      - blip
+      - signal
+      - glide
+      - knock
+      - wave
+      description: 'v0.18.346: The driver picks the sound of a new ringing offer out of 11 (owner ~19:20 UTC 30 Dec "Yes,
+        use all 10 + today''s as no. 1", locked phone too; set approved as heard at Rules 635e622a); it plays in the app and,
+        through the offer push, on a locked phone. Radar offers stay quiet. The names are the same in every language (owner
+        ~19:30 UTC 30 Dec "Same everywhere"); movera is shown as Movera.'

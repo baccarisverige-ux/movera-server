@@ -168,6 +168,36 @@ describe("driver ride preferences and emergency contacts", () => {
     await call(app, "PUT", "/driver/preferences", driverB.headers, { categoriesOff: [] });
   });
 
+  it("v0.18.346: the driver's own offer sound — missing = unchanged, null = the zone's start, unknown refused; admin sees it read only", async () => {
+    // Nothing saved: no offerSoundId (the zone's offerSoundStart plays).
+    expect((await call(app, "GET", "/driver/preferences", driverA.headers)).json()).not.toHaveProperty("offerSoundId");
+    // Fable check F1: a save without the key (an old build) does not mark the app; the key (id or null) does.
+    const appFlag = async () => (await database.db.selectFrom("driver_phone_data").select("offer_sounds_app").where("driver_id", "=", driverA.id).executeTakeFirst())?.offer_sounds_app;
+    await call(app, "PUT", "/driver/preferences", driverA.headers, { categoriesOff: [] });
+    expect(await appFlag()).toBe(false);
+    await call(app, "PUT", "/driver/preferences", driverA.headers, { categoriesOff: [], offerSoundId: null });
+    expect(await appFlag()).toBe(true);
+    await database.db.updateTable("driver_phone_data").set({ offer_sounds_app: false }).where("driver_id", "=", driverA.id).execute();
+    const saved = await call(app, "PUT", "/driver/preferences", driverA.headers, { categoriesOff: [], offerSoundId: "twin" });
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect(saved.json()).toMatchObject({ categoriesOff: [], offerSoundId: "twin" });
+    // An app build without the picker sends categoriesOff only: the sound is kept.
+    expect((await call(app, "PUT", "/driver/preferences", driverA.headers, { categoriesOff: ["premium"] })).json()).toMatchObject({ categoriesOff: ["premium"], offerSoundId: "twin" });
+    for (const bad of ["chord", "Twin", ""]) {
+      const res = await call(app, "PUT", "/driver/preferences", driverA.headers, { categoriesOff: [], offerSoundId: bad });
+      expect(res.statusCode, bad).toBe(400);
+      expect(res.json(), bad).toMatchObject({ code: "invalid_request", reason: "unknown_offer_sound" });
+    }
+    expect((await call(app, "PUT", "/driver/preferences", driverA.headers, { categoriesOff: [], offerSoundId: 5 })).statusCode).toBe(400);
+    expect((await call(app, "GET", "/driver/preferences", driverA.headers)).json()).toMatchObject({ categoriesOff: ["premium"], offerSoundId: "twin" });
+    const ops = await adminSession(app, database.db, "super", { now: clock.now });
+    expect((await call(app, "GET", `/admin/drivers/${driverA.id}/preferences`, ops.headers)).json()).toMatchObject({ driverId: driverA.id, offerSoundId: "twin" });
+    // null = back to the zone's start sound.
+    const cleared = (await call(app, "PUT", "/driver/preferences", driverA.headers, { categoriesOff: [], offerSoundId: null })).json();
+    expect(cleared).not.toHaveProperty("offerSoundId");
+    expect((await call(app, "GET", `/admin/drivers/${driverA.id}/preferences`, ops.headers)).json()).toMatchObject({ offerSoundId: null });
+  });
+
   it("uses the country's per-person limits set by the admin", async () => {
     await database.db.insertInto("config_live").values({ doc: "country_rules", zone_id: "standard-SE", version: 1, document: JSON.stringify({ limits: { emergencyContactsPerPerson: 2, savedPlacesPerPerson: 1 } }), published_at: clock.now, published_by: null })
       .onConflict((c) => c.columns(["doc", "zone_id"]).doUpdateSet({ document: JSON.stringify({ limits: { emergencyContactsPerPerson: 2, savedPlacesPerPerson: 1 } }) })).execute();
@@ -241,7 +271,7 @@ describe("driver ride preferences and emergency contacts", () => {
     expect(places.statusCode).toBe(200);
     expect(places.json().items[0]).toMatchObject({ kind: "home", place: { address: "Sveavägen 1" } });
     const prefs = await call(app, "GET", `/admin/drivers/${driverB.id}/preferences`, ops.headers);
-    expect(prefs.json()).toMatchObject({ driverId: driverB.id, categoriesOff: ["premium"] });
+    expect(prefs.json()).toMatchObject({ driverId: driverB.id, categoriesOff: ["premium"], offerSoundId: null });
     const actions = (await database.db.selectFrom("admin_audit").select("action").where("admin_id", "=", ops.adminId).execute()).map((a) => a.action);
     expect(actions).toEqual(expect.arrayContaining(["rider.saved_places_viewed", "driver.preferences_viewed"]));
     const support = await adminSession(app, database.db, "support", { now: clock.now });

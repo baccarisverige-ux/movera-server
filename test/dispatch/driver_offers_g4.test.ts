@@ -132,6 +132,149 @@ describe("G4 decision 1 + E6: a push with sound and vibration for a new offer", 
     await database.db.deleteFrom("push_devices").where("token", "=", "g4-a-android").execute();
   });
 
+  // v0.18.346 (contract.json#driverSound.offerSounds.push; owner ~19:20 UTC 30 Dec, locked phone too).
+  const saveSound = (id: string | null) =>
+    database.db.insertInto("driver_phone_data").values({ driver_id: drivers.A.id, offer_sound_id: id }).onConflict((c) => c.column("driver_id").doUpdateSet({ offer_sound_id: id })).execute();
+  type Fcm = { message: { android: { notification: Record<string, unknown> }; apns: { payload: { aps: Record<string, unknown> } } } };
+
+  it("v0.18.346: a driver who saved an offer sound gets it on a locked phone: its own Android channel + raw file and iOS .caf", async () => {
+    await saveSound("sonar");
+    for (const platform of ["android", "ios"] as const) await database.db.insertInto("push_devices").values({ token: `snd-${platform}`, actor: "driver", subject_id: drivers.A.id, session_id: null, provider: "fcm", platform, app_version: null, locale: null, updated_at: clock.now }).execute();
+    await book();
+    const [row] = await pushRows(drivers.A.id);
+    expect(row!.data).toMatchObject({ offerKind: "exclusive", sound: "offer", offerSoundId: "sonar" });
+    const sender = new FakeSender();
+    await new PushDispatcher(database.db, sender, { clock: () => clock.now, sleep: async () => {} }).sweep();
+    const sent = sender.sent.filter((m) => m.token.startsWith("snd-") && m.data?.["kind"] === "new_offer");
+    expect(sent).toHaveLength(2);
+    for (const m of sent) {
+      expect(m).toMatchObject({ sound: "offer", offerSoundId: "sonar", data: { offerSoundId: "sonar" } });
+      const fcm = FcmSender.body(m) as Fcm;
+      expect(fcm.message.android.notification).toMatchObject({ channel_id: "movera_offers_sonar", sound: "movera_offer_sonar", default_vibrate_timings: true });
+      expect(fcm.message.apns.payload.aps).toMatchObject({ sound: "movera_offer_sonar.caf", "interruption-level": "time-sensitive" });
+    }
+    await database.db.deleteFrom("push_devices").where("token", "like", "snd-%").execute();
+    await saveSound(null);
+  });
+
+  it("v0.18.346: nothing saved or movera saved = exactly today's push (old app builds have only today's channel)", async () => {
+    for (const saved of [null, "movera"]) {
+      await saveSound(saved);
+      await database.db.deleteFrom("notifications").where("subject_id", "=", drivers.A.id).execute();
+      await book();
+      const rows = await pushRows(drivers.A.id);
+      expect(rows.at(-1)!.data, String(saved)).not.toHaveProperty("offerSoundId");
+      await database.db.updateTable("trips").set({ status: "cancelled_by_admin" }).where("status", "not in", ["completed", "cancelled_by_admin", "cancelled_by_rider", "expired"]).execute();
+      await database.db.deleteFrom("timers").execute();
+      await database.db.deleteFrom("offers").execute();
+    }
+    const today = FcmSender.body({ token: "t", platform: "android", title: "x", body: "y", data: {}, sound: "offer" }) as Fcm;
+    expect(today.message.android.notification).toMatchObject({ channel_id: "movera_offers", sound: "movera_offer" });
+    expect(today.message.apns.payload.aps).toMatchObject({ sound: "movera_offer.caf" });
+    // A saved movera, or an id the server does not know, never changes today's values.
+    for (const offerSoundId of ["movera", "chord"]) {
+      const same = FcmSender.body({ token: "t", platform: "android", title: "x", body: "y", data: {}, sound: "offer", offerSoundId }) as Fcm;
+      expect(same.message.android.notification, offerSoundId).toMatchObject({ channel_id: "movera_offers", sound: "movera_offer" });
+      expect(same.message.apns.payload.aps, offerSoundId).toMatchObject({ sound: "movera_offer.caf" });
+    }
+    await saveSound(null);
+  });
+
+  it("v0.18.346: Radar stays quiet even with a saved offer sound", async () => {
+    await saveSound("wave");
+    const quiet = FcmSender.body({ token: "t", platform: "android", title: "x", body: "y", data: {}, sound: "none", offerSoundId: "wave" }) as Fcm;
+    expect(quiet.message.android.notification).toMatchObject({ channel_id: "movera_offers_quiet" });
+    expect(quiet.message.android.notification).not.toHaveProperty("sound");
+    expect(quiet.message.apns.payload.aps).toEqual({ alert: { title: "x", body: "y" } });
+    await saveSound(null);
+  });
+
+  // Fable check F1 (30 Dec): the zone's start sound on a locked phone, only for an app that sent offerSoundId once.
+  const setApp = (id: string | null, app: boolean) =>
+    database.db.insertInto("driver_phone_data").values({ driver_id: drivers.A.id, offer_sound_id: id, offer_sounds_app: app }).onConflict((c) => c.column("driver_id").doUpdateSet({ offer_sound_id: id, offer_sounds_app: app })).execute();
+  const zoneStart = async (offerSoundStart: string | null) => {
+    await database.db.deleteFrom("config_live").where("doc", "=", "country_rules").where("zone_id", "=", "Z001").where("version", "=", 9346).execute();
+    if (offerSoundStart !== null) await database.db.insertInto("config_live").values({ doc: "country_rules", zone_id: "Z001", version: 9346, document: JSON.stringify({ country: "SE", driverSound: { offerSoundStart } }), published_at: clock.now, published_by: null }).execute();
+  };
+  const namedSound = async () => {
+    await database.db.deleteFrom("notifications").where("subject_id", "=", drivers.A.id).execute();
+    await book();
+    const rows = await pushRows(drivers.A.id);
+    const data = rows.at(-1)!.data as Record<string, unknown>;
+    await database.db.updateTable("trips").set({ status: "cancelled_by_admin" }).where("status", "not in", ["completed", "cancelled_by_admin", "cancelled_by_rider", "expired"]).execute();
+    await database.db.deleteFrom("timers").execute();
+    await database.db.deleteFrom("offers").execute();
+    return { sound: data["sound"], offerSoundId: data["offerSoundId"] };
+  };
+
+  it("F1: the zone's start sound reaches a locked phone only for an app that sent offerSoundId; old builds get today's push", async () => {
+    await zoneStart("sonar");
+    // An old build (never sent the key), zone start Sonar: exactly today's push.
+    await setApp(null, false);
+    expect(await namedSound()).toEqual({ sound: "offer", offerSoundId: undefined });
+    // A new app with no own choice, zone start Sonar: Sonar.
+    await setApp(null, true);
+    expect(await namedSound()).toEqual({ sound: "offer", offerSoundId: "sonar" });
+    // A saved Echo wins over the zone start.
+    await setApp("echo", true);
+    expect(await namedSound()).toEqual({ sound: "offer", offerSoundId: "echo" });
+    // A saved Movera wins too: exactly today's push, never the zone's Sonar.
+    await setApp("movera", true);
+    expect(await namedSound()).toEqual({ sound: "offer", offerSoundId: undefined });
+    // Zone start movera (or none set): today's push.
+    await setApp(null, true);
+    await zoneStart("movera");
+    expect(await namedSound()).toEqual({ sound: "offer", offerSoundId: undefined });
+    await zoneStart(null);
+    expect(await namedSound()).toEqual({ sound: "offer", offerSoundId: undefined });
+    await setApp(null, false);
+  });
+
+  it("F1: a saved Movera in a Sonar zone (app with the picker) gets exactly today's push on both platforms", async () => {
+    await zoneStart("sonar");
+    await setApp("movera", true);
+    for (const platform of ["android", "ios"] as const) await database.db.insertInto("push_devices").values({ token: `mv-${platform}`, actor: "driver", subject_id: drivers.A.id, session_id: null, provider: "fcm", platform, app_version: null, locale: null, updated_at: clock.now }).execute();
+    await book();
+    const sender = new FakeSender();
+    await new PushDispatcher(database.db, sender, { clock: () => clock.now, sleep: async () => {} }).sweep();
+    const sent = sender.sent.filter((m) => m.token.startsWith("mv-") && m.data?.["kind"] === "new_offer");
+    expect(sent).toHaveLength(2);
+    for (const m of sent) {
+      expect(m).not.toHaveProperty("offerSoundId");
+      const fcm = FcmSender.body(m) as Fcm;
+      expect(fcm.message.android.notification).toMatchObject({ channel_id: "movera_offers", sound: "movera_offer" });
+      expect(fcm.message.apns.payload.aps).toMatchObject({ sound: "movera_offer.caf" });
+    }
+    await database.db.deleteFrom("push_devices").where("token", "like", "mv-%").execute();
+    await zoneStart(null);
+    await setApp(null, false);
+  });
+
+  it("F1: the zone's Sonar goes out on both platforms with its own channel and .caf; Radar stays quiet", async () => {
+    await zoneStart("sonar");
+    await setApp(null, true);
+    for (const platform of ["android", "ios"] as const) await database.db.insertInto("push_devices").values({ token: `f1-${platform}`, actor: "driver", subject_id: drivers.A.id, session_id: null, provider: "fcm", platform, app_version: null, locale: null, updated_at: clock.now }).execute();
+    await book();
+    const sender = new FakeSender();
+    await new PushDispatcher(database.db, sender, { clock: () => clock.now, sleep: async () => {} }).sweep();
+    const sent = sender.sent.filter((m) => m.token.startsWith("f1-") && m.data?.["kind"] === "new_offer");
+    expect(sent).toHaveLength(2);
+    for (const m of sent) {
+      const fcm = FcmSender.body(m) as Fcm;
+      expect(fcm.message.android.notification).toMatchObject({ channel_id: "movera_offers_sonar", sound: "movera_offer_sonar" });
+      expect(fcm.message.apns.payload.aps).toMatchObject({ sound: "movera_offer_sonar.caf" });
+    }
+    await database.db.deleteFrom("push_devices").where("token", "like", "f1-%").execute();
+    // Radar: quiet, no sound named, whatever the zone start.
+    await database.db.updateTable("trips").set({ status: "cancelled_by_admin" }).where("status", "not in", ["completed", "cancelled_by_admin", "cancelled_by_rider", "expired"]).execute();
+    await database.db.deleteFrom("timers").execute();
+    await database.db.deleteFrom("offers").execute();
+    await database.db.insertInto("dispatch_controls").values({ zone_id: "Z001", paused: false, mode: "radar", by: null, at: clock.now, version: 1 }).execute();
+    expect(await namedSound()).toEqual({ sound: "none", offerSoundId: undefined });
+    await zoneStart(null);
+    await setApp(null, false);
+  });
+
   it("a push not sent before the offer runs out is dropped", async () => {
     await database.db.insertInto("push_devices").values({ token: "g4-late", actor: "driver", subject_id: drivers.A.id, session_id: null, provider: "fcm", platform: "web", app_version: null, locale: null, updated_at: clock.now }).execute();
     await book();

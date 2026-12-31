@@ -193,10 +193,12 @@ export class PushDispatcher {
     // v0.18.202 (contract.json#driverNoticeGroups): a grouped (driver) row also carries group and important, as strings.
     const data = { ...extra, notificationId: row.notification_id, kind: row.kind, deepLink: row.deep_link ?? "", ...(row.notice_group ? { group: row.notice_group, important: String(row.important) } : {}) };
     const sound = extra["sound"] === "offer" || extra["sound"] === "none" ? (extra["sound"] as "offer" | "none") : undefined;
+    // v0.18.346 (contract.json#driverSound.offerSounds.push): the driver's own offer sound, written only when he saved one.
+    const offerSoundId = sound === "offer" && typeof extra["offerSoundId"] === "string" && extra["offerSoundId"] !== "" ? extra["offerSoundId"] : undefined;
     const ttlSeconds = row.push_until === null ? undefined : Math.max(1, Math.ceil((new Date(row.push_until).getTime() - now.getTime()) / 1000));
     await Promise.all(
       devices.map(async (device) => {
-        const message = { token: device.token, platform: device.platform, app: row.audience, title: row.title, body: pushBody(row), data, ...(sound ? { sound } : {}), ...(ttlSeconds ? { ttlSeconds } : {}) };
+        const message = { token: device.token, platform: device.platform, app: row.audience, title: row.title, body: pushBody(row), data, ...(sound ? { sound } : {}), ...(offerSoundId ? { offerSoundId } : {}), ...(ttlSeconds ? { ttlSeconds } : {}) };
         let result: SendResult = await this.sender.send(message);
         if (result === "retry" && !this.stopped) {
           await this.sleep(this.options.retryDelayMs ?? 2000);

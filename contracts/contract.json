@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.345",
+  "version": "0.18.346",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -4727,6 +4727,22 @@
     },
     "bankDetails": {
       "mode": "stripe"
+    },
+    "driverSound": {
+      "tripVoice": true,
+      "offerSoundStart": "movera",
+      "tripEvents": true,
+      "deviceIssues": true,
+      "batteryWarnFirst": 25,
+      "batteryWarnSecond": 15,
+      "batteryWarnCritical": 5,
+      "navigationVoice": false,
+      "navigationLower": false,
+      "alwaysPlayRequests": true,
+      "flash": false,
+      "torch": true,
+      "vibrate": true,
+      "volume": 0.7
     }
   },
   "realtime": {
@@ -7126,6 +7142,104 @@
       "web": "Web (rider and driver web apps): one notice per ride AND kind: a chat notice replaces only an older chat notice of the same ride, never a Ride Check, a call or another notice of that ride."
     }
   },
+  "driverSound": {
+    "note": "v0.18.346 (SOUND-VOICE-ACCESSIBILITY; owner 2026-12-30 \"Start build all those setting and add 10 different voices for trip !\", answers Q1-Q9; Rule 0; X-Api-Version stays 0.5; additive, nothing removed or renamed; no database step): the start values of the driver app's Sound & voice and Accessibility switches, per country, set by the admin like CountryRules.chat.",
+    "since": "0.18.346",
+    "settings": {
+      "where": "Admin › Pricing › Tips & limits per country › Driver sounds: CountryRules.driverSound of the country standard (a zone's own country_rules may set them), saved and published with the country_rules document (settings.edit / settings.publish), like CountryRules.chat. Never saved = configDefaults.driverSound.",
+      "fields": {
+        "tripVoice": "Start value of the driver's Trip voice switch: Movera's ONE man trip voice speaks (trip events, rider messages read aloud, navigation, device issues, the test button) when on (owner 19:05 UTC 30 Dec \"Yes, one man voice, on/off only\": replaces the 10 voices of the first draft). The voice is the phone's best man voice for the app language; with none, the phone's voice made deeper. Default true.",
+        "offerSoundStart": "The new-offer sound a driver starts with until they pick their own (DriverPreferences.offerSoundId): one of the 11 ids of driverSound.offerSounds.ids, movera = today's Movera offer sound (owner ~19:20 UTC 30 Dec \"Yes, use all 10 + today's as no. 1\", locked phone too; set approved as heard at Rules 635e622a). Default movera.",
+        "tripEvents": "Say trip events aloud: a new request that rings, rider cancelled, rider on the way, waiting time started, trip started, 1 minute to destination, arrived, route changed by the rider (owner Q4). Default true.",
+        "deviceIssues": "Say device issues aloud: no internet, GPS lost, phone sound off or very low, low battery at batteryWarnFirst, batteryWarnSecond and batteryWarnCritical (owner Q5, Q5+). Default true.",
+        "batteryWarnFirst": "Battery percent of the first low battery warning: an ORANGE banner at the top of the driver app plus the spoken device warning (spoken only when deviceIssues is on; the banner shows even with the voice off). Integer 5 to 50, above batteryWarnSecond. Owner ~16:05 and ~17:30 local 30 Dec 2026 (Q5+). Default 25.",
+        "batteryWarnSecond": "Battery percent of the second low battery warning (the same orange banner and spoken warning again). Integer 5 to 50, below batteryWarnFirst and above batteryWarnCritical. Owner ~16:05 and ~17:30 local 30 Dec 2026 (Q5+). Default 15.",
+        "batteryWarnCritical": "Battery percent at and below which the banner turns RED (the same layout and spoken warning). Integer 1 to 20, below batteryWarnSecond. Owner ~16:05 and ~17:30 local 30 Dec 2026 (Q5+). Default 5.",
+        "navigationVoice": "Movera's own turn guidance is spoken on the trip screen (owner Q7: start off). Default false.",
+        "navigationLower": "Navigation is spoken 30% lower than the other voice lines. Default false.",
+        "alwaysPlayRequests": "A ringing trip request plays even when the phone is on silent, while the app is open (Android also when locked; a locked iPhone needs Apple's critical alerts, not granted yet: owner Q6). Default true.",
+        "flash": "On a new ringing request and a new message the screen blinks white 3 times (soft white, the screen stays visible) and, with torch on, the phone light flashes (owner Q8 final \"White blink + torch\"). Default false.",
+        "torch": "While flash is on, the phone torch flashes 3 times too; read only while flash is on. No torch, or the torch is busy: the screen blink only, never an error. Default true.",
+        "vibrate": "The phone vibrates on a new ringing request and a new message. Default true.",
+        "volume": "Loudness of every Movera sound and of the voice, from 0 to 1, inside the phone's own volume (Movera never changes the phone volume; owner Q9). Default 0.7."
+      },
+      "offerSoundIds": [
+        "movera",
+        "sonar",
+        "echo",
+        "hop",
+        "twin",
+        "ladder",
+        "blip",
+        "signal",
+        "glide",
+        "knock",
+        "wave"
+      ],
+      "ranges": {
+        "batteryWarnFirst": [
+          5,
+          50
+        ],
+        "batteryWarnSecond": [
+          5,
+          50
+        ],
+        "batteryWarnCritical": [
+          1,
+          20
+        ],
+        "volume": [
+          0,
+          1
+        ]
+      },
+      "check": "Every key is optional (a missing key is its start value) and no other key is allowed. On save and publish of country_rules an unknown key, an offerSoundStart outside offerSoundIds, a switch that is not true or false, a volume outside 0 to 1, or a battery level that is not a whole number inside its range is refused: 400 invalid_document, nothing saved. Battery levels out of order (driverSound.settings.order) are refused: 400 invalid_request, reason battery_warn_order, nothing saved.",
+      "order": "batteryWarnCritical < batteryWarnSecond < batteryWarnFirst, compared after each missing key takes its start value."
+    },
+    "apps": "GET /driver/config, and the document fetched again after every config_published of /driver/config/stream, carries DriverAppConfig.driverSound, written by the server from the zone's CountryRules.driverSound (its own country_rules, else its country's Standard), always complete: a missing or bad stored value is served as its start value; three battery levels out of order are served as their three start values.",
+    "noPush": "A country_rules publish sends no config_published on /driver/config/stream (the existing pattern, like dontMatchAgain): phones read new start values on their next GET /driver/config. Start values only matter until the driver sets their own, so no stream event is needed.",
+    "driverChoiceWins": "A start value is used only until the driver changes that switch in the app; the driver's own choice is kept on the phone and always wins. The server stores only the driver's offer sound (DriverPreferences.offerSoundId); his other sound choices stay on the phone.",
+    "olderServer": "A server older than 0.18.346 sends no driverSound: the driver app uses configDefaults.driverSound.",
+    "voices": "ONE man trip voice, made on the phone from its own text-to-speech voice (the best man voice for the app language; none = the phone's voice made deeper, with a hint on how to add one); no paid service and no text leaves the phone (owner 19:05 UTC 30 Dec \"Yes, one man voice, on/off only\": replaces the 10 voices of the first draft).",
+    "rider": "Nothing for the rider app (owner Q1 2026-12-30: hearing not now, 2027).",
+    "offerSounds": {
+      "since": "0.18.346",
+      "note": "The driver picks the sound of a new ringing offer out of 11 (owner ~19:20 UTC 30 Dec \"Yes, use all 10 + today's as no. 1\", locked phone too; set approved as heard at Rules 635e622a); it plays in the app and, through the offer push, on a locked phone. Radar offers stay quiet.",
+      "ids": [
+        "movera",
+        "sonar",
+        "echo",
+        "hop",
+        "twin",
+        "ladder",
+        "blip",
+        "signal",
+        "glide",
+        "knock",
+        "wave"
+      ],
+      "names": {
+        "movera": "Movera",
+        "sonar": "Sonar",
+        "echo": "Echo",
+        "hop": "Hop",
+        "twin": "Twin",
+        "ladder": "Ladder",
+        "blip": "Blip",
+        "signal": "Signal",
+        "glide": "Glide",
+        "knock": "Knock",
+        "wave": "Wave"
+      },
+      "namesRule": "The names are the same in every language (owner ~19:30 UTC 30 Dec \"Same everywhere\"); movera is shown as Movera.",
+      "start": "CountryRules.driverSound.offerSoundStart (admin, per country; default movera), served in GET /driver/config as DriverAppConfig.driverSound.offerSoundStart.",
+      "driverChoice": "DriverPreferences.offerSoundId: the driver's own choice, kept on the server (GET / PUT /driver/preferences) so the offer push can carry it. Missing = the zone's offerSoundStart. PUT: offerSoundId missing = unchanged (an app build without the picker never clears it); null = back to the zone's start sound; an id outside ids = 400 invalid_request, reason unknown_offer_sound, nothing saved. The offerSoundId key sent at all (an id or null) also marks the driver's app as one with the 11 sounds (only a build with the picker sends it). AdminDriverPreferences.offerSoundId shows it read only (null = none saved).",
+      "push": "A loud offer push (driverOffers.push.sound offer) names its sound like this (Fable check F1, 30 Dec): a saved id (movera included) wins: the driver's saved offerSoundId → that sound (movera → exactly today's push); only when nothing is saved and once the driver's app has sent the offerSoundId key (a build with the picker and the 11 channels), the trip zone's CountryRules.driverSound.offerSoundStart; else (an app build that never sent the key) exactly today's push. movera is always exactly today's push (androidChannel movera_offers, soundFile movera_offer, iosSound movera_offer.caf). A named sound uses driverOffers.push.native.offerSounds. An app build older than this one has only today's channel and never sends the key, so it never gets a channel it does not have. The push data carries offerSoundId only when a sound other than movera is named. The quiet (Radar) push is unchanged.",
+      "olderServer": "A server older than 0.18.346 sends no driverSound.offerSoundStart and refuses an unknown key in PUT /driver/preferences (400): the app sends offerSoundId only when GET /driver/config carries driverSound.offerSoundStart, else keeps the choice on the phone and plays it in the app only.",
+      "apps": "Driver app: the picker (Sound & voice, Volume band), the 11 bundled sounds (Android res/raw movera_offer[_<id>], one notification channel per sound; iOS movera_offer[_<id>].caf). Admin: the start sound on the Driver sounds card, the driver's choice read only in Ride preferences. Rider app: nothing."
+    }
+  },
   "tripPath": {
     "note": "v0.17.0 (owner 2026-10-29, driver past ride detail; CONTRACT.md §25): the route of an ended trip for the trip's own driver or rider, drawn on the past-ride map with pickup and drop-off pins.",
     "path": "GET /trips/{tripId}/path → TripPath { tripId, source: driven | planned, points: LatLng[], pickup, dropoff, stops, keptUntil? }",
@@ -7489,7 +7603,8 @@
         "offerKind": "exclusive | assigned | radar",
         "sound": "offer | none",
         "vibrate": "'true' | 'false' (FCM data values are strings)",
-        "expiresAt": "Offer.expiresAt (ISO time); the app shows nothing after it"
+        "expiresAt": "Offer.expiresAt (ISO time); the app shows nothing after it",
+        "offerSoundId": "v0.18.346: only on a loud offer push that names a sound other than movera (driverSound.offerSounds.push); absent otherwise"
       },
       "native": {
         "note": "Android: an offer with sound uses the notification channel androidChannel (sound file soundFile, vibration on, high importance); a quiet one androidQuietChannel (no sound, no vibration). iOS: aps.sound iosSound, none when quiet; interruption-level time-sensitive. Web: data-only message; the service worker shows it (silent when quiet; vibrate webVibratePattern when vibrate is 'true') and the open page plays the sound. The native apps add the sound file and the two channels when their store builds are made.",
@@ -7501,7 +7616,60 @@
           300,
           150,
           300
-        ]
+        ],
+        "offerSounds": {
+          "sonar": {
+            "androidChannel": "movera_offers_sonar",
+            "soundFile": "movera_offer_sonar",
+            "iosSound": "movera_offer_sonar.caf"
+          },
+          "echo": {
+            "androidChannel": "movera_offers_echo",
+            "soundFile": "movera_offer_echo",
+            "iosSound": "movera_offer_echo.caf"
+          },
+          "hop": {
+            "androidChannel": "movera_offers_hop",
+            "soundFile": "movera_offer_hop",
+            "iosSound": "movera_offer_hop.caf"
+          },
+          "twin": {
+            "androidChannel": "movera_offers_twin",
+            "soundFile": "movera_offer_twin",
+            "iosSound": "movera_offer_twin.caf"
+          },
+          "ladder": {
+            "androidChannel": "movera_offers_ladder",
+            "soundFile": "movera_offer_ladder",
+            "iosSound": "movera_offer_ladder.caf"
+          },
+          "blip": {
+            "androidChannel": "movera_offers_blip",
+            "soundFile": "movera_offer_blip",
+            "iosSound": "movera_offer_blip.caf"
+          },
+          "signal": {
+            "androidChannel": "movera_offers_signal",
+            "soundFile": "movera_offer_signal",
+            "iosSound": "movera_offer_signal.caf"
+          },
+          "glide": {
+            "androidChannel": "movera_offers_glide",
+            "soundFile": "movera_offer_glide",
+            "iosSound": "movera_offer_glide.caf"
+          },
+          "knock": {
+            "androidChannel": "movera_offers_knock",
+            "soundFile": "movera_offer_knock",
+            "iosSound": "movera_offer_knock.caf"
+          },
+          "wave": {
+            "androidChannel": "movera_offers_wave",
+            "soundFile": "movera_offer_wave",
+            "iosSound": "movera_offer_wave.caf"
+          }
+        },
+        "offerSoundsRule": "v0.18.346: the native values of the other 10 offer sounds; movera keeps androidChannel, soundFile and iosSound above unchanged. Used only as contract.json#driverSound.offerSounds.push says (the driver's saved sound, movera included, wins; with nothing saved the zone's start sound once the app sent offerSoundId; an old build gets today's push); the quiet channel is unchanged."
       },
       "texts": {
         "title": {

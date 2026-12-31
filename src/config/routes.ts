@@ -16,6 +16,7 @@ import type { Db } from "../db/db.js";
 import type { ConfigDoc } from "../db/schema.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { emergencyNumbersFor } from "./emergencyNumbers.js";
+import { driverSoundFor } from "./driverSound.js";
 import { withPickupSpots } from "./pickupSpots.js";
 import { sosSmsDriverConfig } from "../safety/sosContactsSms.js";
 import { API_PREFIX } from "../http/prefix.js";
@@ -162,6 +163,8 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     if (doc === "driver_app_config") document = withOneStream(document);
     // v0.18.281 (contract.json#driverBankDetails.mode): the zone's own mode, never the standard's.
     if (doc === "driver_app_config") document = await withBankDetailsMode(deps.db, document, zoneId);
+    // v0.18.346 (contract.json#driverSound.apps): the driver app gets the zone's CountryRules.driverSound, always complete.
+    if (doc === "driver_app_config") document = { ...document, driverSound: await driverSoundFor(deps.db, zoneId) };
     if (doc === "driver_app_config") document = { ...document, sosContactsSms: await sosSmsDriverConfig(deps.db, zone.country, deps.smsConnected === true) };
     // v0.18.158 (contract.json#crashCatcher.setting): both apps always get crashReports.on (missing = on).
     document = withCrashReports(document);
