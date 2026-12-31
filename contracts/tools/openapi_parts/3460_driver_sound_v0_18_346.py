@@ -8,8 +8,6 @@ _DSR = _DS["settings"]["ranges"]
 _V346 = "v0.18.346: "
 assert "DriverSoundSettings" not in S and "driverSound" not in S["CountryRules"]["properties"] and "driverSound" not in S["DriverAppConfig"]["properties"]
 assert set(_DSF) == set(_DSD), "every field has a start value"
-# The driver's own choice: the offer sound is stored on the server (DriverPreferences.offerSoundId), the rest on the phone.
-_CHOICE = _DS["driverChoiceWins"].replace("The server never stores the driver's choice.", "The server stores only the driver's offer sound (DriverPreferences.offerSoundId); his other sound choices stay on the phone.")
 _props = OrderedDict()
 for _k in _DSF:
     if _k.startswith("batteryWarn"):
@@ -20,7 +18,7 @@ for _k in _DSF:
         _props[_k] = {**n(_DSF[_k], minimum=_DSR["volume"][0], maximum=_DSR["volume"][1]), "default": _DSD[_k]}
     else:
         _props[_k] = {**b(_DSF[_k]), "default": _DSD[_k]}
-S["DriverSoundSettings"] = obj(_props, [], _V346 + _DS["settings"]["where"] + " " + _DS["settings"]["check"] + " Order: " + _DS["settings"]["order"] + " " + _CHOICE, addl=False)
+S["DriverSoundSettings"] = obj(_props, [], _V346 + _DS["settings"]["where"] + " " + _DS["settings"]["check"] + " Order: " + _DS["settings"]["order"] + " " + _DS["driverChoiceWins"], addl=False)
 S["CountryRules"]["properties"]["driverSound"] = ref("DriverSoundSettings")
 S["DriverAppConfig"]["properties"]["driverSound"] = {"allOf": [ref("DriverSoundSettings")], "description": _V346 + _DS["apps"] + " " + _DS["olderServer"]}
 _g = PATHS["/driver/config"]["get"]
