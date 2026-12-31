@@ -72563,8 +72563,8 @@ components:
         a whole number inside its range is refused: 400 invalid_document, nothing saved. Battery levels out of order (driverSound.settings.order)
         are refused: 400 invalid_request, reason battery_warn_order, nothing saved. Order: batteryWarnCritical < batteryWarnSecond
         < batteryWarnFirst, compared after each missing key takes its start value. A start value is used only until the driver
-        changes that switch in the app; the driver''s own choice is kept on the phone and always wins. The server never stores
-        the driver''s choice.'
+        changes that switch in the app; the driver''s own choice is kept on the phone and always wins. The server stores only
+        the driver''s offer sound (DriverPreferences.offerSoundId); his other sound choices stay on the phone.'
       properties:
         tripVoice:
           type: boolean
