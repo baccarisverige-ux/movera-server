@@ -12,7 +12,7 @@ type Profile = { id: string; name: string; isDefault: boolean; days: number[]; w
 type Doc = {
   categories: Record<string, Category>;
   fees: Record<string, unknown>;
-  fixedRoutes: { id: string; from: string; to: string; price: Money; fromPlace?: unknown; toPlace?: unknown }[];
+  fixedRoutes: { id: string; from: string; to: string; categoryId: string; price: Money; fromPlace?: unknown; toPlace?: unknown }[];
   surge: { maxMultiplier: number; smart: { activeFrom?: string; activeTo?: string; profiles: Profile[] }; scheduled: { id: string; name?: string; multiplier: number; startsAt: string; endsAt: string }[] };
 };
 
@@ -71,33 +71,49 @@ export const PRICE_MAX_MINOR: Readonly<Record<string, { category: Readonly<Recor
   },
 };
 
-/** Every price of the document that has a highest value: where it is, the amount, and that highest value. */
-function limitedPrices(document: unknown): { path: string; amountMinor: number; max: number }[] {
+type LimitedPrice = { path: string; amountMinor: number; max: number; key: string };
+type Place = { lat?: number; lng?: number; radiusMeters?: number } | null | undefined;
+
+/** What makes a fixed route the same route: its id, where it goes from and to, its places and its car type. */
+const routeKey = (route: Doc["fixedRoutes"][number]): string =>
+  JSON.stringify([route.id, route.from, route.to, route.categoryId, ...[route.fromPlace as Place, route.toPlace as Place].map((place) => [place?.lat, place?.lng, place?.radiusMeters])]);
+
+/**
+ * Every price of the document that has a highest value: where it is, the amount, that highest value, and what makes it the
+ * same price in another version. A price in another currency is left out.
+ */
+function limitedPrices(document: unknown): LimitedPrice[] {
   const doc = document as Partial<Doc> & { currency: string };
   const limits = PRICE_MAX_MINOR[doc.currency];
   if (limits === undefined) return [];
-  const prices: { path: string; amountMinor: number; max: number }[] = [];
-  const add = (path: string, value: unknown, max: number) => void (isMoney(value) && prices.push({ path, amountMinor: value.amountMinor, max }));
+  const prices: LimitedPrice[] = [];
+  const add = (path: string, value: unknown, max: number, same = path) => void (isMoney(value) && value.currency === doc.currency && prices.push({ path, amountMinor: value.amountMinor, max, key: `${same} ${value.amountMinor}` }));
   for (const [id, category] of Object.entries(doc.categories ?? {})) {
     const waiting = category["waiting"] as Record<string, unknown> | undefined;
     for (const [field, max] of Object.entries(limits.category)) add(`categories.${id}.${field}`, field.startsWith("waiting.") ? waiting?.[field.slice("waiting.".length)] : category[field], max);
   }
   for (const [fee, max] of Object.entries(limits.fees)) add(`fees.${fee}`, doc.fees?.[fee], max);
-  for (const route of doc.fixedRoutes ?? []) add(`fixedRoutes.${route.id}`, route.price, limits.fixedRoute);
+  for (const route of doc.fixedRoutes ?? []) add(`fixedRoutes.${route.id}`, route.price, limits.fixedRoute, routeKey(route));
   return prices;
 }
 
 /**
  * The prices of this document above their highest value, as "path: message". A price that `live` has at the same place
- * with the same amount is left out: it was published before the limit and may stay. Kept out of pricingProblems for the
+ * with the same amount is left out: it was published before the limit and may stay, a fixed route only as the same route
+ * and as often as it is live. Kept out of pricingProblems for the
  * reason cleaningFeeProblem gives: the server's own rewrites must not stop on such a price.
  */
 export function highPriceProblems(document: unknown, live: unknown = null): string[] {
   const { currency } = document as { currency: string };
   const sameCurrency = live !== null && (live as { currency?: string }).currency === currency;
-  const published = new Set((sameCurrency ? limitedPrices(live) : []).map((price) => `${price.path} ${price.amountMinor}`));
+  const published = (sameCurrency ? limitedPrices(live) : []).map((price) => price.key);
   return limitedPrices(document)
-    .filter((price) => price.amountMinor > price.max && !published.has(`${price.path} ${price.amountMinor}`))
+    .filter((price) => {
+      if (price.amountMinor <= price.max) return false;
+      const at = published.indexOf(price.key);
+      if (at >= 0) published.splice(at, 1);
+      return at < 0;
+    })
     .map((price) => `${price.path}: can be at most ${price.max / 10 ** exponentOf(currency as CurrencyCode)} ${currency}`);
 }
 
