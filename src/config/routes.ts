@@ -236,9 +236,12 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     const who = await authenticateAdmin(request, guard, "settings.read");
     const { doc } = parseBody(DocParam, request.params);
     const zoneId = await scopeKey(deps.db, who, parseBody(ScopeQuery, request.query), doc);
-    const view = await servedPickupLock(deps.db, await getDraft(deps.db, doc, zoneId), zoneId);
+    const stored = await getDraft(deps.db, doc, zoneId, true);
+    const view = await servedPickupLock(deps.db, stored, zoneId);
+    // v0.18.348 (contract.json#configDocs.liveDocument): what is published, served in the same form as the draft.
+    if (stored.liveDocument !== undefined) view.liveDocument = (await servedPickupLock(deps.db, { ...stored, document: stored.liveDocument }, zoneId)).document;
     // v0.18.231: the admin sees the game card's words as the rider app gets them.
-    if (doc === "rider_app_config") return { ...view, document: withNewGameWords(view.document) };
+    if (doc === "rider_app_config") return { ...view, document: withNewGameWords(view.document), ...(view.liveDocument !== undefined ? { liveDocument: withNewGameWords(view.liveDocument) } : {}) };
     // v0.18.229 (contract.json#appPaymentMethods.adminRead): the read-only lock reason of each app method's switch.
     return doc === "country_rules" ? { ...view, appPaymentMethodsStatus: appPaymentMethodsStatus(countryOfKey(zoneId)) } : view;
   });

@@ -4,6 +4,7 @@ import { OFFER_EVENTS_CHANNEL } from "../db/tripLog.js";
 import type { NotificationHub } from "../realtime/hub.js";
 import { giveUpStream, readRetry } from "../realtime/retry.js";
 import type { EventStream } from "../realtime/sse.js";
+import { driverSeesPlaces, withoutPlaces } from "./runtime/offers.js";
 
 /**
  * The driver's offer feed (contract §4, GET /driver/offers/stream), as a pump that can sit on any open stream:
@@ -13,9 +14,28 @@ import type { EventStream } from "../realtime/sse.js";
  */
 export type OfferFeedDeps = { db: Db; hub: NotificationHub; clock?: () => Date };
 
-const readOffers = (db: Db, driverId: string, from: number) =>
+const readRows = (db: Db, driverId: string, from: number) =>
   db.selectFrom("offer_events").selectAll().where("driver_id", "=", driverId).where("sequence", ">", String(from)).orderBy("sequence").limit(200).execute();
-type OfferRow = Awaited<ReturnType<typeof readOffers>>[number];
+type OfferRow = Awaited<ReturnType<typeof readRows>>[number];
+
+/**
+ * The next page of a driver's events. contract.json#driverOffers.closedOffer: an event keeps its number, kind and stored
+ * status; the places and measures in it go out only while the offer, as it is NOW, still gives them to him. The offers
+ * are read after the events, so one that closed in between is closed here too; an offer that is not found gives none.
+ */
+async function readOffers(db: Db, driverId: string, from: number, now: Date): Promise<OfferRow[]> {
+  const rows = await readRows(db, driverId, from);
+  const ids = [...new Set(rows.map((row) => String((row.offer as Record<string, unknown>)["offerId"])))];
+  if (ids.length === 0) return rows;
+  const offers = await db.selectFrom("offers").innerJoin("trips", "trips.trip_id", "offers.trip_id")
+    .select(["offers.offer_id", "offers.status", "offers.driver_id", "offers.expires_at", "trips.driver_id as trip_driver_id", "trips.status as trip_status"])
+    .where("offers.offer_id", "in", ids).where("offers.driver_id", "=", driverId).execute();
+  const shown = new Set(offers.filter((o) => driverSeesPlaces(o, { driver_id: o.trip_driver_id, status: o.trip_status }, now)).map((o) => o.offer_id));
+  return rows.map((row) => {
+    const offer = row.offer as Record<string, unknown>;
+    return shown.has(String(offer["offerId"])) ? row : { ...row, offer: withoutPlaces(offer) };
+  });
+}
 
 export function offerEnvelope(row: OfferRow, now: Date): Record<string, unknown> {
   // v0.8.0 (contract.json#autoOffline): the run's last miss carries driverOffline beside the offer.
@@ -25,7 +45,7 @@ export function offerEnvelope(row: OfferRow, now: Date): Record<string, unknown>
 
 /** The JSON page of the feed (Accept: application/json). */
 export async function offerPage(db: Db, driverId: string, after: number, now: Date) {
-  const rows = await readOffers(db, driverId, after);
+  const rows = await readOffers(db, driverId, after, now);
   return { items: rows.map((row) => offerEnvelope(row, now)), nextCursor: rows.length === 200 ? String(rows[rows.length - 1]!.sequence) : null };
 }
 
@@ -55,8 +75,8 @@ export async function attachOfferFeed(request: FastifyRequest, deps: OfferFeedDe
     try {
       do {
         again = false;
-        const rows = await readOffers(deps.db, driverId, last);
         const now = deps.clock?.() ?? new Date();
+        const rows = await readOffers(deps.db, driverId, last, now);
         for (const row of rows) {
           if (stream.closed()) return;
           send(Number(row.sequence), offerEnvelope(row, now));
