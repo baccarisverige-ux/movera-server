@@ -84,6 +84,49 @@ async function moveraCaptured(trx: Trx, tripId: string, intentId: string, captur
   return own.length > 0 && own.reduce((sum, s) => sum + Number((s.payload as { amountMinor?: number }).amountMinor ?? 0), 0) === captured;
 }
 
+/** A ride's charge was refunded. `asked`: amount_refunded is what Stripe lists now, without the refunds that failed. */
+export async function rideChargeRefunded(trx: Trx, o: Obj, now: Date, asked = false): Promise<boolean> {
+  // Fable 2 (SHOULD): a ride charge refunded. More refunded at Stripe than Movera sent (a refund made outside Movera,
+  // e.g. in Stripe's dashboard) is an alert, so the admin's books follow Stripe.
+  const intentId = str(o["payment_intent"]);
+  const trip = await tripOfIntent(trx, intentId);
+  if (!trip || !intentId) return false;
+  // Row L-GIVEN-BACK-TWICE: a refund an admin marked as given back outside Movera never went through Stripe, so it
+  // is not "known" here; Stripe refunding more after that mark means the rider got it twice.
+  const ours = await trx.selectFrom("card_ops").select(["op_key", "ref_id", "payload", "result", "done_at"]).where("kind", "=", "refund").where("ref_id", "=", trip.trip_id)
+    // Also one that failed here and that the card took after all: it is ours, and it has its own paid-twice alert.
+    .where((eb) => eb.or([eb("status", "in", ["pending", "done"]), eb(sql<string>`result->>'paidTwice'`, "=", "true")])).execute();
+  const onIntent = ours.filter((r) => (r.payload as { paymentIntentId?: string } | null)?.paymentIntentId === intentId);
+  const byHand = onIntent.filter((r) => (r.result as { givenBack?: boolean } | null)?.givenBack === true);
+  const known = onIntent.filter((r) => !byHand.includes(r)).reduce((sum, r) => sum + Number((r.payload as { amountMinor?: number }).amountMinor ?? 0), 0);
+  const refunded = Number(o["amount_refunded"] ?? 0);
+  const real = reallyRefunded(o, await moveraCaptured(trx, trip.trip_id, intentId, o["amount_captured"]));
+  // v0.18.356: a refund of this payment failed before, and a late message can still count it: Stripe is asked first.
+  if (real > known && !asked) {
+    const { chargeWordWaits } = await import("./cardRefundOutcome.js");
+    if (await chargeWordWaits(trx, intentId, o, now)) return true;
+  }
+  if (real > known && byHand.length > 0) {
+    // Seen before the mark, this outside refund IS the money the admin then marked as given back: no alarm then.
+    const firstMark = byHand.map((r) => r.done_at!.getTime()).sort((a, b) => a - b)[0]!;
+    const seenBefore = await trx.selectFrom("card_alerts").select("alert_key").where("trip_id", "=", trip.trip_id).where("alert_key", "like", `refund_outside:${String(o["id"])}:%`).where("created_at", "<=", new Date(firstMark)).executeTakeFirst();
+    if (!seenBefore) {
+      const { paidTwiceAlert } = await import("./cardRefundOutcome.js");
+      // L's note on a75690db: each refund given back gets its own alarm with its own amount (oldest mark first),
+      // as far as the extra money Stripe refunded reaches.
+      let rest = real - known;
+      for (const op of [...byHand].sort((a, b) => a.done_at!.getTime() - b.done_at!.getTime())) {
+        const part = Math.min(rest, Number((op.payload as { amountMinor?: number } | null)?.amountMinor ?? rest));
+        if (part <= 0) break;
+        await paidTwiceAlert(trx, { ...op, payload: op.payload ?? {}, result: op.result ?? {} } as never, part, now);
+        rest -= part;
+      }
+    }
+  }
+  if (real > known) await alertOnce(trx, `refund_outside:${String(o["id"])}:${refunded}`, { zoneId: trip.zone_id, tripId: trip.trip_id, title: "A card refund was made outside Movera", detail: `${intentId} · ${refunded} refunded at Stripe, ${refunded - real} of it a released hold, ${known} by Movera` }, now);
+  return true;
+}
+
 export async function handleCardEvent(trx: Trx, event: { type: string; data: { object: Obj } }, now: Date): Promise<boolean> {
   const o = event.data?.object ?? {};
   switch (event.type) {
@@ -199,40 +242,8 @@ export async function handleCardEvent(trx: Trx, event: { type: string; data: { o
       await alertOnce(trx, `refund_failed:${String(o["id"])}`, { zoneId: trip.zone_id, tripId: trip.trip_id, title: "A card refund failed", detail: `${String(o["id"])} · ${o["failure_reason"] ?? ""}` }, now);
       return true;
     }
-    case "charge.refunded": {
-      // Fable 2 (SHOULD): a ride charge refunded. More refunded at Stripe than Movera sent (a refund made outside Movera,
-      // e.g. in Stripe's dashboard) is an alert, so the admin's books follow Stripe.
-      const intentId = str(o["payment_intent"]);
-      const trip = await tripOfIntent(trx, intentId);
-      if (!trip || !intentId) return false;
-      // Row L-GIVEN-BACK-TWICE: a refund an admin marked as given back outside Movera never went through Stripe, so it
-      // is not "known" here; Stripe refunding more after that mark means the rider got it twice.
-      const ours = await trx.selectFrom("card_ops").select(["op_key", "ref_id", "payload", "result", "done_at"]).where("kind", "=", "refund").where("ref_id", "=", trip.trip_id).where("status", "in", ["pending", "done"]).execute();
-      const onIntent = ours.filter((r) => (r.payload as { paymentIntentId?: string } | null)?.paymentIntentId === intentId);
-      const byHand = onIntent.filter((r) => (r.result as { givenBack?: boolean } | null)?.givenBack === true);
-      const known = onIntent.filter((r) => !byHand.includes(r)).reduce((sum, r) => sum + Number((r.payload as { amountMinor?: number }).amountMinor ?? 0), 0);
-      const refunded = Number(o["amount_refunded"] ?? 0);
-      const real = reallyRefunded(o, await moveraCaptured(trx, trip.trip_id, intentId, o["amount_captured"]));
-      if (real > known && byHand.length > 0) {
-        // Seen before the mark, this outside refund IS the money the admin then marked as given back: no alarm then.
-        const firstMark = byHand.map((r) => r.done_at!.getTime()).sort((a, b) => a - b)[0]!;
-        const seenBefore = await trx.selectFrom("card_alerts").select("alert_key").where("trip_id", "=", trip.trip_id).where("alert_key", "like", `refund_outside:${String(o["id"])}:%`).where("created_at", "<=", new Date(firstMark)).executeTakeFirst();
-        if (!seenBefore) {
-          const { paidTwiceAlert } = await import("./cardRefundOutcome.js");
-          // L's note on a75690db: each refund given back gets its own alarm with its own amount (oldest mark first),
-          // as far as the extra money Stripe refunded reaches.
-          let rest = real - known;
-          for (const op of [...byHand].sort((a, b) => a.done_at!.getTime() - b.done_at!.getTime())) {
-            const part = Math.min(rest, Number((op.payload as { amountMinor?: number } | null)?.amountMinor ?? rest));
-            if (part <= 0) break;
-            await paidTwiceAlert(trx, { ...op, payload: op.payload ?? {}, result: op.result ?? {} } as never, part, now);
-            rest -= part;
-          }
-        }
-      }
-      if (real > known) await alertOnce(trx, `refund_outside:${String(o["id"])}:${refunded}`, { zoneId: trip.zone_id, tripId: trip.trip_id, title: "A card refund was made outside Movera", detail: `${intentId} · ${refunded} refunded at Stripe, ${refunded - real} of it a released hold, ${known} by Movera` }, now);
-      return true;
-    }
+    case "charge.refunded":
+      return rideChargeRefunded(trx, o, now);
     case "transfer.reversed":
     case "transfer.failed": {
       const transferId = str(o["id"]);

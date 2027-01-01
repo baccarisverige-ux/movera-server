@@ -2,6 +2,7 @@ import { sql } from "kysely";
 import type { Executor } from "../db/db.js";
 import { notFound } from "../http/errors.js";
 import { cardOf, type CardView } from "./cards.js";
+import { inCountriesOf } from "./scope.js";
 import { promotionById, type Names, type PromotionRow } from "./store.js";
 
 /**
@@ -134,12 +135,13 @@ function decode(cursor: string | undefined): { at: Date; id: string } | null {
   }
 }
 
-/** GET /admin/promotions: newest first (created_at, then id), `limit` a page; nextCursor null on the last page. */
-export async function listPromotions(ex: Executor, q: PromotionListQuery): Promise<{ promotions: PromotionView[]; nextCursor: string | null }> {
+/** GET /admin/promotions: those of the admin's countries, newest first (created_at, then id), `limit` a page; nextCursor null on the last page. */
+export async function listPromotions(ex: Executor, who: { zones?: readonly string[] }, q: PromotionListQuery): Promise<{ promotions: PromotionView[]; nextCursor: string | null }> {
   const after = decode(q.cursor);
   const rows = await sql<PromotionRow>`
     SELECT * FROM promotions
     WHERE (${q.country ?? null}::text IS NULL OR country = ${q.country ?? null})
+      AND ${inCountriesOf(who, sql`country`)}
       AND (${q.status ?? null}::text IS NULL OR status = ${q.status ?? null})
       AND (${after?.at ?? null}::timestamptz IS NULL OR (created_at, promotion_id) < (${after?.at ?? null}::timestamptz, ${after?.id ?? ""}))
     ORDER BY created_at DESC, promotion_id DESC LIMIT ${q.limit + 1}`.execute(ex);

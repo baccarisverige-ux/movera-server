@@ -1,10 +1,10 @@
 import { sql } from "kysely";
 import type { Db, Executor } from "../db/db.js";
 import { alertOnce } from "./cardEvents.js";
-import { claimOp, noteFailure, noteSuccess, OpBusy, recordOp, stripeOnce, TransferRefused } from "./cardOps.js";
+import { claimOp, LEASE_MS, noteFailure, noteSuccess, OpBusy, recordOp, stripeOnce, TransferRefused } from "./cardOps.js";
 import { cardFlows } from "./rideCard.js";
 import type { PayoutSchedule, StripeCardApi } from "./stripe.js";
-import { runningBankHold } from "./bankChange.js";
+import { noBankHoldSql, runningBankHold } from "./bankChange.js";
 import "./cardSchema.js";
 
 /**
@@ -18,7 +18,9 @@ import "./cardSchema.js";
  *   payout_restore:<account>:<hold>  written once no bank hold runs for the driver (pause ended or released early);
  *                                    sends payload.before back.
  * A pause is "open" until its restore is done; a second change during an open pause writes nothing new (the pause just
- * lasts longer, the original schedule is kept). Every send: no transaction open, the op's lease held (cardOps.ts).
+ * lasts longer, the original schedule is kept). While a hold runs the account is on manual WHATEVER was sent before: a new
+ * hold that finds a restore not finished (answer lost, refused, backed off) ends it and sends manual again, with the
+ * original carried over, never read again. Every send: no transaction open, the op's lease held (cardOps.ts).
  * A refusal (HTTP 400) stays pending and is tried again with a new key (one transfer_refused alert); an outage backs
  * off (card_job_failures) and raises ONE payout_schedule alert after SCHEDULE_ALERT_AFTER tries. Never dropped.
  * The setting 0 (no pause) and the admin's manual hold never touch the schedule.
@@ -44,13 +46,48 @@ async function openPause(ex: Executor, accountId: string) {
 }
 
 /**
- * In the bank event's transaction (the driver row locked by the caller): a new bank hold starts. Writes the pause op
- * unless a pause of this account is still open (contract: a second change keeps the original schedule).
+ * In one transaction with the driver row locked by the caller (the bank event's, or the card job's): a bank hold runs.
+ * Writes the pause op unless a pause of this account is still open (contract: a second change keeps the original schedule).
+ * An open pause whose restore was already tried does not count: the account may be on its usual schedule again. That
+ * restore is ended for good, and the new pause takes over the ORIGINAL it was to set back.
  */
 export async function queuePayoutPause(ex: Executor, accountId: string, driverId: string, holdId: string, now: Date): Promise<void> {
-  if (await openPause(ex, accountId)) return;
+  const key = `${PAUSE_PREFIX}${accountId}:${holdId}`;
+  const open = await openPause(ex, accountId);
   const payload: SchedulePayload = { accountId, driverId, schedule: MANUAL };
-  await claimOp(ex, { key: `${PAUSE_PREFIX}${accountId}:${holdId}`, kind: SCHEDULE_KIND, ref: driverId, payload }, now);
+  if (open) {
+    if (open.status !== "done" || open.restore_status !== "pending" || !(await endRestore(ex, restoreKeyOf(open.op_key), key, now))) return;
+    const first = open.payload as SchedulePayload;
+    Object.assign(payload, { read: true, before: first.read === true ? first.before ?? null : null });
+  }
+  await claimOp(ex, { key, kind: SCHEDULE_KIND, ref: driverId, payload }, now);
+}
+
+/**
+ * Ends an unfinished restore, so no try of it can be sent any more. False while a run is sending it (its lease is live):
+ * that run looks again right after its answer. Also false when this hold has its own pause already (a run with an older clock).
+ */
+async function endRestore(ex: Executor, restoreKey: string, newPauseKey: string, now: Date): Promise<boolean> {
+  const ended = await sql`
+    UPDATE card_ops SET status = 'done', done_at = ${now}, lease_until = NULL, result = ${JSON.stringify({ replacedBy: newPauseKey })}::jsonb
+     WHERE op_key = ${restoreKey} AND status = 'pending' AND (lease_until IS NULL OR lease_until <= ${now})
+       AND NOT EXISTS (SELECT 1 FROM card_ops n WHERE n.op_key = ${newPauseKey})`.execute(ex);
+  if (Number(ended.numAffectedRows ?? 0) === 0) return false;
+  await ex.deleteFrom("card_job_failures").where("ref_id", "=", restoreKey).execute();
+  await ex.updateTable("card_alerts").set({ solved_at: now, solved_by: "card_job" })
+    .where("alert_key", "in", [`${SCHEDULE_KIND}:${restoreKey}`, `transfer_refused:${restoreKey}`, `card_job_stuck:${restoreKey}`]).where("solved_at", "is", null).execute();
+  return true;
+}
+
+/**
+ * The last look before a restore goes out, its lease held: false when a bank hold runs again. The lease is counted again
+ * from the database's clock, since a run's `now` can be minutes old: no new pause overtakes a restore on its way.
+ */
+async function mayRestore(db: Db, key: string, driverId: string, now: Date): Promise<boolean> {
+  const mine = await sql`
+    UPDATE card_ops SET lease_until = greatest(lease_until, clock_timestamp() + make_interval(secs => ${LEASE_MS / 1000}))
+     WHERE op_key = ${key} AND status = 'pending' AND ${noBankHoldSql(sql.lit(driverId), now)}`.execute(db);
+  return Number(mine.numAffectedRows ?? 0) > 0;
 }
 
 const backedOff = async (db: Db, key: string, now: Date) =>
@@ -99,6 +136,7 @@ async function sendSchedule(db: Db, card: StripeCardApi, op: { key: string; ref:
       async (p, stripeKey) => {
         // The stored row's payload: a pause is never sent before its original is stored.
         if (pause && p.read !== true) throw new Error(`payout pause ${op.key}: the original schedule is not stored yet`);
+        if (!pause && !(await mayRestore(db, op.key, op.ref, now))) throw new OpBusy(op.key);
         await card.setPayoutSchedule({ accountId: p.accountId, schedule: p.schedule, idempotencyKey: stripeKey });
         return { id: p.accountId, ok: true, result: {} };
       },
@@ -116,10 +154,10 @@ async function sendSchedule(db: Db, card: StripeCardApi, op: { key: string; ref:
 
 /**
  * The card job part (and the webhook / admin release, right after their commit). For the given driver, or every driver:
- *   1. a running bank hold whose account has no open pause gets one (also closes the gap of a restore sent while a new
- *      change arrived);
+ *   1. a running bank hold whose account has no open pause, or one whose restore was tried already, gets a new one;
  *   2. pending pauses: the original schedule is stored, then manual is sent;
- *   3. sent pauses with no bank hold running any more are set back to the stored original.
+ *   3. sent pauses with no bank hold running any more are set back to the stored original; a change that arrived
+ *      meanwhile gets its manual right after that answer, not a minute later.
  * Without Stripe card flows it does nothing. Never throws.
  */
 export async function runPayoutSchedules(db: Db, now: Date, driverId?: string): Promise<number> {
@@ -127,16 +165,13 @@ export async function runPayoutSchedules(db: Db, now: Date, driverId?: string): 
   if (!card) return 0;
   let sent = 0;
   // 1. running holds without an open pause (one short transaction per driver, the driver row locked as the webhook does).
-  const running = await sql<{ driver_id: string; account_id: string; hold_id: string }>`
-    SELECT DISTINCT ON (h.driver_id) h.driver_id, a.account_id, h.hold_id::text AS hold_id
+  const running = await sql<{ driver_id: string; account_id: string }>`
+    SELECT DISTINCT h.driver_id, a.account_id
       FROM driver_bank_holds h JOIN driver_payout_accounts a ON a.driver_id = h.driver_id
      WHERE h.released_at IS NULL AND h.until > ${now} ${driverId ? sql`AND h.driver_id = ${driverId}` : sql``}
-     ORDER BY h.driver_id, h.until DESC LIMIT 200`.execute(db);
+     ORDER BY h.driver_id LIMIT 200`.execute(db);
   for (const r of running.rows) {
-    await db.transaction().execute(async (trx) => {
-      await trx.selectFrom("drivers").select("driver_id").where("driver_id", "=", r.driver_id).forUpdate().executeTakeFirst();
-      if (await runningBankHold(trx, r.driver_id, now)) await queuePayoutPause(trx, r.account_id, r.driver_id, r.hold_id, now);
-    });
+    await pauseIfHeld(db, r.account_id, r.driver_id, now);
   }
   // 2 + 3. every pause not restored yet.
   const open = await sql<{ op_key: string; ref_id: string; status: string; payload: unknown }>`
@@ -163,21 +198,38 @@ export async function runPayoutSchedules(db: Db, now: Date, driverId?: string): 
       continue;
     }
     if (await sendSchedule(db, card, { key, ref: p.ref_id, payload: { accountId: payload.accountId, driverId: payload.driverId, schedule: before } }, now)) sent++;
+    const again = await pauseIfHeld(db, payload.accountId, p.ref_id, now);
+    if (again && (await sendSchedule(db, card, again, now))) sent++;
   }
   return sent;
 }
 
-/** Driver.stripePayouts (admin view): only while Stripe's own payouts are not on their usual schedule because of a pause. */
+/** One short transaction, the driver row locked as the webhook does: a running hold gets its pause. Gives the one still to send. */
+async function pauseIfHeld(db: Db, accountId: string, driverId: string, now: Date): Promise<{ key: string; ref: string; payload: SchedulePayload } | null> {
+  return db.transaction().execute(async (trx) => {
+    await trx.selectFrom("drivers").select("driver_id").where("driver_id", "=", driverId).forUpdate().executeTakeFirst();
+    const hold = await runningBankHold(trx, driverId, now);
+    if (!hold) return null;
+    await queuePayoutPause(trx, accountId, driverId, String(hold.hold_id), now);
+    const open = await openPause(trx, accountId);
+    return open?.status === "pending" ? { key: open.op_key, ref: driverId, payload: open.payload as SchedulePayload } : null;
+  });
+}
+
+/**
+ * Driver.stripePayouts (admin view): only while Stripe's own payouts are not on their usual schedule because of a pause.
+ * "manual" only when Stripe confirmed it and no restore was tried since.
+ */
 export async function stripePayoutsViews(ex: Executor, driverIds: string[], now: Date): Promise<Map<string, { stripePayouts: { state: "pausing" | "manual" | "restoring" } }>> {
   const out = new Map<string, { stripePayouts: { state: "pausing" | "manual" | "restoring" } }>();
   if (driverIds.length === 0) return out;
-  const rows = await sql<{ ref_id: string; status: string; running: boolean }>`
-    SELECT DISTINCT ON (p.ref_id) p.ref_id, p.status,
+  const rows = await sql<{ ref_id: string; status: string; restore_status: string | null; running: boolean }>`
+    SELECT DISTINCT ON (p.ref_id) p.ref_id, p.status, r.status AS restore_status,
            EXISTS (SELECT 1 FROM driver_bank_holds h WHERE h.driver_id = p.ref_id AND h.released_at IS NULL AND h.until > ${now}) AS running
       FROM card_ops p LEFT JOIN card_ops r ON r.op_key = ${RESTORE_PREFIX} || substr(p.op_key, ${PAUSE_PREFIX.length + 1})
      WHERE p.kind = ${SCHEDULE_KIND} AND starts_with(p.op_key, ${PAUSE_PREFIX}) AND p.status <> 'declined'
        AND (r.status IS NULL OR r.status <> 'done') AND p.ref_id IN (${sql.join(driverIds)})
      ORDER BY p.ref_id, p.created_at DESC`.execute(ex);
-  for (const r of rows.rows) out.set(r.ref_id, { stripePayouts: { state: r.status === "pending" ? "pausing" : r.running ? "manual" : "restoring" } });
+  for (const r of rows.rows) out.set(r.ref_id, { stripePayouts: { state: r.status === "pending" || (r.running && r.restore_status !== null) ? "pausing" : r.running ? "manual" : "restoring" } });
   return out;
 }

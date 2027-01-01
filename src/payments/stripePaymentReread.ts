@@ -4,7 +4,7 @@ import { driverInvoiceUse } from "../drivers/payMoveraStripe.js";
 import { riderFeeUse } from "../riders/feeStripe.js";
 import { cardFlows, cardStripeApi } from "./rideCard.js";
 import { StripeRefused, type StripePurpose } from "./stripe.js";
-import { applyIntentEvent, handleStripeEvent, type StripeUse } from "./stripeWebhook.js";
+import { applyIntentEvent, askAboutPayment, handleStripeEvent, type StripeUse } from "./stripeWebhook.js";
 
 /**
  * L-FEE-WEBHOOK-ONLY (2026-12-22): a rider's fee and a driver's invoice paid by Stripe became paid only by Stripe's message
@@ -27,6 +27,9 @@ import { applyIntentEvent, handleStripeEvent, type StripeUse } from "./stripeWeb
  *     changes nothing, as with the message.
  *   - Small find 21:08: a paid payment whose own refund failed is read by its list of refunds; one made by hand that
  *     succeeded is recorded as its message would be.
+ *   - v0.18.356: a payment with a late word of Stripe that could not be asked about when it came (stripeWebhook.ts) is
+ *     asked about first. And what was given back is the sum of the refunds Stripe lists as succeeded: the charge's own
+ *     total can still count one that failed.
  */
 export const BY_HAND_DAYS = 180;
 /** Q92 (leading 2026-12-23): days after a refund during which its own state is asked again, once a day. */
@@ -38,6 +41,20 @@ export const LATE_FAIL_DAYS = 14;
 export const LATE_FAIL_WEEKLY_DAYS = 90;
 const USES: Record<StripePurpose, StripeUse> = { rider_fee: riderFeeUse, driver_invoice: driverInvoiceUse };
 
+async function askAboutLateWords(db: Db, now: Date, limit: number): Promise<void> {
+  const due = await db.selectFrom("stripe_payments").innerJoin("stripe_events", (j) => j.on(sql<boolean>`stripe_events.event_id = 'ask_payment:' || stripe_payments.payment_intent_id`))
+    .select("payment_intent_id").where("received_at", "<=", new Date(now.getTime() - 10 * 60_000)).orderBy("received_at").limit(limit).execute();
+  for (const { payment_intent_id: id } of due) {
+    // Written first: one that Stripe does not answer about goes to the back of the list.
+    await db.updateTable("stripe_events").set({ received_at: now }).where("event_id", "=", `ask_payment:${id}`).execute();
+    try {
+      await askAboutPayment(db, USES, id, now);
+    } catch (error) {
+      console.warn(JSON.stringify({ msg: "card job: a late word about a payment could not be asked about; asked again later", paymentIntentId: id, error: (error as Error).message.slice(0, 200) }));
+    }
+  }
+}
+
 /** Small find 01:14: how many payments were read this round, and how many became paid (for the round's count line). */
 export async function rereadStripePayments(db: Db, now: Date, limit = 50): Promise<{ read: number; recorded: number }> {
   const card = cardFlows();
@@ -48,6 +65,7 @@ export async function rereadStripePayments(db: Db, now: Date, limit = 50): Promi
     .where(sql<boolean>`(last_read_at IS NULL OR last_read_at <= ${now}::timestamptz - CASE WHEN created_at < ${now}::timestamptz - interval '30 days' THEN interval '1 day' ELSE least(greatest(last_read_at - created_at, interval '10 minutes'), interval '6 hours') END)`)
     .orderBy(sql`last_read_at NULLS FIRST`).orderBy("created_at").limit(limit).execute();
   let recorded = 0;
+  await askAboutLateWords(db, now, limit);
   for (const { payment_intent_id: id, status, refund_id: refundId, amount_minor: amount, currency } of due) {
     // Written first: a payment whose read fails goes to the back of the list, never in front of the others.
     await db.updateTable("stripe_payments").set({ last_read_at: now }).where("payment_intent_id", "=", id).execute();
@@ -89,7 +107,10 @@ export async function rereadStripePayments(db: Db, now: Date, limit = 50): Promi
           if (own.status !== "succeeded") continue;
         }
         if (back.amountRefundedMinor <= 0) continue;
-        await db.transaction().execute((trx) => applyIntentEvent(trx, USES, "charge.refunded", { payment_intent: id, amount_refunded: back.amountRefundedMinor, currency: back.currency }, now));
+        const listed = (await api?.refundsOf?.(id)) ?? [];
+        const given = listed.length > 0 ? listed.filter((r) => r.status === "succeeded").reduce((sum, r) => sum + r.amountMinor, 0) : back.amountRefundedMinor;
+        if (given <= 0) continue;
+        await db.transaction().execute((trx) => applyIntentEvent(trx, USES, "charge.refunded", { payment_intent: id, amount_refunded: given, currency: back.currency }, now));
         continue;
       }
       const seen = await card.retrieveIntent(id);

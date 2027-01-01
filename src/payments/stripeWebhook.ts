@@ -1,14 +1,16 @@
+import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { API_PREFIX } from "../http/prefix.js";
 import type { Db, Trx } from "../db/db.js";
 import { ApiError } from "../http/errors.js";
 import { accountUpdated } from "./connect.js";
 import { alertOnce, connectPayoutFailed, handleCardEvent } from "./cardEvents.js";
+import { askAboutRefund, refundsToAsk } from "./cardRefundOutcome.js";
 import { setupFailedEvent } from "./cardLimits.js";
 import { externalAccountEvent, sendBankNotices } from "./bankChange.js";
 import { runPayoutSchedules } from "./bankPayoutSchedule.js";
 import { webhookSecretsOk } from "./stripeKeys.js";
-import { cardStripeApi } from "./rideCard.js";
+import { cardFlows, cardServer, cardStripeApi } from "./rideCard.js";
 import { verifyStripeSignature, type StripeApi, type StripeEvent, type StripePaymentsTable, type StripePurpose } from "./stripe.js";
 
 /**
@@ -46,19 +48,97 @@ export async function handleStripeEvent(trx: Trx, uses: Partial<Record<StripePur
   // applyIntentEvent does nothing for a ride's own refund (no stripe_payments row).
   const refundEvent = event.type.startsWith("refund.") || event.type === "charge.refund.updated";
   if ((await handleCardEvent(trx, event, now)) && !refundEvent) return;
-  await applyIntentEvent(trx, uses, event.type, object, now, log);
+  await applyIntentEvent(trx, uses, event.type, object, now, log, true);
 }
 
-/** What Stripe says about a stripe_payments payment, recorded once: from its message, or read again by the card job (stripePaymentReread.ts). */
-export async function applyIntentEvent(trx: Trx, uses: Partial<Record<StripePurpose, StripeUse>>, type: string, object: Record<string, unknown>, now: Date, log: (msg: string, data: Record<string, unknown>) => void = (msg, data) => console.warn(JSON.stringify({ msg, ...data }))): Promise<void> {
+/*
+ * v0.18.356: Stripe's messages can come late and in the wrong order. A word that would undo a newer state of a payment is
+ * never believed by itself: it waits (stripe_events ask_payment:<payment>, its type is new for every word) until Stripe is
+ * asked how the payment stands now, and only that answer is written. Which words: "refunded" for a payment of which a
+ * refund failed before, and "failed" for a payment that is being processed.
+ */
+const askId = (intentId: string) => `ask_payment:${intentId}`;
+const askWord = () => `ask.payment:${randomUUID()}`;
+const failedOf = (intentId: string) => `refund_failed_of:${intentId}`;
+async function mustAsk(trx: Trx, type: string, payment: Payment): Promise<boolean> {
+  if (type === "payment_intent.payment_failed") return payment.status === "processing";
+  if (type !== "charge.refunded" || (payment.status !== "succeeded" && payment.status !== "refund_pending")) return false;
+  return (await trx.selectFrom("stripe_events").select("event_id").where("event_id", "in", [failedOf(payment.payment_intent_id), `refund_spent:${payment.refund_id ?? ""}`]).executeTakeFirst()) !== undefined;
+}
+
+/**
+ * Asks Stripe about a payment that carries a late word, with no transaction open, and writes the answer once: only while
+ * no newer word about it came. Called after the message is stored, and by the card job (Stripe may not have answered
+ * then). Throws when Stripe does not answer: the word stays and is asked again.
+ */
+export async function askAboutPayment(db: Db, uses: Partial<Record<StripePurpose, StripeUse>>, intentId: string, now: Date): Promise<boolean> {
+  const word = await db.selectFrom("stripe_events").select("type").where("event_id", "=", askId(intentId)).executeTakeFirst();
+  if (!word) return false;
+  const payment = await db.selectFrom("stripe_payments").select(["status", "currency"]).where("payment_intent_id", "=", intentId).executeTakeFirst();
+  const answers: Array<{ type: string; object: Record<string, unknown> }> = [];
+  if (payment?.status === "processing") {
+    const card = cardFlows();
+    if (!card) return false;
+    const seen = await card.retrieveIntent(intentId);
+    if (seen.status === "succeeded" || seen.status === "canceled") answers.push({ type: `payment_intent.${seen.status}`, object: { id: intentId, amount: seen.amountMinor, amount_received: seen.amountReceivedMinor, currency: seen.currency } });
+    else if (seen.status !== "processing") answers.push({ type: "payment_intent.payment_failed", object: { id: intentId } });
+  } else if (payment?.status === "succeeded" || payment?.status === "refund_pending") {
+    const api = cardStripeApi();
+    if (!api?.refundsOf) return false;
+    const back = (await api.refundsOf(intentId)).filter((r) => r.status === "succeeded").reduce((sum, r) => sum + r.amountMinor, 0);
+    if (back > 0) answers.push({ type: "charge.refunded", object: { payment_intent: intentId, amount_refunded: back, currency: payment.currency } });
+  }
+  return db.transaction().execute(async (trx) => {
+    if (!(await lockPayment(trx, uses, intentId))) return false;
+    const mine = await trx.deleteFrom("stripe_events").where("event_id", "=", askId(intentId)).where("type", "=", word.type).returning("event_id").executeTakeFirst();
+    if (!mine) return false; // another copy wrote it, or a newer word came
+    for (const a of answers) await applyIntentEvent(trx, uses, a.type, a.object, now);
+    return true;
+  });
+}
+
+/** After a message is stored: what it left to ask about. Stripe not answering fails nothing; the card job asks again. */
+async function askNow(db: Db, uses: Partial<Record<StripePurpose, StripeUse>>, event: StripeEvent, now: Date, log: (msg: string, data: Record<string, unknown>) => void): Promise<void> {
+  const object = event.data?.object ?? {};
+  const ofCharge = event.type.startsWith("charge.") || event.type.startsWith("refund.");
+  if (!ofCharge && !event.type.startsWith("payment_intent.")) return;
+  const text = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
+  const intentId = text(ofCharge ? object["payment_intent"] : object["id"]);
+  try {
+    if (ofCharge) for (const key of await refundsToAsk(db, { intentId, refundId: text(object["id"]) })) await askAboutRefund(db, cardServer(), key, now);
+    if (intentId) await askAboutPayment(db, uses, intentId, now);
+  } catch (error) {
+    log("stripe: a late word could not be asked about now; the card job asks again", { type: event.type, error: (error as Error).message.slice(0, 200) });
+  }
+}
+
+/** Lock order (money review 3): the payment's subject first, then the payment row. */
+async function lockPayment(trx: Trx, uses: Partial<Record<StripePurpose, StripeUse>>, intentId: string): Promise<Payment | undefined> {
+  const seen = await trx.selectFrom("stripe_payments").select(["purpose", "subject_id"]).where("payment_intent_id", "=", intentId).executeTakeFirst();
+  if (!seen) return undefined;
+  await uses[seen.purpose]?.lockSubject(trx, seen.subject_id);
+  return (await trx.selectFrom("stripe_payments").selectAll().where("payment_intent_id", "=", intentId).forUpdate().executeTakeFirst()) as Payment | undefined;
+}
+
+/**
+ * What Stripe says about a stripe_payments payment, recorded once: from its message, or read again by the card job
+ * (stripePaymentReread.ts). `message`: it is a message, which can be old; else it was read at Stripe just now.
+ */
+export async function applyIntentEvent(trx: Trx, uses: Partial<Record<StripePurpose, StripeUse>>, type: string, object: Record<string, unknown>, now: Date, log: (msg: string, data: Record<string, unknown>) => void = (msg, data) => console.warn(JSON.stringify({ msg, ...data })), message = false): Promise<void> {
   const intentId = String(type.startsWith("charge.") || type.startsWith("refund.") ? object["payment_intent"] ?? "" : object["id"] ?? "");
   if (!intentId) return;
-  const seen = await trx.selectFrom("stripe_payments").select(["purpose", "subject_id"]).where("payment_intent_id", "=", intentId).executeTakeFirst();
-  if (!seen) return;
-  const use = uses[seen.purpose];
-  if (use) await use.lockSubject(trx, seen.subject_id);
-  const payment = (await trx.selectFrom("stripe_payments").selectAll().where("payment_intent_id", "=", intentId).forUpdate().executeTakeFirst()) as Payment | undefined;
+  const payment = await lockPayment(trx, uses, intentId);
   if (!payment) return;
+  const use = uses[payment.purpose];
+  if (message) {
+    if (await mustAsk(trx, type, payment)) {
+      const word = askWord();
+      await trx.insertInto("stripe_events").values({ event_id: askId(intentId), type: word, received_at: now }).onConflict((oc) => oc.column("event_id").doUpdateSet({ type: word, received_at: now })).execute();
+      return;
+    }
+    // A newer word while an older one waits: an answer Stripe gave before this word does not count any more.
+    await trx.updateTable("stripe_events").set({ type: askWord() }).where("event_id", "=", askId(intentId)).execute();
+  }
   const sameMoney = (amount: unknown) => Number(amount) === Number(payment.amount_minor) && String(object["currency"] ?? "").toUpperCase() === payment.currency;
   switch (type) {
     case "payment_intent.succeeded": {
@@ -109,6 +189,8 @@ export async function applyIntentEvent(trx: Trx, uses: Partial<Record<StripePurp
       // refund now on its way counts: an older refund's failure changes nothing.
       const status = type === "refund.failed" ? "failed" : String(object["status"] ?? "");
       if (status !== "failed" && status !== "canceled") return;
+      // Remembered also when nothing changes now: this refund's "charge.refunded" can still come after it (mustAsk).
+      await trx.insertInto("stripe_events").values({ event_id: failedOf(intentId), type: "refund.failed_of", received_at: now }).onConflict((oc) => oc.column("event_id").doNothing()).execute();
       // Leading 2026-12-23 (stripeWebhook.ts:97): also a refund Stripe first confirmed (refunded) that fails days later.
       const failedId = String(object["id"] ?? "");
       const ours = payment.refund_id !== null && payment.refund_id === failedId;
@@ -133,7 +215,10 @@ export async function applyIntentEvent(trx: Trx, uses: Partial<Record<StripePurp
       if (lister) {
         // The sum (boss 2026-12-24 13:55): the others TOGETHER must reach the amount that was given back; a smaller part
         // given back by hand leaves the rest owed to her, so the failure is recorded and Refund can be asked again.
-        const others = (await lister.call(cardStripeApi(), intentId)).filter((r) => r.id !== failedId && r.status === "succeeded").reduce((sum, r) => sum + r.amountMinor, 0);
+        const listed = await lister.call(cardStripeApi(), intentId);
+        // v0.18.356: this "failed" is an old word; Stripe now lists the same refund as succeeded.
+        if (listed.some((r) => r.id === failedId && r.status === "succeeded")) return;
+        const others = listed.filter((r) => r.id !== failedId && r.status === "succeeded").reduce((sum, r) => sum + r.amountMinor, 0);
         if (others >= asked) {
           log("stripe: a refund failed, but another refund of the payment succeeded; nothing undone", { paymentIntentId: intentId, refundId: failedId });
           return;
@@ -178,7 +263,9 @@ export async function stripeWebhookRoutes(app: FastifyInstance, deps: { db: Db; 
         request.log.warn({ type: event.type }, "a Connect event reached the platform webhook; ignored");
         return { received: true };
       }
-      await deps.db.transaction().execute((trx) => handleStripeEvent(trx, deps.uses, event, now(), (msg, data) => request.log.warn(data, msg)));
+      const log = (msg: string, data: Record<string, unknown>) => request.log.warn(data, msg);
+      await deps.db.transaction().execute((trx) => handleStripeEvent(trx, deps.uses, event, now(), log));
+      await askNow(deps.db, deps.uses, event, now(), log);
       return { received: true };
     });
     // v0.18.223 (Fable security 5): Stripe Connect events (from the drivers' connected accounts) come to their own

@@ -13,6 +13,8 @@ import { CARD, cardFile, listCards, updateCard, uploadCard, type CardUpload } fr
 import { updatePromotion } from "./edit.js";
 import { sqlGroups } from "./groupsAdapter.js";
 import { overlapsOf } from "./overlap.js";
+import { requireMay } from "./roles.js";
+import { requireCountry, requirePromotionCountry } from "./scope.js";
 import { promotionById } from "./store.js";
 import { promotionsEnabled } from "./switch.js";
 import { listPromotions, promotionView, readPromotion } from "./view.js";
@@ -27,7 +29,8 @@ import { reserveVoucherTry, settleVoucherTry } from "./voucherTries.js";
  * v0.18.213 draft (contract.json#promotions.endpoints, openapi part 2270). Mounted in app.ts (b2, the wiring); every
  * route is harmless while CountryRules.promotions.enabled is off (default): a promotion can be prepared, never started,
  * and no rider gets anything. Admin: riders.read to list / read / see results; riders.promotions for drafts and vouchers;
- * the senior and look permissions are checked per action (roles.ts). Answers are the Promotion view (view.ts).
+ * the senior and look permissions are checked per action (roles.ts). Every admin road of a promotion asks for its country
+ * too (scope.ts), right after the role and before anything about the promotion is told. Answers are the Promotion view (view.ts).
  * Rider: GET /promotions/mine (enrolled only), POST /rider/vouchers/redeem { code } (wallet credit, idempotent per
  * rider + code; also replayed by the Idempotency-Key like every write).
  */
@@ -119,18 +122,22 @@ export async function promotionRoutes(app: FastifyInstance, deps: PromotionDeps)
   app.post(`${API_PREFIX}/admin/promotions`, async (request, reply) => {
     const who = await authenticateAdmin(request, guard, "riders.promotions");
     const body = parseBody(PromotionSchema, request.body) as PromotionInput;
-    const result = await write(request, who, 201, async (trx) => promotionView(trx, await createPromotion(trx, who, body, now())));
+    const result = await write(request, who, 201, async (trx) => {
+      await requireCountry(trx, who, body.country);
+      return promotionView(trx, await createPromotion(trx, who, body, now()));
+    });
     return reply.status(result.status).send(result.body);
   });
 
   app.get(`${API_PREFIX}/admin/promotions`, async (request) => {
-    await authenticateAdmin(request, guard, "riders.read");
-    return listPromotions(deps.db, parseBody(ListQuery, request.query));
+    const who = await authenticateAdmin(request, guard, "riders.read");
+    return listPromotions(deps.db, who, parseBody(ListQuery, request.query));
   });
 
   app.get(`${API_PREFIX}/admin/promotions/:promotionId`, async (request) => {
-    await authenticateAdmin(request, guard, "riders.read");
+    const who = await authenticateAdmin(request, guard, "riders.read");
     const { promotionId } = parseBody(Params, request.params);
+    await requirePromotionCountry(deps.db, who, promotionId);
     return readPromotion(deps.db, promotionId);
   });
 
@@ -138,7 +145,11 @@ export async function promotionRoutes(app: FastifyInstance, deps: PromotionDeps)
     const who = await authenticateAdmin(request, guard, "riders.promotions");
     const { promotionId } = parseBody(Params, request.params);
     const body = parseBody(Edit, request.body);
-    return (await write(request, who, 200, async (trx) => promotionView(trx, await updatePromotion(trx, who, promotionId, body.promotion as PromotionInput, body.expectedVersion, now())))).body;
+    return (await write(request, who, 200, async (trx) => {
+      await requirePromotionCountry(trx, who, promotionId, true);
+      await requireCountry(trx, who, body.promotion.country); // never moved to a country that is not his
+      return promotionView(trx, await updatePromotion(trx, who, promotionId, body.promotion as PromotionInput, body.expectedVersion, now()));
+    })).body;
   });
 
   for (const command of ["start", "pause", "end"] as const) {
@@ -147,6 +158,8 @@ export async function promotionRoutes(app: FastifyInstance, deps: PromotionDeps)
       const { promotionId } = parseBody(Params, request.params);
       const { expectedVersion } = parseBody(Version, request.body);
       return (await write(request, who, 200, async (trx) => {
+        requireMay(who, command);
+        await requirePromotionCountry(trx, who, promotionId, true);
         // Owner D1: a promotion starts only where the country's switch is on (pause and end always work).
         if (command === "start") {
           const { country, cardId } = await readPromotion(trx, promotionId);
@@ -163,29 +176,35 @@ export async function promotionRoutes(app: FastifyInstance, deps: PromotionDeps)
     const who = await authenticateAdmin(request, guard);
     const { promotionId } = parseBody(Params, request.params);
     const { expectedVersion, budgetMinor } = parseBody(Budget, request.body);
-    return (await write(request, who, 200, async (trx) => promotionView(trx, await setBudget(trx, who, promotionId, budgetMinor, expectedVersion, now())))).body;
+    return (await write(request, who, 200, async (trx) => {
+      requireMay(who, "budget");
+      await requirePromotionCountry(trx, who, promotionId, true);
+      return promotionView(trx, await setBudget(trx, who, promotionId, budgetMinor, expectedVersion, now()));
+    })).body;
   });
 
   // Owner 2026-12-11 (final form): nothing is refused for shared riders; the admin is WARNED. The other promotions that
   // hold riders of this one now ("X riders are already in promotion A. They'll join this one when A ends.").
   app.get(`${API_PREFIX}/admin/promotions/:promotionId/held-riders`, async (request) => {
-    await authenticateAdmin(request, guard, "riders.read");
+    const who = await authenticateAdmin(request, guard, "riders.read");
     const { promotionId } = parseBody(Params, request.params);
+    await requirePromotionCountry(deps.db, who, promotionId);
     const row = await promotionById(deps.db, promotionId);
     if (row === null) throw new ApiError("not_found", "No such promotion.", { reason: "promotion_not_found" });
     return { promotionId, heldBy: row.status === "ended" ? [] : await overlapsOf(deps.db, row, promotionId) };
   });
 
   app.get(`${API_PREFIX}/admin/promotions/:promotionId/results`, async (request) => {
-    await authenticateAdmin(request, guard, "riders.read");
+    const who = await authenticateAdmin(request, guard, "riders.read");
     const { promotionId } = parseBody(Params, request.params);
+    await requirePromotionCountry(deps.db, who, promotionId);
     return results(deps.db, promotionId);
   });
 
   app.get(`${API_PREFIX}/admin/promotions/cost`, async (request) => {
-    await authenticateAdmin(request, guard, "finance.read");
+    const who = await authenticateAdmin(request, guard, "finance.read");
     const q = parseBody(CostQuery, request.query);
-    return { rows: await costReport(deps.db, new Date(q.from), new Date(q.to)) };
+    return { rows: await costReport(deps.db, new Date(q.from), new Date(q.to), who) };
   });
 
   /* The Home card library (cards.ts). */
@@ -226,8 +245,8 @@ export async function promotionRoutes(app: FastifyInstance, deps: PromotionDeps)
   });
 
   app.get(`${API_PREFIX}/admin/vouchers`, async (request) => {
-    await authenticateAdmin(request, guard, "riders.read");
-    return listVouchers(deps.db, parseBody(VoucherListQuery, request.query), now());
+    const who = await authenticateAdmin(request, guard, "riders.read");
+    return listVouchers(deps.db, parseBody(VoucherListQuery, request.query), now(), who);
   });
 
   app.post(`${API_PREFIX}/admin/vouchers`, async (request, reply) => {

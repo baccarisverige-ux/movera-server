@@ -208,6 +208,7 @@ describe("POST /webhooks/stripe: signed, once, the server's amount only", () => 
     expect((await refund()).json(), "a second press while it is on its way: no third refund").toMatchObject({ reason: "no_stripe_payment" });
     await hook("refund.failed", { id: `re_${pi}`, object: "refund", payment_intent: pi, status: "failed", amount: 6500, currency: "sek" }, { id: "evt_rf_old" });
     expect(await view(), "the OLD refund's failure, sent again: the new one stays on its way").toMatchObject({ status: "refund_pending" });
+    refundList.set(pi, [{ id: `re_${pi}`, status: "failed", amountMinor: 6500 }, { id: `re_${pi}_1`, status: "succeeded", amountMinor: 6500 }]); // what Stripe holds
     await hook("charge.refunded", { id: "ch_1", object: "charge", payment_intent: pi, amount_refunded: 6500, currency: "sek" });
     expect(await view()).toMatchObject({ status: "refunded" });
     expect((await database.db.selectFrom("rider_fees").select("status").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).status).toBe("refunded");
@@ -244,6 +245,7 @@ describe("POST /webhooks/stripe: signed, once, the server's amount only", () => 
     const r1 = { id: `re_${pi}`, object: "refund", payment_intent: pi, amount: 6500, currency: "sek" };
     await hook("refund.failed", { ...r1, status: "failed" }, { id: "evt_r1_failed" });
     expect([(await payment()).status, await feeStatus()], "1. R1 failed: paid again").toEqual(["succeeded", "paid"]);
+    refundList.set(pi, [{ id: r1.id, status: "failed", amountMinor: 6500 }, { id: "re_staff", status: "succeeded", amountMinor: 6500 }]); // what Stripe holds
     await hook("charge.refunded", { id: "ch_1", object: "charge", payment_intent: pi, amount_refunded: 6500, currency: "sek" }, { id: "evt_by_hand" });
     expect([(await payment()).status, await feeStatus()], "2. refunded by hand in Stripe").toEqual(["refunded", "refunded"]);
     await hook("refund.updated", { ...r1, status: "failed" }, { id: "evt_r1_updated_late" });
