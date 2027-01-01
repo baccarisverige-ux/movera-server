@@ -9,7 +9,7 @@ import { fileApproval, registerApprovalHandler, runOrRequest, type PendingApprov
 import { audit } from "./audit.js";
 import { createPayoutAdjustment, type PayoutAdjustmentBody } from "./payoutDetails.js";
 import { driverInScope } from "./driversOwing.js";
-import { approvePayoutRun, createPayout, makePayouts } from "./payouts.js";
+import { approvePayoutRun, createPayout, makePayouts, type PayoutRow } from "./payouts.js";
 import type { SecondFactorProof } from "./secondFactor.js";
 import { adminDriverBonus, adminLostDriverBonus, adminReverseNoShow, type BonusGate } from "./trips.js";
 import { insideCompany } from "../payments/companyStop.js";
@@ -137,11 +137,16 @@ export async function payoutPreview(trx: Trx, body: PayoutCreateBody, now: Date)
   const { from, to } = await insideCompany(trx, body.driverId, new Date(body.from), new Date(body.to));
   return dryRun(trx, async () => (await makePayouts(trx, { driverId: body.driverId, from, to, source: "manual", by: null }, now)).map((p) => ({ amountMinor: Number(p.amount_minor), currency: p.currency })).sort((a, b) => a.currency.localeCompare(b.currency)));
 }
-/** The same payouts by their amounts and currencies, in any order (the stored preview does not keep its text form). */
-function sameAmounts(a: readonly { amountMinor: number; currency: string }[], b: readonly { amountMinor: number; currency: string }[]): boolean {
-  const key = (list: typeof a) => list.map((m) => `${m.currency} ${m.amountMinor}`).sort().join("|");
-  return key(a) === key(b);
+/**
+ * The same payouts by their amounts and currencies, in any order (the stored preview does not keep its text form); a
+ * preview that is not a list of amounts is never the same. If SPLIT_BY_PAYEE (payouts.ts) is ever on, this must carry the payee.
+ */
+function sameAmounts(made: readonly { amountMinor: number; currency: string }[], asked: unknown): boolean {
+  if (!Array.isArray(asked)) return false;
+  const key = (list: readonly ({ amountMinor?: unknown; currency?: unknown } | null)[]) => list.map((m) => `${String(m?.currency)} ${String(m?.amountMinor)}`).sort().join("|");
+  return key(made) === key(asked);
 }
+class PayoutChanged extends Error {}
 export async function payoutCreateGated(trx: Trx, who: Principal, body: PayoutCreateBody & Gate, now: Date) {
   const { aware, secondFactor, ...rest } = body;
   await driverInScope(trx, who, rest.driverId); // first: a request he could never be paid by is not filed
@@ -153,11 +158,21 @@ export async function payoutCreateGated(trx: Trx, who: Principal, body: PayoutCr
   const ran = await gated(trx, who, { action: PAYOUT_CREATE_ACTION, targetType: "driver", targetId: rest.driverId, zoneId, permission: "finance.edit", amountMinor: over.amountMinor, currency: over.currency, window: { kind: "day" }, payload: { ...rest, preview } }, { aware, secondFactor }, now);
   return ran.status === 200 ? { status: 201, body: ran.body } : ran;
 }
-registerApprovalHandler(PAYOUT_CREATE_ACTION, async (trx, payload, _by, requestedBy, now) => {
-  const body = payload as unknown as PayoutCreateBody & { preview: Array<{ amountMinor: number; currency: string }> };
-  const again = await payoutPreview(trx, body, now);
-  if (!sameAmounts(again, body.preview)) return reject("payout_changed", "The payout changed since it was asked. Ask again.");
-  return createPayout(trx, requester(payload, requestedBy), { driverId: body.driverId, from: body.from, to: body.to, ...(body.note ? { note: body.note } : {}) }, now);
+registerApprovalHandler(PAYOUT_CREATE_ACTION, async (trx, payload, approvedBy, requestedBy, now) => {
+  const body = payload as unknown as PayoutCreateBody & { preview?: unknown };
+  // What a second admin approved is compared with the payouts that are really made, not with a count before them: his money
+  // can change in between. Different = everything is undone. An admin who makes it at once approved no earlier numbers.
+  const check = (made: PayoutRow[]) => {
+    if (!sameAmounts(made.map((p) => ({ amountMinor: Number(p.amount_minor), currency: p.currency })), body.preview)) throw new PayoutChanged();
+  };
+  await sql`SAVEPOINT payout_by_hand`.execute(trx);
+  try {
+    return await createPayout(trx, requester(payload, requestedBy), { driverId: body.driverId, from: body.from, to: body.to, ...(body.note ? { note: body.note } : {}) }, now, laterApproval(approvedBy, requestedBy) ? check : undefined);
+  } catch (error) {
+    if (!(error instanceof PayoutChanged)) throw error;
+    await sql`ROLLBACK TO SAVEPOINT payout_by_hand`.execute(trx);
+    return reject("payout_changed", "The payout changed since it was asked. Ask again.");
+  }
 }, { ofPerson: true });
 
 /** The currency whose amount is the largest share of its maximum (a currency without a maximum is always first). */

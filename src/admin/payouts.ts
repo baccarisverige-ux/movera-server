@@ -95,7 +95,7 @@ export function payoutLines(entries: readonly PayoutEntry[]): { lines: { code: P
   return { lines, tripCount: trips, amountMinor: PAYOUT_LINES.reduce((sum, code) => sum + sums[code], 0) };
 }
 
-type PayoutRow = {
+export type PayoutRow = {
   payout_id: string;
   driver_id: string;
   zone_id: string | null;
@@ -624,7 +624,7 @@ async function payoutForAdmin(ex: Executor, who: Principal, payoutId: string, lo
 }
 
 /** POST /admin/payouts: Create payout by hand for a driver and a date range (owner, 2026-10-27). */
-export async function createPayout(trx: Trx, who: Principal, body: { driverId: string; from: string; to: string; note?: string }, now: Date) {
+export async function createPayout(trx: Trx, who: Principal, body: { driverId: string; from: string; to: string; note?: string }, now: Date, check?: (made: PayoutRow[]) => void) {
   const typedFrom = new Date(body.from);
   const typedTo = new Date(body.to);
   if (!(typedFrom < typedTo)) throw badRequest("from must be before to.", "invalid_range");
@@ -637,6 +637,7 @@ export async function createPayout(trx: Trx, who: Principal, body: { driverId: s
   const { from, to } = await insideCompany(trx, body.driverId, typedFrom, typedTo);
   // v0.18.13 (audit M1): one payout per currency; the answer is the first, every one is in the audit.
   const all = await makePayouts(trx, { driverId: body.driverId, from, to, source: "manual", by: who.subjectId, ...(body.note ? { note: body.note } : {}) }, now);
+  check?.(all); // throws when these are not the payouts a second admin approved (moneyApprovals.ts)
   const made = all[0];
   if (made === undefined) throw new ApiError("invalid_transition", "Nothing to pay in this period: every trip is already in a payout.", { reason: "nothing_to_pay" });
   for (const p of all) await audit(trx, { adminId: who.subjectId, action: "payout.create", targetType: "payout", targetId: p.payout_id, zoneId: p.zone_id, detail: { driverId: body.driverId, from: body.from, to: body.to, ...(from > typedFrom ? { usedFrom: from.toISOString() } : {}), ...(to < typedTo ? { usedTo: to.toISOString() } : {}), currency: p.currency, amountMinor: Number(p.amount_minor), ...(body.note ? { note: body.note } : {}) }, at: now });
