@@ -1,11 +1,11 @@
-# Movera API v0.18.363 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.364 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.363
+  version: 0.18.364
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.363 in this folder; this file must agree with them.
+    v0.18.364 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.363
+  version: 0.18.364
   source: contract.json
 paths:
   /auth/otp/request:
@@ -26664,8 +26664,11 @@ paths:
         the admin shows a warning and asks to confirm before archiving. With promotions 0.18.213 nothing is refused for shared
         riders: a member another promotion holds stays on it and joins the group''s promotion when his own ends (contract.json#promotions.onePerRider).
         A promotion start writes rider_group_uses (active true) and asks the group for a recount; End writes active false.
-        Every create, edit, archive, recount request and settings change is written to the admin audit (rider_group.create,
-        rider_group.update, rider_group.archive, rider_group.recount, rider_group.settings) with the rules, never rider ids.'
+        v0.18.364 (job TEN OF TEN, owner 2027-01-01): usedBy names only promotions of the admin''s countries; the group''s
+        own figures are the same for everybody. A group that only another country''s promotion uses stays locked (409 group_in_use),
+        and details then holds no name. Every create, edit, archive, recount request and settings change is written to the
+        admin audit (rider_group.create, rider_group.update, rider_group.archive, rider_group.recount, rider_group.settings)
+        with the rules, never rider ids.'
       tags:
       - Admin · People
       x-actor:
@@ -26718,8 +26721,10 @@ paths:
         details = their names (the error details list). An unused group: the admin shows a warning and asks to confirm before
         archiving. With promotions 0.18.213 nothing is refused for shared riders: a member another promotion holds stays on
         it and joins the group''s promotion when his own ends (contract.json#promotions.onePerRider). A promotion start writes
-        rider_group_uses (active true) and asks the group for a recount; End writes active false. expectedVersion is required
-        (409 version_mismatch).'
+        rider_group_uses (active true) and asks the group for a recount; End writes active false. v0.18.364 (job TEN OF TEN,
+        owner 2027-01-01): usedBy names only promotions of the admin''s countries; the group''s own figures are the same for
+        everybody. A group that only another country''s promotion uses stays locked (409 group_in_use), and details then holds
+        no name. expectedVersion is required (409 version_mismatch).'
       tags:
       - Admin · People
       x-actor:
@@ -27496,13 +27501,16 @@ paths:
         list gets no new state. Over it without approvalAware: 409 conflict, reason admin_update_required, nothing made. A
         single admin approves the own request with secondFactor in the same call (adminApproval.selfApproval). Audited voucher.create.requested,
         .approved, .rejected, .self_approved_2fa. CHANGED by v0.18.343 round 2: see moneyRules.secondAdminNote (finance admins,
-        its own amount, never self-approved). v0.18.343 (money check of 2026-12-29; additive; X-Api-Version stays 0.5): POST
-        /admin/vouchers answers 409 conflict, reason vouchers_not_ready, and makes no voucher, until the voucher money rules
-        (own permission or second admin, a per-voucher maximum, the country switch) are built and the owner has decided them.
-        Listing, pause, resume, end and redeem of vouchers that exist are as before. REPLACED in the same version (round 2,
-        owner 2026-12-29 "Finance admin, max 500 kr"): the stop is lifted and promotions.vouchers.moneyRules applies; vouchers_not_ready
-        is no longer answered. v0.18.343 round 2: v0.18.343 round 2 (owner 2026-12-29; additive; X-Api-Version stays 0.5):
-        fault 3 of the money check (Rules plan/reports/FABLE-MONEY-DEEP-2026-12-29.md). A voucher is wallet money, so it follows
+        its own amount, never self-approved). v0.18.364 (job TEN OF TEN, owner 2027-01-01): a waiting code belongs to its
+        country: GET /admin/approvals shows it only to admins whose scope covers that country and to the admin who asked for
+        it, and reject follows the same scope as approve (403 zone_out_of_scope, the request still waits). Requests filed
+        before follow it too. v0.18.343 (money check of 2026-12-29; additive; X-Api-Version stays 0.5): POST /admin/vouchers
+        answers 409 conflict, reason vouchers_not_ready, and makes no voucher, until the voucher money rules (own permission
+        or second admin, a per-voucher maximum, the country switch) are built and the owner has decided them. Listing, pause,
+        resume, end and redeem of vouchers that exist are as before. REPLACED in the same version (round 2, owner 2026-12-29
+        "Finance admin, max 500 kr"): the stop is lifted and promotions.vouchers.moneyRules applies; vouchers_not_ready is
+        no longer answered. v0.18.343 round 2: v0.18.343 round 2 (owner 2026-12-29; additive; X-Api-Version stays 0.5): fault
+        3 of the money check (Rules plan/reports/FABLE-MONEY-DEEP-2026-12-29.md). A voucher is wallet money, so it follows
         money rules: only a finance admin makes one, at most maxPerRider per rider, a code that can pay more than secondAdminAbove
         in all waits for a second finance admin, the code''s country must be in the admin''s scope, a finance admin pauses,
         resumes and ends it, and only a rider of the code''s country redeems it. POST /admin/vouchers, /pause, /resume and
@@ -63244,7 +63252,10 @@ components:
         promotion uses it is 409 conflict reason group_in_use, details = their names (the error details list). An unused group:
         the admin shows a warning and asks to confirm before archiving. With promotions 0.18.213 nothing is refused for shared
         riders: a member another promotion holds stays on it and joins the group''s promotion when his own ends (contract.json#promotions.onePerRider).
-        A promotion start writes rider_group_uses (active true) and asks the group for a recount; End writes active false.'
+        A promotion start writes rider_group_uses (active true) and asks the group for a recount; End writes active false.
+        v0.18.364 (job TEN OF TEN, owner 2027-01-01): usedBy names only promotions of the admin''s countries; the group''s
+        own figures are the same for everybody. A group that only another country''s promotion uses stays locked (409 group_in_use),
+        and details then holds no name.'
       required:
       - promotionId
       - name
@@ -65157,7 +65168,8 @@ components:
             their rides on {name} are used." / "1 rider is already in promotion {name}. They''ll join this one when {name}
             ends or their rides on {name} are used." Counts only, never rider ids. GET /admin/rider-groups/{groupId} only
             (RiderGroupDetail.heldByPromotions: always present there, [] when the group is no promotion''s audience or no
-            member is held); the list GET does not include it.'
+            member is held); the list GET does not include it. v0.18.364: only promotions of the admin''s countries are in
+            it.'
       additionalProperties: false
     PriceLock:
       type: object

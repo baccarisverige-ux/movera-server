@@ -6,6 +6,7 @@ import { scheduleTimerEarlier } from "../../jobs/timers.js";
 import { ApiError, badRequest } from "../../http/errors.js";
 import { newId } from "../../ids.js";
 import { countryCurrency, readSettings, RIDER_GROUP_RECOUNT, type Settings } from "./recount.js";
+import { inCountriesOf } from "../../promotions/scope.js";
 import { checkRules, matchSql, type GroupRule } from "./rules.js";
 
 /**
@@ -30,12 +31,14 @@ export const PREVIEW_TIMEOUT_MS = 3000;
 const seesNames = (who: Principal) => (who.perms ?? []).includes("riders.viewSensitive");
 const conflict = (reason: string, message: string, details?: string[]) => new ApiError("conflict", message, { reason, ...(details ? { details } : {}) });
 
-async function uses(ex: Executor, groupId: string) {
-  return (await sql<{ promotion_id: string; promotion_name: string; active: boolean }>`
-    SELECT promotion_id, promotion_name, active FROM rider_group_uses WHERE group_id = ${groupId} ORDER BY promotion_name, promotion_id`.execute(ex)).rows;
+/** The promotions that use the group; `his`: the promotion is of one of the admin's countries (another one is never named). */
+async function uses(ex: Executor, who: Principal, groupId: string) {
+  return (await sql<{ promotion_id: string; promotion_name: string; active: boolean; his: boolean }>`
+    SELECT u.promotion_id, u.promotion_name, u.active, ${inCountriesOf(who, sql`(SELECT p.country FROM promotions p WHERE p.promotion_id = u.promotion_id)`)} IS TRUE AS his
+    FROM rider_group_uses u WHERE u.group_id = ${groupId} ORDER BY u.promotion_name, u.promotion_id`.execute(ex)).rows;
 }
 
-async function view(ex: Executor, r: Row) {
+async function view(ex: Executor, who: Principal, r: Row) {
   return {
     groupId: r.group_id,
     name: r.name,
@@ -55,7 +58,7 @@ async function view(ex: Executor, r: Row) {
       ...(r.recount_state === "running" || r.recount_state === "partial" ? { ridersRead: Number(r.recount_riders_read) } : {}),
     },
     status: r.status,
-    usedBy: (await uses(ex, r.group_id)).map((u) => ({ promotionId: u.promotion_id, name: u.promotion_name, active: u.active })),
+    usedBy: (await uses(ex, who, r.group_id)).filter((u) => u.his).map((u) => ({ promotionId: u.promotion_id, name: u.promotion_name, active: u.active })),
     version: Number(r.version),
     createdAt: r.created_at.toISOString(),
     updatedAt: r.updated_at.toISOString(),
@@ -93,7 +96,7 @@ export async function listGroups(ex: Executor, who: Principal, q: { country?: st
       AND (${q.includeArchived === true} OR status = 'active')
     ORDER BY ${BUILT_IN_ORDER}, name, group_id`.execute(ex)).rows;
   const items = [];
-  for (const r of rows) if (r.country === null || (await coversCountry(ex, who, r.country.trim()))) items.push(await view(ex, r));
+  for (const r of rows) if (r.country === null || (await coversCountry(ex, who, r.country.trim()))) items.push(await view(ex, who, r));
   return { items };
 }
 
@@ -101,9 +104,10 @@ export async function listGroups(ex: Executor, who: Principal, q: { country?: st
  * v0.18.213 (contract.json#promotions.onePerRider, groupSide; owner 2026-12-11 "nothing is refused"): for each OTHER
  * promotion that holds members of this group while a promotion using it (rider_group_uses active, not ended) wants them,
  * how many it holds. Those riders stay on it and join the group's promotion when it ends or their rides on it are used
- * (promotions/handover.ts). One query; [] when no running or paused promotion uses the group. Counts only, no rider ids.
+ * (promotions/handover.ts). One query; [] when no running or paused promotion uses the group. Counts only, no rider ids;
+ * only promotions of the admin's countries.
  */
-export async function heldByPromotions(ex: Executor, groupId: string): Promise<Array<{ promotionId: string; name: string; riders: number }>> {
+export async function heldByPromotions(ex: Executor, who: Principal, groupId: string): Promise<Array<{ promotionId: string; name: string; riders: number }>> {
   const rows = (await sql<{ promotion_id: string; names: Record<string, string>; riders: string }>`
     SELECT s.promotion_id, p.names, count(DISTINCT m.rider_id) AS riders
     FROM rider_group_members m
@@ -111,7 +115,7 @@ export async function heldByPromotions(ex: Executor, groupId: string): Promise<A
     JOIN promotions gp ON gp.promotion_id = u.promotion_id AND gp.status IN ('running', 'paused')
     JOIN promotion_rider_slots s ON s.rider_id = m.rider_id AND s.country = gp.country AND s.released_at IS NULL AND s.promotion_id <> gp.promotion_id
     JOIN promotions p ON p.promotion_id = s.promotion_id
-    WHERE m.group_id = ${groupId} AND m.state = 'member'
+    WHERE m.group_id = ${groupId} AND m.state = 'member' AND ${inCountriesOf(who, sql`p.country`)}
     GROUP BY s.promotion_id, p.names, p.created_at
     ORDER BY p.created_at, s.promotion_id`.execute(ex)).rows;
   return rows.map((r) => ({ promotionId: r.promotion_id, name: r.names.en || r.names.sv || r.names.fr || r.promotion_id, riders: Number(r.riders) }));
@@ -119,7 +123,7 @@ export async function heldByPromotions(ex: Executor, groupId: string): Promise<A
 
 export async function getGroup(ex: Executor, who: Principal, groupId: string) {
   const row = await readVisible(ex, who, groupId);
-  return { ...(await view(ex, row)), heldByPromotions: await heldByPromotions(ex, groupId) };
+  return { ...(await view(ex, who, row)), heldByPromotions: await heldByPromotions(ex, who, groupId) };
 }
 
 export type CreateBody = { name: string; country: string; rules: unknown; maxRiders?: number | null };
@@ -132,16 +136,17 @@ export async function createGroup(trx: Trx, who: Principal, body: CreateBody, no
     VALUES (${groupId}, ${body.name}, ${body.country}, ${JSON.stringify(rules)}::jsonb, ${body.maxRiders ?? null}, 'requested', ${who.subjectId}, ${now}, ${now})`.execute(trx);
   await audit(trx, { adminId: who.subjectId, action: "rider_group.create", targetType: "rider_group", targetId: groupId, detail: { name: body.name, country: body.country, rules, maxRiders: body.maxRiders ?? null }, at: now });
   await wakeRecount(trx, now);
-  return view(trx, await readRow(trx, groupId));
+  return view(trx, who, await readRow(trx, groupId));
 }
 
 function assertEditable(row: Row) {
   if (row.built_in_key !== null) throw conflict("built_in_group", "A built-in group cannot be changed.");
   if (row.status === "archived") throw conflict("group_archived", "This group is archived.");
 }
-async function assertUnused(ex: Executor, row: Row) {
-  const active = (await uses(ex, row.group_id)).filter((u) => u.active).map((u) => u.promotion_name);
-  if (active.length) throw conflict("group_in_use", `Used by an active promotion: ${active.join(", ")}.`, active);
+async function assertUnused(ex: Executor, who: Principal, row: Row) {
+  const active = (await uses(ex, who, row.group_id)).filter((u) => u.active);
+  const names = active.filter((u) => u.his).map((u) => u.promotion_name);
+  if (active.length) throw conflict("group_in_use", `Used by an active promotion${names.length ? `: ${names.join(", ")}` : ""}.`, names);
 }
 
 export type UpdateBody = { expectedVersion: number; name?: string; rules?: unknown; maxRiders?: number | null };
@@ -152,7 +157,7 @@ export async function updateGroup(trx: Trx, who: Principal, groupId: string, bod
   if (Number(row.version) !== body.expectedVersion) throw new ApiError("version_mismatch", "The group changed; reload it.", { reason: "version_mismatch" });
   const rules = body.rules === undefined ? undefined : checkRules(body.rules);
   const countChanges = rules !== undefined || body.maxRiders !== undefined;
-  if (countChanges) await assertUnused(trx, row);
+  if (countChanges) await assertUnused(trx, who, row);
   await sql`UPDATE rider_groups SET
       name = ${body.name ?? row.name},
       rules = ${JSON.stringify(rules ?? row.rules)}::jsonb,
@@ -162,20 +167,20 @@ export async function updateGroup(trx: Trx, who: Principal, groupId: string, bod
     WHERE group_id = ${groupId}`.execute(trx);
   await audit(trx, { adminId: who.subjectId, action: "rider_group.update", targetType: "rider_group", targetId: groupId, detail: { name: body.name, rules, maxRiders: body.maxRiders }, at: now });
   if (countChanges) await wakeRecount(trx, now);
-  return view(trx, await readRow(trx, groupId));
+  return view(trx, who, await readRow(trx, groupId));
 }
 
 export async function archiveGroup(trx: Trx, who: Principal, groupId: string, expectedVersion: number, now: Date) {
   const row = await readVisible(trx, who, groupId, true);
   assertEditable(row);
   if (Number(row.version) !== expectedVersion) throw new ApiError("version_mismatch", "The group changed; reload it.", { reason: "version_mismatch" });
-  await assertUnused(trx, row);
+  await assertUnused(trx, who, row);
   await sql`DELETE FROM rider_group_members WHERE group_id = ${groupId}`.execute(trx);
   await sql`DELETE FROM rider_group_recount_hits WHERE group_id = ${groupId}`.execute(trx);
   await sql`UPDATE rider_groups SET status = 'archived', archived_at = ${now}, members = 0, waiting = 0, recount_state = 'idle', recount_cursor = NULL,
     version = version + 1, updated_at = ${now} WHERE group_id = ${groupId}`.execute(trx);
   await audit(trx, { adminId: who.subjectId, action: "rider_group.archive", targetType: "rider_group", targetId: groupId, detail: { name: row.name }, at: now });
-  return view(trx, await readRow(trx, groupId));
+  return view(trx, who, await readRow(trx, groupId));
 }
 
 async function wakeRecount(ex: Executor, now: Date) {
@@ -189,7 +194,7 @@ export async function requestRecount(trx: Trx, who: Principal, groupId: string, 
   if (row.recount_state === "idle") await sql`UPDATE rider_groups SET recount_state = 'requested' WHERE group_id = ${groupId}`.execute(trx);
   await audit(trx, { adminId: who.subjectId, action: "rider_group.recount", targetType: "rider_group", targetId: groupId, detail: {}, at: now });
   await wakeRecount(trx, now);
-  return view(trx, await readRow(trx, groupId));
+  return view(trx, who, await readRow(trx, groupId));
 }
 
 /** 5 previews a minute per admin (fix 2); counted before the preview runs, so a failed one counts too. */
