@@ -48177,11 +48177,13 @@ components:
             and POST /rides/{rideId}/cancel of the rider take the optional shownFee (Money, amountMinor 0 or more): the fee
             the rider was shown, cancelPreview.feeNow, or 0 when the app showed that the cancel is free. The server still
             works out the fee itself; shownFee is only the most it may be. Fee of now higher than shownFee, or a fee in another
-            currency: 409 conflict, reason cancel_fee_changed, with the rider''s projection; its cancelPreview.feeNow and
-            kind are always sent and are the fee of now. Nothing is cancelled and nothing is charged; the app shows its cancel
-            question again with that fee and the rider decides. The same or a lower fee, or a cancel that is free: cancelled,
-            with the fee of now, never the one shown. Without shownFee (older apps) the cancel works as before. No tolerance.
-            The driver''s and the admin''s cancel have no shownFee.'
+            currency: 409 conflict, reason cancel_fee_changed, with the rider''s projection. In this refusal only, cancelPreview.feeNow
+            and kind are always sent: the number the charge rule itself worked out for this cancel, not a guess, also on a
+            ride whose projection has no cancelPreview; every other projection keeps its rule (absent when a fact is not kept,
+            never a guess). Nothing is cancelled and nothing is charged; the app shows its cancel question again with that
+            fee and the rider decides. The same or a lower fee, or a cancel that is free: cancelled, with the fee of now,
+            never the one shown. Without shownFee (older apps) the cancel works as before. No tolerance. The driver''s and
+            the admin''s cancel have no shownFee.'
     EndEarlyCommand:
       type: object
       required:
