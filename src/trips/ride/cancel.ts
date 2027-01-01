@@ -269,12 +269,15 @@ export async function lockQueuedTrips(trx: Trx, driverIds: string[]): Promise<vo
 /**
  * Every next trip queued behind this driver's current one goes back to dispatch without him (rule l12,
  * contract.json#lifecycle0_18_50.l12): his car is lost, or he may not drive. Called at the moment of the block, and once
- * more when his current trip ends (money.ts releaseDriver). His current trip is not touched. Returns how many went back.
+ * more when his current trip ends (money.ts releaseDriver). His current trip is not touched. Asked again after each one:
+ * sending one back also releases him, and that can send the next one back, so a row read earlier may already be gone.
  */
-export async function sendQueuedBack(trx: Trx, driverId: string, now: Date): Promise<number> {
-  const queued = await queuedTrips(trx, [driverId]).execute();
-  for (const next of queued) await backToDispatch(trx, next, { command: "release", actor: "system", now, exclude: driverId });
-  return queued.length;
+export async function sendQueuedBack(trx: Trx, driverId: string, now: Date): Promise<void> {
+  for (;;) {
+    const next = await queuedTrips(trx, [driverId]).limit(1).executeTakeFirst();
+    if (!next) return;
+    await backToDispatch(trx, next, { command: "release", actor: "system", now, exclude: driverId });
+  }
 }
 
 /** His car or fleet was blocked while he drives: that trip runs to its end, the queued ones and the open offers go. */
