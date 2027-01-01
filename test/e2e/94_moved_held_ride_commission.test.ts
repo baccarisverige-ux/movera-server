@@ -341,25 +341,49 @@ describe("a promotion on a moved ride", () => {
     const made = await ok(owner.post("/admin/promotions", { country: "SE", currency: "SEK", timeZone: "Europe/Stockholm", names: { sv: "Test", en: "Test", fr: "Test" }, texts: { sv: "50 %", en: "50 %", fr: "50 %" }, audience: "everyone", percentOff: 50, capMinor: 9000, ridesPerRider: 100, budgetMinor: 1_000_000, startsLocal: "2026-10-01T00:00", endsLocal: "2026-12-31T00:00", cardId: PLACEHOLDER_CARD_ID }));
     await ok(owner.post(`/admin/promotions/${made.promotionId}/start`, { expectedVersion: made.version }));
   });
-  for (const method of ["cash", "card"] as const) it(`N11 ${method}: Movera's discount stays within Movera's real part, the same as on a ride that was not moved`, async () => {
-    const run = async (moved: boolean) => {
-      const id = await held({ method });
-      await bonus(id, 15);
-      expect((await stored(id)).discount, "setup: a discount").toBeLessThan(0);
-      if (moved) {
-        await move(id, 300, { method });
-        await keep(id, true);
-      }
-      await ride(id);
-      const before = [...F.paid.values()].reduce((a, b) => a + b, 0);
-      const done = await end(id);
-      await cardSweep(sim.db, sim.clock.now);
-      return { ...done, credit: Number((await row(id)).movera_credit_minor), captured: [...F.paid.values()].reduce((a, b) => a + b, 0) - before };
-    };
-    const control = await run(false);
-    expect(control.discount, "setup: the limit is reached").toBe(-control.sum);
-    expect(control).toMatchObject(method === "cash" ? { credit: control.sum, captured: 0 } : { credit: 0, captured: control.price - control.sum });
-    await sim.advance(3600);
-    expect(await run(true)).toEqual(control);
+  const run = async (method: "cash" | "card", how: "not moved" | "moved" | "stored wrong") => {
+    const id = await held({ method });
+    await bonus(id, 15);
+    expect((await stored(id)).discount, "setup: a discount").toBeLessThan(0);
+    if (how === "moved") {
+      await move(id, 300, { method });
+      await keep(id, true);
+    }
+    // As a ride that was moved before the repair has it: without his pickup pay and bonus.
+    if (how === "stored wrong") await sim.db.updateTable("trips").set((eb) => ({ commission_minor: eb("commission_minor", "+", String(1500 + 810)) })).where("trip_id", "=", id).execute();
+    await ride(id);
+    const boarded = await stored(id);
+    const before = [...F.paid.values()].reduce((a, b) => a + b, 0);
+    const done = await end(id);
+    await cardSweep(sim.db, sim.clock.now);
+    return { boarded, ...done, credit: Number((await row(id)).movera_credit_minor), captured: [...F.paid.values()].reduce((a, b) => a + b, 0) - before };
+  };
+  for (const method of ["cash", "card"] as const) {
+    it(`N11 ${method}: Movera's discount stays within Movera's real part, the same as on a ride that was not moved`, async () => {
+      const control = await run(method, "not moved");
+      expect(control.discount, "setup: the limit is reached").toBe(-control.sum);
+      // N13: a ride that was not moved, to the smallest unit as before.
+      expect(control).toMatchObject({ price: 11000, driver: 8019, pickup: 810, bonus: 1500, movera: 671, ledger: 671, discount: -671, ...(method === "cash" ? { credit: 671, captured: 0 } : { credit: 0, captured: 10329 }) });
+      expect(control.boarded).toMatchObject({ movera: 671, discount: -671 });
+      await sim.advance(3600);
+      expect(await run(method, "moved")).toEqual(control);
+    });
+
+    it(`N12 ${method}: a ride stored wrong before: right from the moment she boards, the same as on a ride that was not moved`, async () => {
+      const control = await run(method, "not moved");
+      await sim.advance(3600);
+      expect(await run(method, "stored wrong")).toEqual(control);
+    });
+  }
+
+  it("N14 a ride without a promotion stored wrong before: the stored part is right from boarding on, nothing else moves", async () => {
+    await sql`UPDATE config_live SET document = document || '{"promotions": {"enabled": false}}'::jsonb WHERE doc = 'country_rules'`.execute(sim.db);
+    forgetLiveDocuments();
+    const id = await held();
+    const before = await money(id);
+    await sim.db.updateTable("trips").set({ commission_minor: before.movera + before.pickup }).where("trip_id", "=", id).execute();
+    await ride(id);
+    expect(await money(id, "boarded")).toEqual(before);
+    expect(await end(id)).toMatchObject({ ...before, ledger: before.movera });
   });
 });
