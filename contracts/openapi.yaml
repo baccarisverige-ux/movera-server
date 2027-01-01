@@ -1,11 +1,11 @@
-# Movera API v0.18.354 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.359 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.354
+  version: 0.18.359
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.354 in this folder; this file must agree with them.
+    v0.18.359 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.354
+  version: 0.18.359
   source: contract.json
 paths:
   /auth/otp/request:
@@ -17580,7 +17580,10 @@ paths:
         only; a part that lowered what was owed never becomes the rider''s to choose. Example: before, ONE row: 80, destination
         card, cardRefund { amount 50 }. After the failure, TWO rows: 30, destination card, cardRefund not_charged; and a new
         row: 50, destination null, choices, cardRefund failed. A failed row has no cardRefund.amount. One credit note. Push
-        and bell row: cardRefundFailedPush. v0.18.247: the admin''s list and its button (cardPayments.cardRefundFailedAdmin).'
+        and bell row: cardRefundFailedPush. v0.18.247: the admin''s list and its button (cardPayments.cardRefundFailedAdmin).
+        v0.18.356: a late success after a final failure, or a late failure after a success, is believed only after Stripe''s
+        present state is read: until then nothing changes, her choice stays hers, and no alert is raised; when Stripe does
+        not answer, the server asks again later.'
       tags:
       - Rider · Payments
       x-actor:
@@ -22108,18 +22111,21 @@ paths:
         -> failed; payment_intent.canceled -> canceled; charge.refunded -> refunded. Unknown events and PaymentIntents: 200,
         nothing changes. Lock order: the rider row first, then the payment, then the fee (also in pay and refund). When a
         fee stops being owed (Mark as paid, waive, paid with a ride), its open PaymentIntents become canceled and lose their
-        clientSecret; money that still arrives for one is paidTwice. Server environment variables only, names: STRIPE_SECRET_KEY,
-        STRIPE_PUBLISHABLE_KEY, STRIPE_WEBHOOK_SECRET. Values are never in code, the contract, a config document or a log.
-        One Stripe mode at a time, read from the key prefixes (live mode, owner 2026-11-21 "Yes, build live mode now (Recommended)"):
-        test mode = secret ''sk_test_…'' + publishable ''pk_test_…''; live mode = secret ''sk_live_…'' + publishable ''pk_live_…'';
-        the webhook secret (''whsec_…'') is the signing secret of the Stripe webhook endpoint made in that same mode. MOVERA_ENV
-        production takes live keys only; staging and development take test keys only. Stripe is off (the Stripe routes answer
-        503 unavailable, reason payments_unavailable, and nothing is charged) with no key (reason no_keys), with only one
-        or two of the three (keys_incomplete), with a mix of test and live keys such as a test secret with a live publishable
-        key (mixed_keys), with a webhook secret that does not start with ''whsec_'' (bad_webhook_secret), with test keys in
-        production (test_keys_in_production) or with live keys on staging or development (live_keys_outside_production); any
-        other key kind (a restricted key ''rk_…'') counts as a mix. Only no_keys is the normal off; every other reason is
-        a setup mistake and is shown to the admin (stripeFees.status). The apps never assume a mode: they get only publishableKey
+        clientSecret; money that still arrives for one is paidTwice. v0.18.356: messages can come late and in the wrong order:
+        a charge.refunded for a payment of which a refund failed before, a failed word about a refund that arrived, and a
+        payment_intent.payment_failed for a payment being processed are believed only after Stripe''s present state is read;
+        when Stripe does not answer, nothing changes and the server asks again later. Server environment variables only, names:
+        STRIPE_SECRET_KEY, STRIPE_PUBLISHABLE_KEY, STRIPE_WEBHOOK_SECRET. Values are never in code, the contract, a config
+        document or a log. One Stripe mode at a time, read from the key prefixes (live mode, owner 2026-11-21 "Yes, build
+        live mode now (Recommended)"): test mode = secret ''sk_test_…'' + publishable ''pk_test_…''; live mode = secret ''sk_live_…''
+        + publishable ''pk_live_…''; the webhook secret (''whsec_…'') is the signing secret of the Stripe webhook endpoint
+        made in that same mode. MOVERA_ENV production takes live keys only; staging and development take test keys only. Stripe
+        is off (the Stripe routes answer 503 unavailable, reason payments_unavailable, and nothing is charged) with no key
+        (reason no_keys), with only one or two of the three (keys_incomplete), with a mix of test and live keys such as a
+        test secret with a live publishable key (mixed_keys), with a webhook secret that does not start with ''whsec_'' (bad_webhook_secret),
+        with test keys in production (test_keys_in_production) or with live keys on staging or development (live_keys_outside_production);
+        any other key kind (a restricted key ''rk_…'') counts as a mix. Only no_keys is the normal off; every other reason
+        is a setup mistake and is shown to the admin (stripeFees.status). The apps never assume a mode: they get only publishableKey
         with a payment (StripeFeePayment, StripeDriverPayment) and pass it to the Stripe SDK as is.'
       tags:
       - System
@@ -52569,9 +52575,14 @@ components:
         pair answers the pair that exists). A blocked pair is never offered: no Exclusive, no Radar, no airport-queue offer,
         no admin money offer, no on-trip next trip, and the booked ride is not listed to that driver in Scheduled rides nor
         claimable by him. The search goes on with the other drivers exactly as if that driver were not there; with nobody
-        else it goes on as ''no driver'' (no special step, no message). The other side is never told (owner ''Never told''):
-        no event, push, notice, field or count shows a block to the rider or driver who was blocked; the trip, offer and profile
-        projections are unchanged. Only admins see pairs.'
+        else it goes on as ''no driver'' (no special step, no message). v0.18.357: an offer that is already open when the
+        pair is made: the driver''s open offers of this rider''s rides that an automatic way sent (Offer.source system) are
+        taken back in the same transaction like any offer taken back (offer_withdrawn, status withdrawn; never a missed offer)
+        and the search goes on with the others; the accept reads the pair again and answers 409 conflict, reason offer_withdrawn.
+        Decided exceptions: an offer staff sent by hand Assign or to chosen drivers by Radar is neither closed nor refused
+        (owner 2026-11-06 ''Leave as now''), and a booked ride he already holds stays his (owner 2026-12-29). The other side
+        is never told (owner ''Never told''): no event, push, notice, field or count shows a block to the rider or driver
+        who was blocked; the trip, offer and profile projections are unchanged. Only admins see pairs.'
       required:
       - pairId
       - riderId
