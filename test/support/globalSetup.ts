@@ -41,9 +41,6 @@ export default async function setup(): Promise<() => Promise<void>> {
     // template turns it OFF, so the money tests that are not about it keep their single-admin flows; the tests of the
     // second approver (test/admin/second_approval.test.ts) delete this row (= the production default) or set it.
     await pool.query(`INSERT INTO admin_approval_settings (id, on_switch, max_minor, updated_at, updated_by) VALUES (1, false, '{"SEK":200000,"EUR":18000}', now(), 'test-template') ON CONFLICT (id) DO NOTHING`);
-    // Counted once, as a running database is: on tables that were never counted the planner guesses ten pages each, and a
-    // long question is then sometimes compiled at run time for seconds (the payout run's tests stood still by chance).
-    await pool.query("ANALYZE");
   } finally {
     await pool.end();
   }
