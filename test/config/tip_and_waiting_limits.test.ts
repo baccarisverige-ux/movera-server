@@ -230,6 +230,30 @@ describe.each(ZONES)("the waiting rules in $currency", ({ zoneId, country, curre
     refused(await owner.post("/admin/config/driver_app_config/restore", { zoneId, version: liveVersion - 1, expectedVersion: liveVersion }), "waiting.farPickup.perMin: must be 0 to 1000");
   });
 
+  it("a price of a rule that is on is in the document's currency, else refused, also a code nobody knows; one that is live does not stop the other settings and can be repaired", async () => {
+    const other = currency === "EUR" ? "SEK" : "EUR";
+    for (const scope of scopes) {
+      const original = await live("driver_app_config", scope);
+      const before = await read("driver_app_config", scope);
+      for (const id of RULES)
+        for (const field of ["perMin", "noShowFee"])
+          for (const code of [other, "XXX"]) refused(await save("driver_app_config", scope, set(id, { [field]: { ...money(1), currency: code } })), `waiting.${id}.${field}: must be in ${currency}`);
+      expect(await read("driver_app_config", scope)).toEqual(before);
+      for (const code of [other, "XXX"]) {
+        // Live from before this check, above the limit too.
+        const wrong = set("rideTypes.airport", { noShowFee: { ...money(2000), currency: code } });
+        await store("config_live", "driver_app_config", scope, wrong);
+        await store("config_drafts", "driver_app_config", scope, wrong);
+        await mustPublish("driver_app_config", scope, set("farPickup", { freeWaitMin: 7 }));
+        // The same number in yet another currency is a change.
+        refused(await save("driver_app_config", scope, set("rideTypes.airport", { noShowFee: { ...money(2000), currency: code === "XXX" ? other : "XXX" } })), "waiting.rideTypes.airport.noShowFee: must be in");
+        refused(await save("driver_app_config", scope, set("rideTypes.airport", { noShowFee: money(2000) })), "waiting.rideTypes.airport.noShowFee: must be 0 to 1000");
+        await mustPublish("driver_app_config", scope, set("rideTypes.airport", { noShowFee: money(20) }));
+      }
+      await mustPublish("driver_app_config", scope, (document) => void (document["waiting"] = structuredClone(original["waiting"])));
+    }
+  });
+
   it("what is live above the limits stays and is still used; a change above is refused; the server's own rewrites pass", async () => {
     const scope = { zoneId };
     const high = set("farPickup", { freeWaitMin: 90, noShowAfterMin: 80, noShowFee: money(2000) });
