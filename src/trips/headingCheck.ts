@@ -111,10 +111,15 @@ export function headingView(trip: Pick<TripRow, "status" | "heading_check"> & { 
 }
 
 type Place = { lat: number; lng: number };
+/** `atPickup`: the position it was measured from counts as at the pickup. */
+type Leg = { distanceMeters: number; durationSeconds: number; atPickup?: boolean };
+export const atPickupFrom = (fix: Place, trip: Pick<TripRow, "pickup">): boolean => haversineKm(fix, trip.pickup as Place) * 1000 <= AT_PICKUP_METERS;
 
 /**
  * The check of one ETA tick (inside the tick's transaction, trip locked). Returns true when the trip was taken back
  * from the driver. `leg` is the route just computed (null without a fresh position).
+ * `lastKnown`: a started booked ride whose driver is silent, the road from his latest known position. It is for the
+ * take-back only (silentTick): the trip's answer, its clock and the notices stay as they are without a position.
  *
  * v0.18.35 (owner Q-A + job 4, contract.json#bookedTakeBack): a LIVE trip is never taken back (reassign is ignored).
  * Not heading for notHeadingMinutes in a row = the driver's "not driving to the rider" notice every noticeEveryMin
@@ -124,7 +129,7 @@ type Place = { lat: number; lng: number };
 export async function headingTick(
   trx: Trx,
   trip: TripRow,
-  input: { fix: Place | null; leg: { distanceMeters: number; durationSeconds: number } | null; now: Date },
+  input: { fix: Place | null; leg: Leg | null; now: Date; lastKnown?: Leg | null },
   takeBackBooked: (trx: Trx, trip: TripRow, now: Date, driveSeconds: number) => Promise<boolean>,
 ): Promise<boolean> {
   if (!trip.driver_id || !TO_PICKUP.has(trip.status) || (trip.kind !== "live" && trip.kind !== "scheduled")) return false;
@@ -133,7 +138,7 @@ export async function headingTick(
     if (trip.heading_check !== null) await trx.updateTable("trips").set({ heading_check: null }).where("trip_id", "=", trip.trip_id).execute();
     return false;
   }
-  const atPickup = input.fix ? haversineKm(input.fix, trip.pickup as Place) * 1000 <= AT_PICKUP_METERS : false;
+  const atPickup = input.fix ? atPickupFrom(input.fix, trip) : false;
   // contract.json#ownTurns.headingCheck (design point 15; the owner 2026-12-26 "Measure along the line he has"): on a
   // leg on our line the metres left are measured along OUR kept line, with Google's speed as before; a leg on Google's
   // line (also after our line fell back) exactly as before.
@@ -142,7 +147,7 @@ export async function headingTick(
   const speedMps = input.leg && input.leg.durationSeconds > 0 ? input.leg.distanceMeters / input.leg.durationSeconds : null;
   const previous = trip.heading_check as HeadingState | null;
   let state = nextHeading(previous, { now: input.now, settings, meters, speedMps, atPickup, ...(own !== null ? { along: "own" as const } : {}) });
-  if (state === null) return false;
+  if (state === null) return silentTick(trx, trip, settings, input, takeBackBooked);
   // The notice clock stays while he keeps not heading; heading again starts it over.
   if (state !== previous && !state.heading && previous && !previous.heading && previous.noticeAt) state = { ...state, noticeAt: previous.noticeAt };
   const notHeading = isFreeCancel(state, settings, input.now);
@@ -151,8 +156,38 @@ export async function headingTick(
     await noticeNotHeading(trx, trip.driver_id, trip.trip_id, input.now);
   }
   if (state !== previous) await trx.updateTable("trips").set({ heading_check: JSON.stringify(state) }).where("trip_id", "=", trip.trip_id).execute();
-  if (notHeading && trip.kind === "scheduled" && input.leg) return takeBackBooked(trx, { ...trip, heading_check: state }, input.now, input.leg.durationSeconds);
-  return false;
+  if (notHeading && trip.kind === "scheduled" && input.leg && (await takeBackBooked(trx, { ...trip, heading_check: state }, input.now, input.leg.durationSeconds))) return true;
+  return silentTick(trx, { ...trip, heading_check: state }, settings, input, takeBackBooked);
+}
+
+/**
+ * contract.json#bookedTakeBack.whenChecked: the take-back of a booked ride its driver started, while his phone is silent.
+ * "Not heading" is then read from his latest known position, in a reading of its own (trips.reservation.silentCheck) that
+ * goes on from the trip's answer and ends with his next fresh position. The rider's fee, the apps and the notices never
+ * read it. Returns true when the ride was taken back.
+ */
+async function silentTick(
+  trx: Trx,
+  trip: TripRow,
+  settings: HeadingSettings,
+  input: { leg: Leg | null; now: Date; lastKnown?: Leg | null },
+  takeBackBooked: (trx: Trx, trip: TripRow, now: Date, driveSeconds: number) => Promise<boolean>,
+): Promise<boolean> {
+  const reservation = trip.reservation as (Record<string, unknown> & { silentCheck?: HeadingState }) | null;
+  if (trip.kind !== "scheduled" || trip.status !== "driver_to_pickup" || reservation === null) return false;
+  const { silentCheck: before, ...rest } = reservation;
+  const save = (value: Record<string, unknown>) => trx.updateTable("trips").set({ reservation: JSON.stringify(value) }).where("trip_id", "=", trip.trip_id).execute();
+  if (input.leg && before) await save(rest);
+  const last = input.leg ? null : (input.lastKnown ?? null);
+  if (last === null) return false;
+  const main = trip.heading_check as HeadingState | null;
+  const meters = last.distanceMeters;
+  const speedMps = last.durationSeconds > 0 ? meters / last.durationSeconds : null;
+  const now = { now: input.now, settings, meters, speedMps, atPickup: last.atPickup === true };
+  // The first look sets the start line; minutes of not heading that already ran go on.
+  const state = before ? nextHeading(before, now)! : main && !main.heading && !now.atPickup ? { heading: false, checkedAt: input.now.toISOString(), notHeadingSince: main.notHeadingSince ?? input.now.toISOString(), meters, ...(speedMps !== null ? { speedMps } : {}) } : nextHeading(null, now)!;
+  await save({ ...rest, silentCheck: state });
+  return isFreeCancel(state, settings, input.now) ? takeBackBooked(trx, trip, input.now, last.durationSeconds) : false;
 }
 
 /** v0.18.66 §87: the one notice-language rule (his language, else the trip country's, TN fr, else en). */

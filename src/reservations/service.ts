@@ -56,6 +56,7 @@ import { checkPriceChange } from "../quotes/priceChangeAsk.js";
 import { heardAgainAt, outageGraceMinutes } from "../drivers/presence.js";
 import { preferredMatcher } from "../areas/service.js";
 import { taximeterLineAtAccept } from "../finance/taximeter.js";
+import type { HeadingState } from "../trips/headingCheck.js";
 export { TIMER, RESERVATION_TIMER_KINDS };
 
 /** What the trip keeps (trips.reservation). */
@@ -80,6 +81,8 @@ export type ReservationState = {
   atRisk?: boolean;
   /** Checker M5: a held ride not started at its pickup time (admin alert). */
   notStarted?: boolean;
+  /** The take-back's own reading while the driver of a started ride is silent (trips/headingCheck.ts silentTick). */
+  silentCheck?: HeadingState;
   /** v0.18.19: the drivers the rider was already told about ("driver found" once per driver). */
   toldDrivers?: string[];
   /** Checker H1: held for later (not the driver's current trip until he starts it). */
@@ -101,7 +104,7 @@ export type ReservationState = {
  * ride loses its driver they are cleared, so the next driver gets his own "start now" and late-risk notices.
  */
 export function withoutDriverState(state: ReservationState): ReservationState {
-  const { leaveAt: _leaveAt, driveSeconds: _drive, leaveNotified: _notified, atRisk: _risk, notStarted: _notStarted, ...rest } = state;
+  const { leaveAt: _leaveAt, driveSeconds: _drive, leaveNotified: _notified, atRisk: _risk, notStarted: _notStarted, silentCheck: _silent, ...rest } = state;
   return rest;
 }
 
