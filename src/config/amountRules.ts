@@ -63,33 +63,37 @@ function waitingRulesOn(document: unknown): Map<string, Record<string, unknown>>
   const all: [string, unknown][] = [["farPickup", waiting["farPickup"]], ...(["scheduled", "airport", "event"] as const).map((id): [string, unknown] => [`rideTypes.${id}`, types[id]])];
   return new Map(all.filter((entry): entry is [string, Record<string, unknown>] => isObject(entry[1]) && entry[1]["on"] !== false));
 }
-const valueOf = (rule: Record<string, unknown> | undefined, field: WaitingField): number | null => {
-  const value = rule?.[field];
-  return typeof value === "number" ? value : isMoney(value) ? major(value) : null;
-};
+/** The same number, and for money the same currency too. */
+const sameValue = (a: unknown, b: unknown): boolean => (isMoney(a) && isMoney(b) ? a.amountMinor === b.amountMinor && a.currency === b.currency : a === b);
 
 /**
  * The problems of the extra waiting rules (DriverAppConfig.waiting: far pickup, booked, airport, event). A rule that is
- * off is not checked, as on the page; a value it held while off is not live, so turning it on checks it.
+ * off is not checked, as on the page; a value it held while off is not live, so turning it on checks it. Money is in the
+ * document's own currency; a ride does not use another one (trips/waitingRules.ts), so a live one stops no other change.
  */
 export function waitingRuleProblems(document: unknown, live: unknown): string[] {
   const problems: string[] = [];
   const published = waitingRulesOn(live);
+  const currency = isObject(document) ? document["currency"] : undefined;
   for (const [id, rule] of waitingRulesOn(document)) {
     const before = published.get(id);
-    const same = (field: WaitingField) => before !== undefined && valueOf(before, field) === valueOf(rule, field);
+    const same = (field: WaitingField) => before !== undefined && sameValue(before[field], rule[field]);
     for (const [field, [min, max]] of Object.entries(WAITING_RANGES) as [WaitingField, readonly [number, number]][]) {
-      const value = valueOf(rule, field);
-      if (value === null || (value >= min && value <= max) || same(field)) continue;
-      const money = rule[field];
-      problems.push(`waiting.${id}.${field}: must be ${min} to ${max} ${isMoney(money) ? money.currency : "minutes"}`);
+      const given = rule[field];
+      if (same(field)) continue;
+      if (isMoney(given) && given.currency !== currency) {
+        problems.push(`waiting.${id}.${field}: must be in ${String(currency)}`);
+        continue;
+      }
+      const value = isMoney(given) ? major(given) : given;
+      if (typeof value === "number" && (value < min || value > max)) problems.push(`waiting.${id}.${field}: must be ${min} to ${max} ${isMoney(given) ? given.currency : "minutes"}`);
     }
     const km = id === "farPickup" ? rule["km"] : undefined;
     if (typeof km === "number" && (km < FAR_PICKUP_KM[0] || km > FAR_PICKUP_KM[1]) && before?.["km"] !== km) problems.push(`waiting.farPickup.km: must be ${FAR_PICKUP_KM[0]} to ${FAR_PICKUP_KM[1]} km`);
     // Not for a booked ride: its free wait is the reservation policy's own number (the page sends it, and does not compare
     // it); the later of the two counts at pickup (trips/waitingRules.ts effectiveWaiting).
-    const [free, noShow] = [valueOf(rule, "freeWaitMin"), valueOf(rule, "noShowAfterMin")];
-    if (id !== "rideTypes.scheduled" && free !== null && noShow !== null && noShow < free && !(same("freeWaitMin") && same("noShowAfterMin"))) problems.push(`waiting.${id}.noShowAfterMin: must not be before the free wait ends`);
+    const [free, noShow] = [rule["freeWaitMin"], rule["noShowAfterMin"]];
+    if (id !== "rideTypes.scheduled" && typeof free === "number" && typeof noShow === "number" && noShow < free && !(same("freeWaitMin") && same("noShowAfterMin"))) problems.push(`waiting.${id}.noShowAfterMin: must not be before the free wait ends`);
   }
   return problems;
 }
