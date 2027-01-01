@@ -853,7 +853,7 @@ export async function tripOffers(ex: Executor, trip: TripRow, input: { cursor?: 
   if (input.cursor) q = q.where("offer_id", "<", input.cursor);
   const rows = await q.orderBy("offer_id", "desc").limit(input.limit + 1).execute();
   const page = rows.slice(0, input.limit);
-  return { items: page.map((o) => ({ ...offerView(o, trip), driverId: o.driver_id })), nextCursor: rows.length > input.limit ? page[page.length - 1]!.offer_id : null };
+  return { items: page.map((o) => ({ ...offerView(o, trip, "admin"), driverId: o.driver_id })), nextCursor: rows.length > input.limit ? page[page.length - 1]!.offer_id : null };
 }
 
 /** Drivers near the pickup for an assign or a radar group (contract §3.1): radius (5 / 7 / 10 km presets), the zone, or the zone and around it. */
