@@ -1,6 +1,7 @@
 import { contract } from "../contract/contract.js";
 import type { TripRow } from "../db/tripLog.js";
 import type { HeadingState } from "./headingCheck.js";
+import { ruleIn } from "../rules/cancelFees.js";
 import { BOOKED_GRACE_MS, riderCancelFeeAt, type CancelFeeFacts, type RiderFee } from "./ride/cancelFeeAt.js";
 import type { BookingRules } from "./ride/settings.js";
 import { DEFAULT_CANCEL_AFTER_ARRIVED_IS_NO_SHOW, type Money, type Waiting } from "./ride/shared.js";
@@ -23,7 +24,8 @@ const LIVE_WITH_DRIVER = new Set(["accepted", "driver_to_pickup", "arrived"]);
 /** The facts riderCancelFee reads from the database, from the trip row only (null when one is not kept). */
 function factsOf(row: TripRow): CancelFeeFacts | null {
   const kept = row.booking_rules as Partial<BookingRules> | null;
-  if (kept === null || typeof kept !== "object" || !kept.cancelRule) return null;
+  const rule = kept !== null && typeof kept === "object" ? ruleIn(kept.cancelRule, row.currency) : null;
+  if (kept === null || rule === null) return null;
   const noShowOn = kept.cancelAfterArrivedIsNoShow ?? DEFAULT_CANCEL_AFTER_ARRIVED_IS_NO_SHOW;
   const waiting = row.waiting as Waiting | null;
   const noShowFee = waiting?.noShowFee ?? kept.waiting?.noShowFee;
@@ -33,7 +35,7 @@ function factsOf(row: TripRow): CancelFeeFacts | null {
   // (the tick clears the state when the zone turns the check off).
   const state = row.heading_check as HeadingState | null;
   const headingFree = (at: Date) => state !== null && !state.heading && !!state.freeAfter && at.getTime() >= Date.parse(state.freeAfter);
-  return { rule: kept.cancelRule, cancelAfterArrivedIsNoShow: noShowOn, noShowFeeMinor: noShowFee?.amountMinor ?? 0, headingFree };
+  return { rule, cancelAfterArrivedIsNoShow: noShowOn, noShowFeeMinor: noShowFee?.amountMinor ?? 0, headingFree };
 }
 
 const same = (a: RiderFee | null, b: RiderFee | null) => (a?.fee.amountMinor ?? 0) === (b?.fee.amountMinor ?? 0) && (a?.kind ?? "cancel") === (b?.kind ?? "cancel");

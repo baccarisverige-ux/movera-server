@@ -36,7 +36,7 @@ import { registerApprovalHandler } from "../admin/approvals.js";
 import { audit } from "../admin/audit.js";
 import { contract } from "../contract/contract.js";
 import { cleaningFeeProblem, highPriceProblems, otherCurrencyProblems, pricingProblems, sameCleaningFee } from "./pricingRules.js";
-import { amountListProblems, waitingRuleProblems } from "./amountRules.js";
+import { amountListProblems, foreignAmountProblems, waitingRuleProblems } from "./amountRules.js";
 import { cleaningClaimsProblem } from "../cleaning/settings.js";
 import { KEPT_KEYS, checkRemoveKeys, withKeptKeys } from "./keptKeys.js";
 import { refuseLongRide, refusePercentWithoutMax } from "./longRideNotBuilt.js";
@@ -310,10 +310,15 @@ async function checkAdminPrices(ex: Executor, doc: ConfigDoc, zoneId: string, do
 
 /**
  * TEN OF TEN, point 5: the same rule for the tip buttons and raise steps (country rules, and the rider document the tip
- * is charged from) and for the extra waiting rules (driver document). The server's own rewrites never pass here.
+ * is charged from) and for the extra waiting rules (driver document). Every amount of the three documents is in the
+ * document's currency (J-2c); one that is already live may stay only where a ride ignores it (amountRules.ts). The
+ * server's own rewrites never pass here.
  */
-async function checkAmountLimits(ex: Executor, doc: ConfigDoc, zoneId: string, document: unknown): Promise<void> {
-  const check = (live: readonly unknown[]): string[] => (doc === "driver_app_config" ? waitingRuleProblems(document, live[0] ?? null) : amountListProblems(document, live));
+async function checkAppSettings(ex: Executor, doc: ConfigDoc, zoneId: string, document: unknown): Promise<void> {
+  const check = (live: readonly unknown[]): string[] => [
+    ...foreignAmountProblems(document, live),
+    ...(doc === "driver_app_config" ? waitingRuleProblems(document, live[0] ?? null) : amountListProblems(document, live)),
+  ];
   if (!["country_rules", "rider_app_config", "driver_app_config"].includes(doc) || check([]).length === 0) return;
   // The rider document takes its amounts from the country rules, so what is live in either is live.
   const docs: ConfigDoc[] = doc === "driver_app_config" ? [doc] : ["country_rules", "rider_app_config"];
@@ -435,7 +440,7 @@ export async function putDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: string
   let document = rules === null ? input.document : withCountryRules(input.doc, input.document as Doc, rules);
   // v0.18.6 (G4-E4, configDocs.mustMatch): a rider document carries its zone's raise limit from the dispatch document.
   if (input.doc === "rider_app_config" && isObject(document)) document = withRaiseLimit(document, await raiseMaxFactor(trx, input.zoneId));
-  await checkAmountLimits(trx, input.doc, input.zoneId, document); // as stored: with the country rules' own amounts
+  await checkAppSettings(trx, input.doc, input.zoneId, document); // as stored: with the country rules' own amounts
   const version = current.version + 1;
   const values = { doc: input.doc, zone_id: input.zoneId, version, document: JSON.stringify(document), updated_at: now, updated_by: input.adminId };
   await trx.insertInto("config_drafts").values(values).onConflict((c) => c.columns(["doc", "zone_id"]).doUpdateSet(values)).execute();
@@ -497,7 +502,7 @@ export async function publishDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: st
   refuseAwayPush(input.doc, document); // The build of chat.awayPush takes this out.
   refuseCleaningCharge(input.doc, document); // The release of the cleaning fee's payout part takes this out.
   await checkAdminPrices(trx, input.doc, input.zoneId, document);
-  await checkAmountLimits(trx, input.doc, input.zoneId, document);
+  await checkAppSettings(trx, input.doc, input.zoneId, document);
   // v0.18.226 P1 step 8 (contract.json#cardPayments.cardNeedsTwoFactor, Fable A1-A4): card ON publishes (and restores) only while two-step sign-in is required for every admin.
   if ((input.doc === "rider_app_config" || input.doc === "driver_app_config") && cardOnIn(document) && !(await totpRequiredLocked(trx))) throw badRequest(CARD_NEEDS_TWO_FACTOR, "card_needs_two_factor");
   const json = JSON.stringify(document);
