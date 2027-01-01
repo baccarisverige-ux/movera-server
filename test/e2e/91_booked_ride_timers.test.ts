@@ -439,6 +439,7 @@ describe("a started booked ride loses its driver late", () => {
     expect((await owner.get(`/admin/trips/${tripId}`)).body).toMatchObject({ status: "expired", reservation: { noDriverFound: true } });
   });
 
+  // Its own time limit: it walks 420 minutes one by one, which takes GitHub 18 to 20 s (the general limit is 20 s).
   it("the zone ends a ride after 240 min: dropped at 20 min, searched until then", async () => {
     const zone = (min: number) => sim.publish(owner, "driver_app_config", "Z001", (doc) => ({ ...doc, reservations: { ...((doc.reservations as Json | undefined) ?? {}), noDriverStopAfterMin: min } }));
     await zone(240);
@@ -457,7 +458,7 @@ describe("a started booked ride loses its driver late", () => {
       await zone(15);
       STOP_AFTER = 15;
     }
-  });
+  }, 60_000);
 
   it("past its end time with a driver: the time cannot be changed, nothing is ended; taken off by staff it is over", async () => {
     const at = minutes(180);
