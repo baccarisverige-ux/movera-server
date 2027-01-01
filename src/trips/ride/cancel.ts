@@ -1,4 +1,4 @@
-import { afterBackToRequested, afterStartedTakeBack, lateStartedBooked } from "../../reservations/service.js";
+import { afterBackToRequested, afterStartedTakeBack, bookedEndPassed, closeChangeAsk, lateStartedBooked, planRiderTimers } from "../../reservations/service.js";
 import { BOOKED_LATE_REASON } from "../../reservations/takeBack.js";
 import { commissionOf } from "../../rules/commission.js";
 import { askUnexpectedEnd } from "../../safety/rideCheckServer.js";
@@ -203,6 +203,7 @@ export async function driverCancel(trx: Trx, driverId: string, tripId: string, b
  */
 export async function backToDispatch(trx: Trx, trip: TripRow, input: { command: "cancel" | "reassign" | "release"; actor: "driver" | "admin" | "system"; now: Date; exclude?: string }): Promise<TripRow> {
   const now = input.now;
+  trip = await closeChangeAsk(trx, trip);
   const quote = trip.quote_id ? await trx.selectFrom("quotes").select("driver_earnings_minor").where("quote_id", "=", trip.quote_id).executeTakeFirst() : undefined;
   const booked = Number(trip.booked_fare_minor);
   // The rider's raises are whole the driver's (contract.json#dispatch.raisePrice), also the next one's: left out of the share.
@@ -252,7 +253,9 @@ export async function backToDispatch(trx: Trx, trip: TripRow, input: { command: 
   });
   await stopSearch(trx, back, now);
   await releaseDriver(trx, trip.driver_id, now);
-  if (back.status === "searching") await startSearch(trx, back, now);
+  // P17: a booked ride that loses its driver after its end time is not searched again; its own timer ends it now.
+  if (back.status === "searching" && !(await bookedEndPassed(trx, back, now))) await startSearch(trx, back, now);
+  if (back.status === "searching" && back.kind === "scheduled") await planRiderTimers(trx, back.trip_id, now);
   // v0.18.17 (contract.json#bookLater.driver.release): a booked ride back on the list; after its dispatch time, searched now.
   if (back.status === "requested") return afterBackToRequested(trx, back, now);
   return back;
