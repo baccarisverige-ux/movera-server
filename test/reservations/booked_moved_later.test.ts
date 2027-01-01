@@ -48,6 +48,7 @@ async function book(at: string): Promise<Json> {
 }
 const row = (tripId: string) => sim.db.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
 const timers = async (tripId: string) => (await sim.db.selectFrom("timers").select(["kind", "ref_id"]).where("ref_id", "like", `${tripId}%`).execute()).map((t) => `${t.kind}${t.ref_id.slice(tripId.length)}`).sort();
+const dueAt = async (tripId: string) => Object.fromEntries((await sim.db.selectFrom("timers").select(["kind", "due_at"]).where("ref_id", "like", `${tripId}%`).execute()).map((t) => [t.kind, t.due_at.toISOString()]));
 /** What a start changes: the trip, the driver, the ETA and the timers of the ride. */
 async function stateNow(tripId: string, driver: Driver = a) {
   const trip = await row(tripId);
@@ -104,7 +105,8 @@ describe("W1-14: a booked ride whose new time is before its search", () => {
     const { tripId, d } = await wonEarly();
     await reschedule(tripId, minutes(300));
     expect(await both(tripId, d)).toEqual(KEPT);
-    expect(await stateNow(tripId, d)).toEqual({ status: "accepted", held: true, driver: "online", etaTarget: null, timers: ["resv_change_ask"] });
+    expect(await stateNow(tripId, d)).toEqual({ status: "accepted", held: true, driver: "online", etaTarget: null, timers: ["resv_change_ask", "resv_dispatch", "resv_no_driver", "resv_no_driver_stop", "resv_overdue", "resv_rider_reminder"] });
+    expect(await dueAt(tripId)).toEqual({ resv_change_ask: minutes(15), resv_dispatch: minutes(300 - 90), resv_no_driver: minutes(300 - 10), resv_no_driver_stop: minutes(300 + 15), resv_overdue: minutes(300), resv_rider_reminder: minutes(300 - 60) });
     // The same question as on every changed ride a driver holds, once; the rider's booked card, without a driver on his way.
     expect((await kinds(d.id, tripId)).filter((k) => k === "reservation_change_ask")).toHaveLength(1);
     expect((await d.get(`/trips/${tripId}`)).body.reservation.changeAsk.until).toBeTruthy();
