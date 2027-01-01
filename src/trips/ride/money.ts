@@ -27,19 +27,18 @@ export async function releaseDriver(trx: Trx, driverId: string | null, now: Date
   // v0.18.65 §86 (owner "Yes, prove + fix" 2026-11-11): the trip sheet's "stop next trips" belongs to the trip he drives;
   // a queued or held next trip that ends keeps it. Only when that trip ends is it cleared: the next one starts with it on.
   if (still) return;
-  await clearNextTripsOff(trx, driverId, now);
   // A live trip he took as an Exclusive while on that trip starts now: it is his current trip, the ETA starts ticking.
   // Rule 33: in this same transaction, with the queued row locked (FOR UPDATE), so two server copies never start it twice.
   const queued = await trx.selectFrom("trips").selectAll().where("driver_id", "=", driverId).where("status", "=", "accepted").where("next_after_trip_id", "is not", null).orderBy("accepted_at").forUpdate().executeTakeFirst();
+  await clearNextTripsOff(trx, driverId, now); // after the queued row: trip, then driver
   // Whether he may drive is asked now, on his locked row, not remembered from the accept.
   const before = await driverStanding(trx, driverId);
   const block = standingBlock(before);
   if (queued && (block !== null || before === undefined || (await documentsExpiredFor(trx, before, now)))) {
-    // He may not drive: the queued trip goes back to dispatch without him, as rule l12 does when his car is lost
-    // (contract.json#lifecycle0_18_50.l12). backToDispatch releases him once more, now without this trip: that call takes
-    // a further queued trip the same way, or sets him offline below. So there is nothing left to do here.
-    const { backToDispatch } = await import("./cancel.js");
-    await backToDispatch(trx, queued, { command: "release", actor: "system", now, exclude: driverId });
+    // He may not drive. The last one sent back releases him once more, now without a queued trip: that call sets him
+    // offline below, so there is nothing left to do here.
+    const { sendQueuedBack } = await import("./cancel.js");
+    await sendQueuedBack(trx, driverId, now);
     return;
   }
   if (queued) {
