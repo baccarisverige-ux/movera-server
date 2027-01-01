@@ -35,7 +35,7 @@ import { biometricSettingOf, checkBiometricSignIn, revokeKeptBiometricOfCountry 
 import { registerApprovalHandler } from "../admin/approvals.js";
 import { audit } from "../admin/audit.js";
 import { contract } from "../contract/contract.js";
-import { cleaningFeeProblem, pricingProblems, sameCleaningFee } from "./pricingRules.js";
+import { cleaningFeeProblem, highPriceProblems, pricingProblems, sameCleaningFee } from "./pricingRules.js";
 import { cleaningClaimsProblem } from "../cleaning/settings.js";
 import { KEPT_KEYS, checkRemoveKeys, withKeptKeys } from "./keptKeys.js";
 import { refuseLongRide, refusePercentWithoutMax } from "./longRideNotBuilt.js";
@@ -291,17 +291,18 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
 }
 
 /**
- * Job 23: an admin's save, publish or restore never sets a cleaning fee above the country's maximum. A higher fee the
- * zone already has live (its own, else its country standard's) may stay as it is, so its other prices and surges can
- * still be changed; only a new or changed fee above the maximum is refused.
+ * An admin's save, publish or restore never sets a cleaning fee (job 23) or another price (TEN OF TEN, point 5) above its
+ * highest value. A higher one the zone already has live (its own, else its country standard's) may stay as it is, so its
+ * other prices and surges can still be changed; only a new or changed one is refused.
  */
-async function checkCleaningFee(ex: Executor, doc: ConfigDoc, zoneId: string, document: unknown): Promise<void> {
-  const problem = doc === "pricing" ? cleaningFeeProblem(document) : null;
-  if (problem === null) return;
-  // Read past the live cache: a fee lowered on another instance must count at once.
-  const live = await readLiveDocument(ex, doc, zoneId);
-  if (live !== null && sameCleaningFee(live.document, document)) return;
-  throw badRequest(`The pricing document is not valid: ${problem}.`, "invalid_document");
+async function checkHighestPrices(ex: Executor, doc: ConfigDoc, zoneId: string, document: unknown): Promise<void> {
+  if (doc !== "pricing") return;
+  const cleaning = cleaningFeeProblem(document);
+  if (cleaning === null && highPriceProblems(document).length === 0) return;
+  // Read past the live cache: a price lowered on another instance must count at once.
+  const live = (await readLiveDocument(ex, doc, zoneId))?.document ?? null;
+  const problems = [...(cleaning !== null && !(live !== null && sameCleaningFee(live, document)) ? [cleaning] : []), ...highPriceProblems(document, live)];
+  if (problems.length > 0) throw badRequest(`The pricing document is not valid: ${problems.join("; ")}.`, "invalid_document");
 }
 
 async function liveVersion(ex: Executor, doc: ConfigDoc, zoneId: string): Promise<number> {
@@ -380,7 +381,7 @@ export async function putDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: string
     }
   }
   checkDocument(input.doc, zone, input.document);
-  await checkCleaningFee(trx, input.doc, input.zoneId, input.document);
+  await checkHighestPrices(trx, input.doc, input.zoneId, input.document);
   const current = await lockDraftVersion(trx, input.doc, input.zoneId);
   if (current.version !== input.expectedVersion) {
     const projection = await getDraft(trx, input.doc, input.zoneId).catch(() => undefined);
@@ -476,7 +477,7 @@ export async function publishDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: st
   refusePercentWithoutMax(input.doc, document);
   refuseAwayPush(input.doc, document); // The build of chat.awayPush takes this out.
   refuseCleaningCharge(input.doc, document); // The release of the cleaning fee's payout part takes this out.
-  await checkCleaningFee(trx, input.doc, input.zoneId, document);
+  await checkHighestPrices(trx, input.doc, input.zoneId, document);
   // v0.18.226 P1 step 8 (contract.json#cardPayments.cardNeedsTwoFactor, Fable A1-A4): card ON publishes (and restores) only while two-step sign-in is required for every admin.
   if ((input.doc === "rider_app_config" || input.doc === "driver_app_config") && cardOnIn(document) && !(await totpRequiredLocked(trx))) throw badRequest(CARD_NEEDS_TWO_FACTOR, "card_needs_two_factor");
   const json = JSON.stringify(document);
