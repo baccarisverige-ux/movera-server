@@ -1,11 +1,11 @@
-# Movera API v0.18.346 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.350 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.346
+  version: 0.18.350
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.346 in this folder; this file must agree with them.
+    v0.18.350 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.346
+  version: 0.18.350
   source: contract.json
 paths:
   /auth/otp/request:
@@ -1611,7 +1611,13 @@ paths:
         (contract.json#liveLocation): The server relays each accepted send to the other side''s open GET /trips/{tripId}/events
         stream (only one opened with ?live=true) as an SSE frame ''event: live_location'' with no id: LiveLocationEvent {
         tripId, side, sharing, lat?, lng?, accuracyM?, at }. The relay uses its own NOTIFY channel (not the trip event channel),
-        so no stream re-reads the trip log. A stream without ?live=true never gets the frame (apps built before v0.18.144).'
+        so no stream re-reads the trip log. A stream without ?live=true never gets the frame (apps built before v0.18.144).
+        v0.18.349 (job TEN OF TEN, owner 2027-01-01): a driver reads the messages and events of a trip from his own accept
+        on; when he takes the same trip again, from his newest accept on. GET /trips/{tripId}/messages, GET /trips/{tripId}/events
+        and the trip stream leave out everything before it, whatever cursor or after he sends; the first event he gets may
+        therefore have any sequence, and no number is missing after it. POST /trips/{tripId}/messages/translate for an earlier
+        message is 404 not_found, reason message_not_found, and a call from before his accept is 404 not_found, reason call_not_found;
+        an event after his accept about such a call has no call data. The rider and the admin read as before.'
       tags:
       - Realtime
       x-actor:
@@ -2911,7 +2917,13 @@ paths:
         not only call_* kinds. v0.18.66 §87: answered to an admin, each Message carries translations (the kept translations,
         read-only; never a new provider call). Rider and driver answers never carry translations. v0.18.83 (S2, owner ''Yes,
         7 checks''): under overload it may answer 503 unavailable, reason server_busy, Retry-After 2 at once; the app keeps
-        the last value (contract.json#fastDispatch.shedPolls).'
+        the last value (contract.json#fastDispatch.shedPolls). v0.18.349 (job TEN OF TEN, owner 2027-01-01): a driver reads
+        the messages and events of a trip from his own accept on; when he takes the same trip again, from his newest accept
+        on. GET /trips/{tripId}/messages, GET /trips/{tripId}/events and the trip stream leave out everything before it, whatever
+        cursor or after he sends; the first event he gets may therefore have any sequence, and no number is missing after
+        it. POST /trips/{tripId}/messages/translate for an earlier message is 404 not_found, reason message_not_found, and
+        a call from before his accept is 404 not_found, reason call_not_found; an event after his accept about such a call
+        has no call data. The rider and the admin read as before.'
       tags:
       - Notifications & messages
       x-actor:
@@ -3417,6 +3429,14 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      description: 'v0.18.350 (job TEN OF TEN, owner 2027-01-01): an offer carries the places and the measures of the ride
+        (pickup, dropoff, stops, routePolyline, pickupEtaSeconds, pickupMeters, tripSeconds, tripMeters) to its driver only
+        while the offer is open and its time is not over, and on a claimed offer while the trip is his and not ended. At every
+        other moment they are left out, decided when it is read: GET /driver/offers, GET /driver/offers/{offerId}, the answers
+        of accept and decline that carry the offer, and the offer feed (GET /driver/offers/stream and GET /driver/stream,
+        also an older event read again: it keeps its sequence, kind and stored status). The feed''s claimed event comes without
+        them; the accept answer has the whole trip. offerId, tripId, kind, status, version, expiresAt, the money, categoryId
+        and paymentMethod are always sent. Staff read offers whole.'
   /driver/offers/stream:
     get:
       operationId: streamDriverOffers
@@ -3461,13 +3481,29 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
       description: 'v0.18.128 (contract.json#realtime.appStreamsPerSession): more than 3 open app streams of one session on
-        a server copy are logged and counted, never refused in this version.'
+        a server copy are logged and counted, never refused in this version. v0.18.350 (job TEN OF TEN, owner 2027-01-01):
+        an offer carries the places and the measures of the ride (pickup, dropoff, stops, routePolyline, pickupEtaSeconds,
+        pickupMeters, tripSeconds, tripMeters) to its driver only while the offer is open and its time is not over, and on
+        a claimed offer while the trip is his and not ended. At every other moment they are left out, decided when it is read:
+        GET /driver/offers, GET /driver/offers/{offerId}, the answers of accept and decline that carry the offer, and the
+        offer feed (GET /driver/offers/stream and GET /driver/stream, also an older event read again: it keeps its sequence,
+        kind and stored status). The feed''s claimed event comes without them; the accept answer has the whole trip. offerId,
+        tripId, kind, status, version, expiresAt, the money, categoryId and paymentMethod are always sent. Staff read offers
+        whole.'
   /driver/offers/{offerId}:
     get:
       operationId: getDriverOffer
       summary: Did my accept go through? One of my offers, now
       description: 'v0.18.6 (G4 decision 4, contract.json#driverOffers.acceptCheck): the offer as it is now, any status; with
-        the trip when status is claimed. Read-only. Another driver''s offer or an unknown id → 404 offer_not_found.'
+        the trip when status is claimed. Read-only. Another driver''s offer or an unknown id → 404 offer_not_found. v0.18.350
+        (job TEN OF TEN, owner 2027-01-01): an offer carries the places and the measures of the ride (pickup, dropoff, stops,
+        routePolyline, pickupEtaSeconds, pickupMeters, tripSeconds, tripMeters) to its driver only while the offer is open
+        and its time is not over, and on a claimed offer while the trip is his and not ended. At every other moment they are
+        left out, decided when it is read: GET /driver/offers, GET /driver/offers/{offerId}, the answers of accept and decline
+        that carry the offer, and the offer feed (GET /driver/offers/stream and GET /driver/stream, also an older event read
+        again: it keeps its sequence, kind and stored status). The feed''s claimed event comes without them; the accept answer
+        has the whole trip. offerId, tripId, kind, status, version, expiresAt, the money, categoryId and paymentMethod are
+        always sent. Staff read offers whole.'
       tags:
       - Driver · Offers
       x-actor:
@@ -10738,7 +10774,9 @@ paths:
       operationId: adminGetConfigDraft
       summary: Get the config draft for a zone
       description: 'pricing and dispatch (v0.5.1) are server-only documents: only admins with settings.read read them; GET
-        /rider/config and /driver/config never include them.'
+        /rider/config and /driver/config never include them. v0.18.348 (configDocs.liveDocument): the answer also carries
+        liveDocument, the published document itself, so the admin can show and compare what is live and not only the last
+        draft.'
       tags:
       - Admin · Config
       x-actor:
@@ -19963,8 +20001,11 @@ paths:
       summary: Relay a WebRTC offer / answer / ICE candidate (emits call_signal)
       description: 'v0.18.38: POST /calls/{callId}/signal { type: offer|answer|ice, sdp?, candidate? } by the call''s caller
         or callee → 202; the server relays it as call_signal on the trip stream (from = the sender''s side). Media goes peer
-        to peer (or through the TURN server); the server never sees audio and stores none. Not live: 409 invalid_transition,
-        reason call_not_live.'
+        to peer (or through the TURN server); the server never sees audio and stores none. v0.18.349: the signal data (type,
+        sdp, candidate) is relayed only while the call is live and is not kept after it ends: a call_signal event read later
+        keeps its sequence, kind and time and has no signal. A call still live from before the trip''s present driver is ended
+        by the server with endedReason hangup when the next call on the trip starts or the staff open the call list. Not live:
+        409 invalid_transition, reason call_not_live.'
       tags:
       - Notifications & messages
       x-actor:
@@ -20408,7 +20449,8 @@ paths:
         error, an empty answer) the app shows the original text with "Translate to <language>" under it and says nothing (no
         notice, no retry loop). After coming_soon, translation_off or auto_translate_off the app stops asking by itself for
         that trip. A tap still asks and shows the usual one-line notice (chat.translate.texts). v0.18.245: stays open for
-        a blocked rider''s own going ride (contract.json#riderModeration.limitedSession.runningRide).'
+        a blocked rider''s own going ride (contract.json#riderModeration.limitedSession.runningRide). v0.18.349 (chat.appStorage.driverFrom):
+        for a driver, a message from before his own accept is 404 not_found, reason message_not_found.'
       tags:
       - Notifications & messages
       x-actor:
@@ -36220,15 +36262,8 @@ components:
       - expiresAt
       - fare
       - driverEarnings
-      - pickup
-      - dropoff
-      - stops
       - categoryId
       - paymentMethod
-      - pickupEtaSeconds
-      - pickupMeters
-      - tripSeconds
-      - tripMeters
       properties:
         offerId:
           $ref: '#/components/schemas/Id'
@@ -36286,27 +36321,45 @@ components:
           - $ref: '#/components/schemas/Id'
           description: Admin radar group this offer belongs to (contract.json#adminDispatch.radarGroup).
         pickup:
-          $ref: '#/components/schemas/Place'
+          allOf:
+          - $ref: '#/components/schemas/Place'
+          description: 'v0.18.350 (contract.json#driverOffers.closedOffer): sent while the offer is open and on the driver''s
+            own ride; not sent to a driver on a closed offer.'
         dropoff:
-          $ref: '#/components/schemas/Place'
+          allOf:
+          - $ref: '#/components/schemas/Place'
+          description: 'v0.18.350 (contract.json#driverOffers.closedOffer): sent while the offer is open and on the driver''s
+            own ride; not sent to a driver on a closed offer.'
         stops:
           type: array
           items:
             $ref: '#/components/schemas/Place'
+          description: 'v0.18.350 (contract.json#driverOffers.closedOffer): sent while the offer is open and on the driver''s
+            own ride; not sent to a driver on a closed offer.'
         categoryId:
           $ref: '#/components/schemas/CategoryId'
         paymentMethod:
           $ref: '#/components/schemas/PaymentMethod'
         pickupEtaSeconds:
-          $ref: '#/components/schemas/DurationSeconds'
+          allOf:
+          - $ref: '#/components/schemas/DurationSeconds'
+          description: 'v0.18.350 (contract.json#driverOffers.closedOffer): sent while the offer is open and on the driver''s
+            own ride; not sent to a driver on a closed offer.'
         pickupMeters:
           type: integer
           minimum: 0
+          description: 'v0.18.350 (contract.json#driverOffers.closedOffer): sent while the offer is open and on the driver''s
+            own ride; not sent to a driver on a closed offer.'
         tripSeconds:
-          $ref: '#/components/schemas/DurationSeconds'
+          allOf:
+          - $ref: '#/components/schemas/DurationSeconds'
+          description: 'v0.18.350 (contract.json#driverOffers.closedOffer): sent while the offer is open and on the driver''s
+            own ride; not sent to a driver on a closed offer.'
         tripMeters:
           type: integer
           minimum: 0
+          description: 'v0.18.350 (contract.json#driverOffers.closedOffer): sent while the offer is open and on the driver''s
+            own ride; not sent to a driver on a closed offer.'
         riderRating:
           type: number
           minimum: 0
@@ -41036,6 +41089,17 @@ components:
                   description: The payment test of the method is done (set by a server release).
               additionalProperties: false
           additionalProperties: false
+        liveDocument:
+          oneOf:
+          - $ref: '#/components/schemas/RiderAppConfig'
+          - $ref: '#/components/schemas/DriverAppConfig'
+          - $ref: '#/components/schemas/PricingDocument'
+          - $ref: '#/components/schemas/DispatchDocument'
+          - $ref: '#/components/schemas/CountryRules'
+          - $ref: '#/components/schemas/OnboardingSettings'
+          description: 'v0.18.348 GET answer only, read only (configDocs.liveDocument): the published document behind liveVersion,
+            next to the draft in document. Absent when nothing of its own is published for the scope: a zone that uses its
+            country''s Standard, or liveVersion 0.'
     ConfigPublication:
       type: object
       required:
@@ -56699,7 +56763,10 @@ components:
       type: object
       description: 'v0.18.38: POST /calls/{callId}/signal { type: offer|answer|ice, sdp?, candidate? } by the call''s caller
         or callee → 202; the server relays it as call_signal on the trip stream (from = the sender''s side). Media goes peer
-        to peer (or through the TURN server); the server never sees audio and stores none.'
+        to peer (or through the TURN server); the server never sees audio and stores none. v0.18.349: the signal data (type,
+        sdp, candidate) is relayed only while the call is live and is not kept after it ends: a call_signal event read later
+        keeps its sequence, kind and time and has no signal. A call still live from before the trip''s present driver is ended
+        by the server with endedReason hangup when the next call on the trip starts or the staff open the call list.'
       required:
       - type
       properties:

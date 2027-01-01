@@ -1,12 +1,13 @@
-import type { Selectable } from "kysely";
-import type { Executor, Trx } from "../db/db.js";
+import { sql, type Selectable } from "kysely";
+import type { Db, Executor, Trx } from "../db/db.js";
 import type { TripCallsTable } from "../db/schema.js";
-import { appendTripEvent, type TripRow } from "../db/tripLog.js";
+import { appendTripEvent, lockTrip, type TripRow } from "../db/tripLog.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { cancelTimer, scheduleTimer, type TimerHandler } from "../jobs/timers.js";
 import { DRIVER_ASSIGNED, type TripStatus } from "../rules/transitions.js";
 import { tripProjection } from "../trips/projection.js";
+import { callIsOf } from "../trips/readFrom.js";
 import { pushIncomingCall } from "./push.js";
 import { callWindowEnd } from "./openUntil.js";
 import { callSettingsFor, iceServers, type CallSettings } from "./settings.js";
@@ -61,6 +62,7 @@ export function assertCallAllowed(trip: TripRow, who: CallWho, settings: CallSet
 
 /** POST /trips/{tripId}/call, mode in_app: the caller holds the trip lock (lockOwnTrip). */
 export async function startInAppCall(trx: Trx, trip: TripRow, who: CallWho, settings: CallSettings, now: Date) {
+  await endCallOfEarlierDriver(trx, trip, now);
   const live = await trx.selectFrom("trip_calls").select("call_id").where("trip_id", "=", trip.trip_id).where("state", "in", LIVE).executeTakeFirst();
   if (live) throw new ApiError("invalid_transition", "A call is already going on for this trip.", { reason: "call_busy", details: [live.call_id] });
   const callId = newId("cll", now.getTime());
@@ -78,12 +80,12 @@ export async function startInAppCall(trx: Trx, trip: TripRow, who: CallWho, sett
   };
 }
 
-/** The call, locked, with its trip; 404 unless the caller is the trip's rider or driver. */
+/** The call, locked, with its trip; 404 unless the caller is the trip's rider or the driver the call is with. */
 async function lockOwnCall(trx: Trx, callId: string, who: CallWho): Promise<{ row: CallRow; trip: TripRow }> {
   const row = await trx.selectFrom("trip_calls").selectAll().where("call_id", "=", callId).forUpdate().executeTakeFirst();
   const trip = row ? await trx.selectFrom("trips").selectAll().where("trip_id", "=", row.trip_id).executeTakeFirst() : undefined;
   const owns = trip !== undefined && (who.actor === "rider" ? trip.rider_id === who.subjectId : trip.driver_id === who.subjectId);
-  if (!row || !trip || !owns) throw new ApiError("not_found", "No such call.", { reason: "call_not_found" });
+  if (!row || !trip || !owns || !(await callIsOf(trx, trip, who, callId))) throw new ApiError("not_found", "No such call.", { reason: "call_not_found" });
   return { row, trip };
 }
 
@@ -93,9 +95,24 @@ async function finish(trx: Trx, row: CallRow, trip: TripRow, state: "ended" | "m
   const done = await trx.updateTable("trip_calls").set({ state, ended_at: now, ended_reason: reason }).where("call_id", "=", row.call_id).returningAll().executeTakeFirstOrThrow();
   await cancelTimer(trx, CALL_RING_TIMEOUT, row.call_id);
   await cancelTimer(trx, CALL_MAX_LENGTH, row.call_id);
+  // inAppCalls.signalling: the set-up data served to connect this call only; the events stay, their data goes with the call.
+  // No signal can come after this: relaySignal locks the call row held here and refuses a call that is over.
+  await sql`UPDATE trip_events SET call = NULL WHERE trip_id = ${row.trip_id} AND kind = 'call_signal' AND call->>'callId' = ${row.call_id}`.execute(trx);
   const view = callView(done, (await callSettingsFor(trx, trip.zone_id)).connectTimeoutSeconds);
   await appendTripEvent(trx, { tripId: trip.trip_id, kind: state === "missed" ? "call_missed" : "call_ended", version: trip.version, occurredAt: now, call: view });
   return view;
+}
+
+/**
+ * A live call from before the trip's present driver is nobody's any more: it is ended here, with the normal call_ended, so it
+ * does not keep the line busy. The caller holds the trip lock. A call row another step holds right now is skipped (that
+ * step waits for the trip lock we hold): the next look finds it.
+ */
+async function endCallOfEarlierDriver(trx: Trx, trip: TripRow, now: Date): Promise<void> {
+  const live = await trx.selectFrom("trip_calls").selectAll().where("trip_id", "=", trip.trip_id).where("state", "in", LIVE).forUpdate().skipLocked().executeTakeFirst();
+  if (live === undefined) return;
+  if (trip.driver_id !== null && (await callIsOf(trx, trip, { actor: "driver", subjectId: trip.driver_id }, live.call_id))) return;
+  await finish(trx, live, trip, "ended", "hangup", now);
 }
 
 /** POST /calls/{callId}/answer: only the callee, only while ringing. The answer carries the callee's ICE servers. */
@@ -140,8 +157,15 @@ export async function relaySignal(trx: Trx, who: CallWho, callId: string, body: 
   await appendTripEvent(trx, { tripId: trip.trip_id, kind: "call_signal", version: trip.version, occurredAt: now, call: signal });
 }
 
+/** The trip's live call (at most one, trip_calls_one_live), the only one whose set-up data may be sent; null without one. */
+export async function liveCallId(ex: Executor, tripId: string): Promise<string | null> {
+  const row = await ex.selectFrom("trip_calls").select("call_id").where("trip_id", "=", tripId).where("state", "in", LIVE).executeTakeFirst();
+  return row?.call_id ?? null;
+}
+
 /** GET /admin/trips/{tripId}/calls: the caller checked the admin's permission and zone (adminTrip). Newest first. */
-export async function tripCallLog(ex: Executor, tripId: string): Promise<{ items: CallView[] }> {
+export async function tripCallLog(ex: Db, tripId: string, now: Date): Promise<{ items: CallView[] }> {
+  if ((await liveCallId(ex, tripId)) !== null) await ex.transaction().execute(async (trx) => endCallOfEarlierDriver(trx, await lockTrip(trx, tripId), now));
   const rows = await ex.selectFrom("trip_calls").selectAll().where("trip_id", "=", tripId).orderBy("started_at", "desc").execute();
   const trip = await ex.selectFrom("trips").select("zone_id").where("trip_id", "=", tripId).executeTakeFirst();
   const { connectTimeoutSeconds } = await callSettingsFor(ex, trip?.zone_id ?? null);

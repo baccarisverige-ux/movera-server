@@ -6,8 +6,9 @@ import { ApiError, badRequest } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { DRIVER_ASSIGNED, TERMINAL, type TripStatus } from "../rules/transitions.js";
 import { lockOwnTrip, readOwnTrip } from "./commands.js";
+import { firstReadableSequence } from "./readFrom.js";
 import { tripProjection } from "./projection.js";
-import type { Selectable } from "kysely";
+import { sql, type Selectable } from "kysely";
 import { chatSettingsFor, languageOf, ON_MY_WAY_TEXT, type ChatSettings, type Lang } from "../chat/settings.js";
 
 /**
@@ -152,9 +153,10 @@ export async function writeAutoMessage(trx: Trx, trip: TripRow, auto: "arrived" 
   return writeMessage(trx, trip, { from: "rider", senderId: trip.rider_id, text: ON_MY_WAY_TEXT[lang], auto, lang }, now);
 }
 
-/** The message of a trip (for translate), or 404 message_not_found. */
-export async function messageOfTrip(ex: Executor, tripId: string, messageId: string): Promise<Message> {
-  const row = await ex.selectFrom("trip_messages").selectAll().where("trip_id", "=", tripId).where("message_id", "=", messageId).executeTakeFirst();
+/** A message of a trip that `who` may read (for translate; the caller checked that the trip is his), or 404 message_not_found. */
+export async function messageOfTrip(ex: Executor, who: Pick<MessageWho, "actor" | "subjectId">, tripId: string, messageId: string): Promise<Message> {
+  const from = await firstReadableSequence(ex, { trip_id: tripId }, who);
+  const row = await ex.selectFrom("trip_messages").selectAll().where("trip_id", "=", tripId).where("message_id", "=", messageId).where("sequence", ">=", String(from)).executeTakeFirst();
   if (!row) throw new ApiError("not_found", "No such message.", { reason: "message_not_found" });
   return messageView(row);
 }
@@ -165,7 +167,8 @@ export async function listMessages(ex: Executor, who: MessageWho, tripId: string
   assertSupportScope(who, trip);
   // v0.18.5 (G9, chat.appStorage.afterTrip): after the trip the rider and the driver read no history; admins keep it.
   if (who.actor !== "admin" && TERMINAL.has(trip.status as TripStatus)) return { items: [], nextCursor: null, closed: true };
-  let query = ex.selectFrom("trip_messages").selectAll().where("trip_id", "=", tripId);
+  // chat.appStorage.driverFrom: the trip's driver reads from his own accept on, whatever cursor he sends.
+  let query = ex.selectFrom("trip_messages").selectAll().where("trip_id", "=", tripId).where("sequence", ">=", String(await firstReadableSequence(ex, trip, who)));
   if (input.cursor) {
     const after = Buffer.from(input.cursor, "base64url").toString("utf8");
     if (!/^\d{1,18}$/.test(after)) throw badRequest("The cursor is not valid.", "invalid_cursor");
@@ -195,9 +198,13 @@ async function withKeptTranslations(ex: Executor, rows: MessageRow[]): Promise<M
  * The daily retention (contract.json#chat.retention; v0.18.56 §78 chat.retentionV0_18_56): chat messages older than
  * CountryRules.chat.keepDays of the trip zone's country (default 90) go, and so does the copy in the trip's message
  * events; a trip with any incident keeps its chat with the case. Returns how many went.
+ * Call set-up data has no retention at all (inAppCalls.signalling): it is emptied when its call ends (calls/service.ts); the
+ * first statement here is the second lock, for any that is left without a live call, a safety case or not.
  */
 export async function purgeOldMessages(trx: Trx, now: Date): Promise<number> {
   const day = 24 * 60 * 60 * 1000;
+  await sql`UPDATE trip_events e SET call = NULL WHERE e.kind = 'call_signal' AND e.call IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM trip_calls c WHERE c.trip_id = e.trip_id AND c.call_id = e.call->>'callId' AND c.state IN ('ringing', 'answered'))`.execute(trx);
   // keepDays is at least 1: only zones with a message older than a day can have anything to purge.
   const zones = await trx.selectFrom("trip_messages").innerJoin("trips", "trips.trip_id", "trip_messages.trip_id").select("trips.zone_id").distinct().where("trip_messages.created_at", "<", new Date(now.getTime() - day)).execute();
   let total = 0;

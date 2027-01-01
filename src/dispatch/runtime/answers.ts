@@ -16,6 +16,7 @@ import { type OfferRow, loadOffer, offerView, riderRatingForOffer, FeedQueue, cl
 import { endSearchTimers } from "./end.js";
 import { chainLateFreeCancelMin, onTripFits } from "./candidates.js";
 import { leaveOnAccept } from "../../airportQueue/service.js";
+import { driverStanding, standingBlock } from "../../drivers/standing.js";
 import { overOwesLimit, owesDetails, owesLimitOf } from "../../drivers/owes.js";
 import { taximeterLineAtAccept } from "../../finance/taximeter.js";
 
@@ -66,6 +67,11 @@ export async function acceptOffer(trx: Trx, driverId: string, offerId: string, e
   // v0.18.33 (fix job 5, owner Q7, contract.json#afterTestRules.bookedNext): a driver on a trip may take a booked ride
   // offered to him as Exclusive when he still reaches it in time; it is held as his next trip (he stays on this one).
   const next = Boolean(busy) && offer.kind === "exclusive" && driver.online_status === "on_trip" && driver.account_status === "active" && (await onTripFits(trx, trip, driverId, now));
+  // His car or fleet may have been blocked during this trip, after the offer was sent: the same rule as when a queued
+  // trip starts (money.ts releaseDriver). A free driver was set offline by that block and is refused below.
+  if (next && standingBlock(await driverStanding(trx, driverId)) !== null) {
+    throw new ApiError("conflict", "Go online to take rides.", { reason: "driver_not_available", projection: offerView(offer, trip) });
+  }
   // A booked ride is held for later; a live ride is queued behind his current trip (owner answer 2026-11-05).
   const queuedLive = next && trip.kind !== "scheduled";
   const held = (next && !queuedLive) || heldForLater(trip, now);

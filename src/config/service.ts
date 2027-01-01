@@ -121,7 +121,7 @@ export async function getScope(ex: Executor, key: string): Promise<Zone> {
   return { zoneId: key, name: `Standard ${country}`, country, currency: row.currency, timeZone: row.time_zone, kind: "standard", open: true, center: { lat: row.center_lat, lng: row.center_lng } };
 }
 
-export type ConfigDraftView = { doc: ConfigDoc; zoneId?: string; country?: string; usesStandard?: boolean; version: number; liveVersion: number; document: unknown; updatedAt: string; updatedBy?: string; keptKeys?: string[] };
+export type ConfigDraftView = { doc: ConfigDoc; zoneId?: string; country?: string; usesStandard?: boolean; version: number; liveVersion: number; document: unknown; updatedAt: string; updatedBy?: string; keptKeys?: string[]; liveDocument?: unknown };
 
 /** A document must pass the contract schema and belong to the scope it is saved for. */
 export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): void {
@@ -323,18 +323,21 @@ const scopeFields = (zoneId: string): { zoneId: string } | { country: string } =
  * GET /admin/config/{doc}. A scope with no draft yet starts from its live document (draft version 1). v0.8.0: a
  * zone with neither starts from its country's standard (usesStandard: true, zoneId set to the zone); with nothing,
  * 404 config_not_found, and the first PUT is made with expectedVersion 1.
+ * v0.18.348 (contract.json#configDocs.liveDocument): `withLive` adds the scope's own published document (absent when
+ * nothing is live for it, also for a zone on its country's standard); only the admin read asks for it.
  */
-export async function getDraft(db: Executor, doc: ConfigDoc, zoneId: string): Promise<ConfigDraftView> {
+export async function getDraft(db: Executor, doc: ConfigDoc, zoneId: string, withLive = false): Promise<ConfigDraftView> {
   const zone = await getScope(db, zoneId);
   const draft = await db.selectFrom("config_drafts").selectAll().where("doc", "=", doc).where("zone_id", "=", zoneId).executeTakeFirst();
   const live = await db.selectFrom("config_live").selectAll().where("doc", "=", doc).where("zone_id", "=", zoneId).executeTakeFirst();
   const standard = live === undefined && zone.kind !== "standard" ? await db.selectFrom("config_live").selectAll().where("doc", "=", doc).where("zone_id", "=", standardKey(zone.country)).executeTakeFirst() : undefined;
   const usesStandard = standard !== undefined ? { usesStandard: true } : zone.kind === "standard" ? {} : { usesStandard: false };
+  const liveDocument = withLive && live !== undefined ? { liveDocument: live.document } : {};
   if (draft !== undefined) {
-    return { doc, ...scopeFields(zoneId), ...usesStandard, version: draft.version, liveVersion: live?.version ?? 0, document: draft.document, updatedAt: draft.updated_at.toISOString(), ...(draft.updated_by ? { updatedBy: draft.updated_by } : {}) };
+    return { doc, ...scopeFields(zoneId), ...usesStandard, version: draft.version, liveVersion: live?.version ?? 0, document: draft.document, updatedAt: draft.updated_at.toISOString(), ...(draft.updated_by ? { updatedBy: draft.updated_by } : {}), ...liveDocument };
   }
   if (live !== undefined) {
-    return { doc, ...scopeFields(zoneId), ...usesStandard, version: 1, liveVersion: live.version, document: live.document, updatedAt: live.published_at.toISOString(), ...(live.published_by ? { updatedBy: live.published_by } : {}) };
+    return { doc, ...scopeFields(zoneId), ...usesStandard, version: 1, liveVersion: live.version, document: live.document, updatedAt: live.published_at.toISOString(), ...(live.published_by ? { updatedBy: live.published_by } : {}), ...liveDocument };
   }
   if (standard !== undefined) {
     // v0.18.300 (contract.json#bankPayouts.copiedDocuments): the zone's first own document never starts with its switches.
