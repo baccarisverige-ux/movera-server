@@ -1,11 +1,11 @@
-# Movera API v0.18.362 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.363 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.362
+  version: 0.18.363
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.362 in this folder; this file must agree with them.
+    v0.18.363 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.362
+  version: 0.18.363
   source: contract.json
 paths:
   /auth/otp/request:
@@ -66872,18 +66872,20 @@ components:
         else by the card job; a send Stripe cannot answer is tried again with back-off, a refusal is tried again with a new
         idempotency key (one transfer_refused alert), and after 3 failed tries one payout_schedule admin alert; nothing is
         dropped. A second change during a pause makes the pause longer and keeps the ORIGINAL schedule (one restore, to the
-        schedule before the first change). If the schedule before was already manual, or is not one the server can set back
-        exactly (no interval, no delay_days, a weekly without its weekday, a monthly without its day, any other shape), it
-        is left manual and one admin alert asks to check the account in Stripe; nothing is defaulted or guessed. Not covered:
-        money Stripe had already paid out (or started paying out) before the event, and the seconds between the bank change
-        at Stripe and our webhook (Stripe may start a payout in between). The setting 0 (no pause) and the admin''s manual
-        hold (payoutHold) never touch Stripe''s schedule. Stripe sends account.updated for our own schedule change; it changes
-        nothing (payouts_enabled and the stored bank are unchanged, the baseline is read only when an account turns active).
-        The driver''s account erase and an account turned pending change nothing here: a pause still ends and its restore
-        is still sent (a refusal is retried and alerted as above). Admin view: Driver.stripePayouts { state pausing | manual
-        | restoring } (admin view only; absent = Stripe pays out on the account''s usual schedule): pausing = the manual setting
-        is not sent yet, manual = Stripe''s payouts are held, restoring = the pause ended and the schedule is not set back
-        yet.'
+        schedule before the first change). A new hold that finds an unfinished set-back ends it and sends manual again; the
+        original schedule is carried over and never read again (v0.18.363). If the schedule before was already manual, or
+        is not one the server can set back exactly (no interval, no delay_days, a weekly without its weekday, a monthly without
+        its day, any other shape), it is left manual and one admin alert asks to check the account in Stripe; nothing is defaulted
+        or guessed. Not covered: money Stripe had already paid out (or started paying out) before the event, and the seconds
+        between the bank change at Stripe and our webhook (Stripe may start a payout in between). The setting 0 (no pause)
+        and the admin''s manual hold (payoutHold) never touch Stripe''s schedule. Stripe sends account.updated for our own
+        schedule change; it changes nothing (payouts_enabled and the stored bank are unchanged, the baseline is read only
+        when an account turns active). The driver''s account erase and an account turned pending change nothing here: a pause
+        still ends and its restore is still sent (a refusal is retried and alerted as above). Admin view: Driver.stripePayouts
+        { state pausing | manual | restoring } (admin view only; absent = Stripe pays out on the account''s usual schedule):
+        pausing = the manual setting is not confirmed by Stripe yet, also when it is sent again for a new hold after a set-back
+        was tried (v0.18.363), manual = Stripe''s payouts are held, restoring = the pause ended and the schedule is not set
+        back yet.'
       required:
       - state
       properties:
