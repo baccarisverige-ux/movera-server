@@ -93,12 +93,20 @@ describe("migration 0041 (driver group 5)", () => {
     await database.pool.query("INSERT INTO rider_fees (trip_id, rider_id, kind, currency, amount_minor, status, created_at) VALUES ($1, $2, 'cancel', 'SEK', 10000, 'owed', '2026-10-01'), ($3, $2, 'cancel', 'EUR', 500, 'owed', '2026-10-02')", [se, riderId, fr]);
     await database.pool.query("UPDATE riders SET outstanding_minor = 10500 WHERE rider_id = $1", [riderId]);
     writeFileSync(join(dir, file), kept);
+    // The database clock around the run: the migration stamps publishedAt with its own now(), so it must fall in between (any year).
+    const dbNow = async () => (await database.pool.query("SELECT now() AS t")).rows[0].t as Date;
+    const before = await dbNow();
     expect(await migrate(database.pool, dir)).toEqual([file]);
+    const after = await dbNow();
     const live = (await database.pool.query("SELECT version, document FROM config_live WHERE doc = 'driver_app_config' AND zone_id = 'Z001'")).rows[0];
     expect(live.version).toBe(4);
     expect(live.document.booking.maxPickupMoveMeters).toBe(200);
     expect(live.document.version).toBe(4);
-    expect(live.document.publishedAt).toMatch(/^2026-/);
+    expect(live.document.publishedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    expect(live.document.publishedAt).not.toBe(doc.publishedAt);
+    const published = Date.parse(live.document.publishedAt);
+    expect(published).toBeGreaterThanOrEqual(before.getTime());
+    expect(published).toBeLessThanOrEqual(after.getTime());
     const history = (await database.pool.query("SELECT version, document, note FROM config_history WHERE doc = 'driver_app_config' AND zone_id = 'Z001'")).rows;
     expect(history).toHaveLength(1);
     expect(history[0].version).toBe(4);
