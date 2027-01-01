@@ -137,6 +137,11 @@ export async function payoutPreview(trx: Trx, body: PayoutCreateBody, now: Date)
   const { from, to } = await insideCompany(trx, body.driverId, new Date(body.from), new Date(body.to));
   return dryRun(trx, async () => (await makePayouts(trx, { driverId: body.driverId, from, to, source: "manual", by: null }, now)).map((p) => ({ amountMinor: Number(p.amount_minor), currency: p.currency })).sort((a, b) => a.currency.localeCompare(b.currency)));
 }
+/** The same payouts by their amounts and currencies, in any order (the stored preview does not keep its text form). */
+function sameAmounts(a: readonly { amountMinor: number; currency: string }[], b: readonly { amountMinor: number; currency: string }[]): boolean {
+  const key = (list: typeof a) => list.map((m) => `${m.currency} ${m.amountMinor}`).sort().join("|");
+  return key(a) === key(b);
+}
 export async function payoutCreateGated(trx: Trx, who: Principal, body: PayoutCreateBody & Gate, now: Date) {
   const { aware, secondFactor, ...rest } = body;
   await driverInScope(trx, who, rest.driverId); // first: a request he could never be paid by is not filed
@@ -151,7 +156,7 @@ export async function payoutCreateGated(trx: Trx, who: Principal, body: PayoutCr
 registerApprovalHandler(PAYOUT_CREATE_ACTION, async (trx, payload, _by, requestedBy, now) => {
   const body = payload as unknown as PayoutCreateBody & { preview: Array<{ amountMinor: number; currency: string }> };
   const again = await payoutPreview(trx, body, now);
-  if (JSON.stringify(again) !== JSON.stringify(body.preview)) return reject("payout_changed", "The payout changed since it was asked. Ask again.");
+  if (!sameAmounts(again, body.preview)) return reject("payout_changed", "The payout changed since it was asked. Ask again.");
   return createPayout(trx, requester(payload, requestedBy), { driverId: body.driverId, from: body.from, to: body.to, ...(body.note ? { note: body.note } : {}) }, now);
 }, { ofPerson: true });
 
