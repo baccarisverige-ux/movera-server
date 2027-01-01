@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.347",
+  "version": "0.18.348",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -1401,6 +1401,7 @@
     ],
     "countryOnlyNote": "v0.8.1: country_rules is published per zone or per country. v0.18.0: onboarding (driverOnboarding.settings) is published per country only; a zoneId is 400 invalid_request (reason scope_country_only).",
     "scope": "v0.8.0: GET, PUT and POST …/publish on /admin/config/{doc} name exactly one of zoneId (the zone's own document) or country (ISO alpha-2; the country's standard). Both or neither → 400 invalid_request (reason scope_required). v0.8.1: country_rules too may name a zoneId (the zone's own tips and limits) or a country (its standard). A country scope is open to any admin who covers at least one zone of that country and holds the document's permission (owner 2026-10-27).",
+    "liveDocument": "v0.18.348 (job TEN OF TEN, owner 2027-01-01): GET /admin/config/{doc} also answers the optional, read-only liveDocument: the published document behind liveVersion, with the same right and the same masking as document. It is absent when nothing of its own is published for the scope (a zone that uses its country's Standard, or liveVersion 0). The answers of PUT, publish and use-standard do not carry it, and a request that sends it is not changed by it. The admin shows and compares with liveDocument: a saved draft is not live, and \"Published\" is said only for what is live.",
     "keptKeys": {
       "note": "v0.18.123 (SF-F1-3 safe config saves; owner 2026-11-17 Q-SCS-1 \"Keep values, save rest (Rec.)\", 2026-11-16 Q-SCS-2 \"No, keep current (Rec.)\", Rules audits/impact/safe-config-saves.md §3, decisions/session-2026-11-06.md): PUT /admin/config/{doc} replaces the draft, except the kept keys of the document listed here (dotted paths). A kept key that the stored document (the scope's draft, else the scope's own live document) has and the sent document leaves out is kept by the server: its stored value is copied into the draft, the rest is saved as sent. The save is never refused for a missing kept key. A key the request names in removeKeys is really removed (left out as sent). A scope with no own document (a zone on the standard, a first save) has no stored document and keeps nothing, so a Standard-only key never gets into a zone document. The answer (ConfigDraft.keptKeys) and the audit line config.draft (details.kept) list the paths the server kept; both are absent when nothing was kept. Publish is unchanged (the draft is already whole). Rule for later: a field that no whole-document admin screen owns goes on this list in the same contract version that adds it.",
       "country_rules": [
