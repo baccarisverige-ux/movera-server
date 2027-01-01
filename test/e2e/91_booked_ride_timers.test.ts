@@ -1,12 +1,14 @@
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { dispatchHandlers } from "../../src/dispatch/runtime.js";
 import { TimerWorker } from "../../src/jobs/timers.js";
 import { OsrmRouter } from "../../src/maps/routing.js";
 import { pricingHandlers } from "../../src/pricing/surge.js";
+import { heardAgainAt, setOfflineWithoutPosition } from "../../src/drivers/presence.js";
+import { offlineIfDocumentsExpired } from "../../src/drivers/reminders.js";
 import { rideHandlers, takeBackNotHeading } from "../../src/trips/ride.js";
-import { fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "./harness.js";
+import { bookAndAccept, drive, fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "./harness.js";
 
 /**
  * A booked ride without a driver is searched on time and ends with "no driver found" noDriverStopAfterMin (15 min) after its
@@ -545,5 +547,372 @@ describe("the end of a booked ride does not need its stored plan", () => {
     await ok(a.command(tripId, "cancel", { reasonCode: "scheduled_vehicle_issue" }));
     await tick();
     await ended(tripId);
+  });
+});
+
+describe("the driver who holds a booked ride is gone in the last hour", () => {
+  /** `a` holds the ride and has not started it; it is `before` minutes before the pickup time. */
+  async function held(before: number, ahead = 120) {
+    const at = minutes(ahead);
+    const tripId = await book(at);
+    await take(a, tripId);
+    await passTo(at, -before);
+    expect(await row(tripId)).toMatchObject({ status: "accepted", driver_id: a.id });
+    return { tripId, at };
+  }
+  const lostNotices = (tripId: string) => told(a.id, tripId, "reservation_lost");
+  /** One minute after another with only `b`'s phone alive. */
+  async function passSilent(min: number) {
+    for (let i = 0; i < min; i++) {
+      sim.clock.now = new Date(sim.clock.now.getTime() + 60_000);
+      await b.heartbeat();
+      await sweep();
+      await tick();
+    }
+  }
+  /** The server's own look for phones it does not hear (drivers/presence.ts). */
+  const sweep = () => sim.db.transaction().execute(async (trx) => setOfflineWithoutPosition(trx, sim.clock.now, await heardAgainAt(trx, sim.clock.now)));
+  const suspend = async (d: Driver) => ok(owner.post(`/admin/drivers/${d.id}/status`, { expectedVersion: (await owner.get(`/admin/drivers/${d.id}`)).body.version, accountStatus: "suspended", note: "check" }));
+  const activate = (d: Driver) => sim.db.updateTable("drivers").set({ account_status: "active" }).where("driver_id", "=", d.id).execute();
+  async function isHis(tripId: string) {
+    expect(await row(tripId)).toMatchObject({ status: "accepted", driver_id: a.id });
+    expect(await lostNotices(tripId)).toBe(0);
+  }
+  /** Not his any more, told once; the other driver near is asked before the pickup time. */
+  async function isLost(tripId: string, at: string) {
+    const t = await row(tripId);
+    expect(t.driver_id).not.toBe(a.id);
+    expect(t.cancelled_driver_ids).toContain(a.id);
+    expect(await lostNotices(tripId)).toBe(1);
+    if (sim.clock.now.getTime() < Date.parse(at) - 5 * 60_000) await passTo(at, -5);
+    else await pass(1);
+    expect(await sim.db.selectFrom("offers").select("offer_id").where("trip_id", "=", tripId).where("driver_id", "=", b.id).execute()).not.toHaveLength(0);
+    expect(await sim.db.selectFrom("offers").select("offer_id").where("trip_id", "=", tripId).where("driver_id", "=", a.id).execute()).toHaveLength(0);
+    expect(await lostNotices(tripId)).toBe(1);
+  }
+
+  it("offline 70 min before pickup: lost at the first look", async () => {
+    const { tripId, at } = await held(70);
+    await goOffline(a);
+    await passTo(at, -56);
+    await isHis(tripId);
+    await pass(1);
+    await isLost(tripId, at);
+  });
+
+  it("offline 50 min before pickup: lost 5 min later", async () => {
+    const { tripId, at } = await held(50);
+    await goOffline(a);
+    await pass(4);
+    await isHis(tripId);
+    await pass(1);
+    await isLost(tripId, at);
+  });
+
+  it("offline 58 min before pickup, before the first look: he too has his 5 min", async () => {
+    const { tripId, at } = await held(58);
+    await goOffline(a);
+    await passTo(at, -54);
+    await isHis(tripId);
+    await pass(1);
+    await isLost(tripId, at);
+  });
+
+  it("suspended 50 min before pickup: lost at once", async () => {
+    const { tripId, at } = await held(50);
+    await suspend(a);
+    await tick();
+    await isLost(tripId, at);
+  });
+
+  it("suspended while he is already offline: lost at once", async () => {
+    const { tripId, at } = await held(50);
+    await goOffline(a);
+    await pass(1);
+    await suspend(a);
+    await tick();
+    await isLost(tripId, at);
+  });
+
+  it("his phone dies 50 min before pickup: set offline as always, lost 5 min after that", async () => {
+    const { tripId, at } = await held(50);
+    let min = 0;
+    while ((await online(a)) === "online" && min++ < 30) await passSilent(1);
+    expect(await online(a)).toBe("offline");
+    await passSilent(4);
+    await isHis(tripId);
+    await passSilent(1);
+    const t = await row(tripId);
+    expect(t.driver_id).not.toBe(a.id);
+    expect(await lostNotices(tripId)).toBe(1);
+    await passSilent(Math.max(1, Math.round((Date.parse(at) - sim.clock.now.getTime()) / 60_000) - 5));
+    expect(await sim.db.selectFrom("offers").select("offer_id").where("trip_id", "=", tripId).where("driver_id", "=", b.id).execute()).not.toHaveLength(0);
+  });
+
+  it("N1 offline, online again after 3 min: he keeps it", async () => {
+    const { tripId } = await held(50);
+    await goOffline(a);
+    await pass(3);
+    await a.goOnline(PLACES.nearSergels);
+    await pass(10);
+    await isHis(tripId);
+  });
+
+  it("N2 offline, online, offline again: lost 5 min after the last time", async () => {
+    const { tripId, at } = await held(50);
+    await goOffline(a);
+    await pass(3);
+    await a.goOnline(PLACES.nearSergels);
+    await pass(1);
+    await goOffline(a);
+    await pass(4);
+    await isHis(tripId);
+    await pass(1);
+    await isLost(tripId, at);
+  });
+
+  it("N3 offline 2 min before pickup: lost 3 min after it, others asked, over at 15", async () => {
+    const { tripId, at } = await held(2);
+    await goOffline(a);
+    await passTo(at, 2);
+    await isHis(tripId);
+    await pass(1);
+    await isLost(tripId, at);
+    await passTo(at, 15);
+    expect((await row(tripId)).status).toBe("expired");
+    expect(await told(rider.id, tripId, "reservation_no_driver_found")).toBe(1);
+  });
+
+  describe("N4 set offline by a block", () => {
+    const driverRow = () => sim.db.selectFrom("drivers").selectAll().where("driver_id", "=", a.id).executeTakeFirstOrThrow();
+    async function losesItInFive(tripId: string, at: string) {
+      expect(await online(a)).toBe("offline");
+      await pass(4);
+      await isHis(tripId);
+      await pass(1);
+      await isLost(tripId, at);
+    }
+
+    it("his car is blocked", async () => {
+      const { tripId, at } = await held(50);
+      const car = await sim.db.selectFrom("vehicles").selectAll().where("vehicle_id", "=", (await driverRow()).vehicle_id!).executeTakeFirstOrThrow();
+      try {
+        await ok(owner.post(`/admin/vehicles/${car.vehicle_id}/review`, { expectedVersion: car.version, decision: "blocked", note: "papers" }));
+        await losesItInFive(tripId, at);
+      } finally {
+        await sim.db.updateTable("vehicles").set({ status: car.status }).where("vehicle_id", "=", car.vehicle_id).execute();
+      }
+    });
+
+    it("his fleet is blocked", async () => {
+      const { tripId, at } = await held(50);
+      const d = await driverRow();
+      await sim.db.insertInto("fleets").values({ fleet_id: "flt_gone", owner_driver_id: b.id, name: "Gone AB", org_number: "556036-0793", address: "Storgatan 1", country: "SE", city_id: "stockholm", zone_id: "Z001", status: "approved", created_at: sim.clock.now, updated_at: sim.clock.now }).execute();
+      await sim.db.updateTable("drivers").set({ fleet_id: "flt_gone", fleet_linked_at: sim.clock.now }).where("driver_id", "=", a.id).execute();
+      try {
+        await ok(owner.post("/admin/fleets/flt_gone/review", { expectedVersion: 1, decision: "blocked", note: "papers" }));
+        await losesItInFive(tripId, at);
+      } finally {
+        await sim.db.updateTable("drivers").set({ fleet_id: d.fleet_id, fleet_linked_at: d.fleet_linked_at, vehicle_id: d.vehicle_id }).where("driver_id", "=", a.id).execute();
+        await sim.db.updateTable("vehicles").set({ driver_id: a.id }).where("vehicle_id", "=", d.vehicle_id!).execute();
+        await sim.db.deleteFrom("fleets").where("fleet_id", "=", "flt_gone").execute();
+      }
+    });
+
+    it("a document of his runs out", async () => {
+      const { tripId, at } = await held(50);
+      const paper = await sim.db.selectFrom("documents").selectAll().where("owner_id", "=", a.id).where("type", "=", "driving_license").executeTakeFirstOrThrow();
+      const until = (at: Date | null) => sim.db.updateTable("documents").set({ expires_at: at }).where("document_id", "=", paper.document_id).execute();
+      try {
+        await until(new Date(sim.clock.now.getTime() - 1000));
+        await offlineIfDocumentsExpired(sim.db, sim.clock.now, a.id);
+        await tick();
+        await losesItInFive(tripId, at);
+      } finally {
+        await until(paper.expires_at);
+      }
+    });
+  });
+
+  it("he starts his own company, so his account waits for approval: lost at once", async () => {
+    const { tripId, at } = await held(50);
+    const d = await sim.db.selectFrom("drivers").selectAll().where("driver_id", "=", a.id).executeTakeFirstOrThrow();
+    try {
+      await ok(a.post("/driver/fleet/start-company", { expectedVersion: d.version, company: { name: "Own AB", orgNumber: "556036-0793", address: "Storgatan 1" } }));
+      await tick();
+      await isLost(tripId, at);
+    } finally {
+      const own = (await sim.db.selectFrom("drivers").select("fleet_id").where("driver_id", "=", a.id).executeTakeFirstOrThrow()).fleet_id;
+      await sim.db.updateTable("drivers").set({ account_type: d.account_type, fleet_id: d.fleet_id, fleet_linked_at: d.fleet_linked_at, vehicle_id: d.vehicle_id }).where("driver_id", "=", a.id).execute();
+      await sim.db.updateTable("vehicles").set({ driver_id: a.id }).where("vehicle_id", "=", d.vehicle_id!).execute();
+      if (own && own !== d.fleet_id) await sim.db.deleteFrom("fleets").where("fleet_id", "=", own).execute();
+    }
+  });
+
+  describe("N5 he is on another trip with a rider on board", () => {
+    let other: Rider;
+    beforeAll(async () => {
+      other = await sim.rider(2);
+    });
+    /** Another rider's live trip, on board, `before` minutes before the pickup time of the ride he holds. */
+    async function busy(before: number) {
+      const { tripId, at } = await held(before);
+      await other.get("/rider/profile");
+      const live = await bookAndAccept(sim, other, a);
+      await drive(a, live.tripId, "in_trip");
+      expect(await online(a)).toBe("on_trip");
+      return { tripId, at, live: live.tripId };
+    }
+
+    it("active: nothing is taken because of his status", async () => {
+      const { tripId } = await busy(62);
+      await pass(20);
+      await isHis(tripId);
+    });
+
+    it("suspended: the ride he holds is lost at once, his trip runs on", async () => {
+      const { tripId, at, live } = await busy(50);
+      await suspend(a);
+      await tick();
+      expect(await row(live)).toMatchObject({ status: "in_trip", driver_id: a.id });
+      await isLost(tripId, at);
+      expect(await row(live)).toMatchObject({ status: "in_trip", driver_id: a.id });
+    });
+
+    it("he asks to go offline after the trip: kept while he drives, lost 5 min after its end", async () => {
+      const { tripId, at, live } = await busy(50);
+      await ok(a.post("/driver/availability", { expectedVersion: (await a.get("/driver/profile")).body.version, onlineStatus: "offline" }));
+      await pass(6);
+      await isHis(tripId);
+      await ok(a.command(live, "complete", {}));
+      expect(await online(a)).toBe("offline");
+      await pass(4);
+      await isHis(tripId);
+      await pass(1);
+      await isLost(tripId, at);
+    });
+
+    it("his car is blocked during the trip: offline at its end, the held ride lost 5 min later", async () => {
+      const { tripId, at, live } = await busy(50);
+      const car = await sim.db.selectFrom("vehicles").selectAll().where("vehicle_id", "=", (await sim.db.selectFrom("drivers").select("vehicle_id").where("driver_id", "=", a.id).executeTakeFirstOrThrow()).vehicle_id!).executeTakeFirstOrThrow();
+      try {
+        await ok(owner.post(`/admin/vehicles/${car.vehicle_id}/review`, { expectedVersion: car.version, decision: "blocked", note: "papers" }));
+        await pass(6);
+        await isHis(tripId);
+        await ok(a.command(live, "complete", {}));
+        await tick();
+        expect(await online(a)).toBe("offline");
+        await pass(4);
+        await isHis(tripId);
+        await pass(1);
+        await isLost(tripId, at);
+      } finally {
+        await sim.db.updateTable("vehicles").set({ status: car.status }).where("vehicle_id", "=", car.vehicle_id).execute();
+      }
+    });
+  });
+
+  it("N6 suspended 3 hours before, active again 2 hours before: he keeps it", async () => {
+    const { tripId, at } = await held(180, 240);
+    await suspend(a);
+    await pass(60);
+    await activate(a);
+    await a.goOnline(PLACES.nearSergels);
+    await passTo(at, -50);
+    await isHis(tripId);
+  });
+
+  it("N7 suspended 3 hours before and still so: lost at the first look", async () => {
+    const { tripId, at } = await held(180, 240);
+    await suspend(a);
+    await passTo(at, -56);
+    await isHis(tripId);
+    await pass(1);
+    await isLost(tripId, at);
+  });
+
+  describe("N8 no server for 10 min in the last hour", () => {
+    /** Nothing ran and nobody was heard for `min` minutes; the no-position job notes the moment it hears again. */
+    async function outage(min: number) {
+      sim.clock.now = new Date(sim.clock.now.getTime() + min * 60_000);
+      await sim.db.insertInto("timers").values({ kind: "no_fix_offline", ref_id: "all", due_at: new Date(sim.clock.now.getTime() + 24 * 3600_000), payload: JSON.stringify({ heardAgainAt: sim.clock.now.toISOString() }) }).execute();
+      await sweep();
+      await tick();
+    }
+    afterEach(async () => {
+      await sim.db.deleteFrom("timers").where("kind", "=", "no_fix_offline").execute();
+    });
+
+    it("he was online: he keeps it", async () => {
+      const { tripId } = await held(50);
+      await outage(10);
+      await pass(6);
+      expect(await online(a)).toBe("online");
+      await isHis(tripId);
+    });
+
+    it("he was offline and comes back online right after it: he keeps it", async () => {
+      const { tripId } = await held(50);
+      await goOffline(a);
+      await outage(10);
+      await isHis(tripId);
+      await a.goOnline(PLACES.nearSergels);
+      await pass(10);
+      await isHis(tripId);
+    });
+
+    it("he stays offline: lost when the wait after it is over", async () => {
+      const { tripId, at } = await held(50);
+      await goOffline(a);
+      await outage(10);
+      await isHis(tripId);
+      await pass(10);
+      await isLost(tripId, at);
+    });
+  });
+
+  it("N9 he started the ride and is then suspended: not this rule, the ride stays his", async () => {
+    const { tripId } = await held(50);
+    await ok(a.post(`/driver/reservations/${tripId}/start`, {}));
+    await suspend(a);
+    await pass(10);
+    expect(await row(tripId)).toMatchObject({ status: "driver_to_pickup", driver_id: a.id });
+    expect(await lostNotices(tripId)).toBe(0);
+  });
+
+  it("N10 the check and his 'go online' at the same moment: one end, and the notice only when he lost it", async () => {
+    for (let i = 0; i < 4; i++) {
+      const { tripId } = await held(50);
+      await goOffline(a);
+      await pass(4);
+      await a.fix(PLACES.nearSergels);
+      const version = (await a.get("/driver/profile")).body.version as number;
+      sim.clock.now = new Date(sim.clock.now.getTime() + 60_000);
+      const [res] = await Promise.all([a.post("/driver/availability", { expectedVersion: version, onlineStatus: "online" }), sim.worker.runDue()]);
+      expect([200, 409]).toContain(res.status);
+      await pass(6);
+      const t = await row(tripId);
+      expect(await lostNotices(tripId)).toBe(t.driver_id === a.id ? 0 : 1);
+      if (res.status === 200 && t.driver_id === a.id) expect(t.status).toBe("accepted");
+      await sim.db.updateTable("trips").set({ status: "cancelled_by_admin" }).where("trip_id", "=", tripId).execute();
+      await sim.db.updateTable("offers").set({ status: "withdrawn" }).where("status", "=", "open").execute();
+      open = [];
+      await fresh(60);
+    }
+    expect(sim.timerErrors).toEqual([]);
+  });
+
+  it("N11 offline 12 min after pickup: lost at 17, past its end, over at once", async () => {
+    const { tripId, at } = await held(0);
+    await passTo(at, 12);
+    await goOffline(a);
+    await passTo(at, 16);
+    await isHis(tripId);
+    await pass(1);
+    await tick();
+    expect((await rider.trip(tripId))).toMatchObject({ status: "expired", reservation: { noDriverFound: true } });
+    expect(await lostNotices(tripId)).toBe(1);
+    expect(await offers(tripId)).toBe(0);
+    expect(await told(rider.id, tripId, "reservation_no_driver_found")).toBe(1);
   });
 });
