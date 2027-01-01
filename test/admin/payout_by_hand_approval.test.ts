@@ -3,6 +3,7 @@ import { sql } from "kysely";
 import { fakeOsrm, PLACES, Sim, until, type Admin, type Driver, type Json } from "../e2e/harness.js";
 import { recordPaidToMovera } from "../../src/admin/driversOwing.js";
 import { createPayout } from "../../src/admin/payouts.js";
+import { base32Decode, totpCode, totpStep } from "../../src/admin/totp.js";
 import type { Trx } from "../../src/db/db.js";
 
 /** A payout by hand that waits for a second admin: unchanged = approved and made, changed = rejected with payout_changed. */
@@ -14,6 +15,7 @@ let driver: Driver;
 const db = () => sim.database.db;
 const money = (amountMinor: number, currency = "SEK") => ({ amountMinor, currency });
 
+const PASSWORD = "a long e2e test password";
 let n = 0;
 async function earn(amountMinor: number, currency: "SEK" | "EUR" = "SEK", on: Pick<Trx, "selectFrom" | "insertInto"> = db()) {
   const row = await on.selectFrom("drivers").select("zone_ids").where("driver_id", "=", driver.id).executeTakeFirstOrThrow();
@@ -205,4 +207,123 @@ it("N3 a payout adjustment that waited keeps no preview: approved as asked, also
   await earn(1_000);
   expect((await approve(asked.body["approvalId"]))["status"]).toBe("approved");
   expect((await db().selectFrom("payout_adjustments").select("amount_minor").execute()).map((a) => Number(a.amount_minor))).toEqual([50_000]);
+});
+
+/**
+ * One admin, no second one asked: the maximum is judged on a count, then the payout is made. `landing` stops the server
+ * between the two and lets `writes[0]` land there; `writes[1]` lands the same way when the server counts and makes again.
+ */
+describe("a payout that one admin makes is judged on what is really made, also when his money changes at that moment", () => {
+  const GATES = 918_273_000;
+  const create = (body: Json = {}) => owner.post("/admin/payouts", { driverId: driver.id, from: new Date(sim.clock.now.getTime() - 86_400_000).toISOString(), to: sim.clock.now.toISOString(), approvalAware: true, ...body });
+  const maximum = (SEK: number, on = true) => db().updateTable("admin_approval_settings").set({ on_switch: on, max_minor: JSON.stringify({ SEK, EUR: 100 }) }).execute();
+  const seen = (r: { status: number; body: Json }) => ({ status: r.status, reason: r.body["reason"] ?? null, amount: r.body["amount"]?.["amountMinor"] ?? null });
+  const amounts = async () => (await payouts()).map((p) => p.amountMinor);
+  const waiting = async () => (await db().selectFrom("approvals").select(["status", "amount_minor"]).execute()).map((a) => [a.status, Number(a.amount_minor)]);
+  const audited = async () => (await sql<{ action: string; gate: number }>`SELECT action, (detail->>'gateMinor')::int AS gate FROM admin_audit WHERE target_id = ${driver.id} AND action LIKE 'money.payout_create%' ORDER BY action`.execute(db())).rows.map((a) => [a.action, a.gate]);
+
+  /** Every payout row written waits at its own gate (1 = the count, 2 = the making, 3 = the count again, ...); gates 1 and 3 are held until the write is in. */
+  async function landing<T>(go: () => Promise<T>, ...writes: (() => Promise<unknown>)[]): Promise<T> {
+    await sql`CREATE SEQUENCE test_gate`.execute(db());
+    await sql`CREATE FUNCTION test_gate() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock_shared(${sql.lit(GATES)} + nextval('test_gate')); RETURN NEW; END $$`.execute(db());
+    await sql`CREATE TRIGGER test_gate BEFORE INSERT ON payouts FOR EACH ROW EXECUTE FUNCTION test_gate()`.execute(db());
+    try {
+      return await db().connection().execute(async (gate) => {
+        for (const i of writes.keys()) await sql`SELECT pg_advisory_lock(${GATES + 2 * i + 1}::bigint)`.execute(gate);
+        const answer = go();
+        for (const [i, write] of writes.entries()) {
+          const stopped = await until(async () => (await sql<{ n: number }>`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = ${GATES + 2 * i + 1}::bigint AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`.execute(gate)).rows[0]!.n > 0);
+          if (stopped) await write();
+          await sql`SELECT pg_advisory_unlock(${GATES + 2 * i + 1}::bigint)`.execute(gate);
+          if (!stopped) break;
+        }
+        return answer;
+      });
+    } finally {
+      await sql`DROP TRIGGER test_gate ON payouts`.execute(db());
+      await sql`DROP FUNCTION test_gate()`.execute(db());
+      await sql`DROP SEQUENCE test_gate`.execute(db());
+    }
+  }
+  // A driver of its own each time: what he was paid in the last 24 h counts for the maximum, and the audit is never emptied.
+  const someoneElse = async () => {
+    const id = `drv_byhand_${n++}`;
+    await sql`INSERT INTO drivers SELECT (jsonb_populate_record(d, ${JSON.stringify({ driver_id: id, phone: `+4670174${String(7000 + n)}`, email: null })}::jsonb)).* FROM drivers d WHERE driver_id = ${driver.id}`.execute(db());
+    driver = { id } as Driver;
+  };
+  beforeEach(someoneElse);
+
+  it("over the maximum by money that lands then: nothing is made, a second admin is asked for the new amount", async () => {
+    await maximum(50_000);
+    await earn(50_000);
+    const res = await landing(create, () => earn(777));
+    expect(res.status, JSON.stringify(res.body)).toBe(202);
+    expect([await amounts(), await open(), await waiting()]).toEqual([[], 2, [["pending_approval", 50_777]]]);
+    expect(await audited()).toEqual([["money.payout_create.requested", 50_777]]);
+    expect((await approve(res.body["approvalId"]))["status"]).toBe("approved");
+    expect(await amounts()).toEqual([50_777]);
+  });
+  it("another currency goes over its maximum: nothing is made, a second admin is asked", async () => {
+    await maximum(50_000);
+    await earn(50_000);
+    expect((await landing(create, () => earn(20_000, "EUR"))).status).toBe(202);
+    expect(await amounts()).toEqual([]);
+  });
+  it("an older admin page is told to reload, nothing is made or asked", async () => {
+    await maximum(50_000);
+    await earn(50_000);
+    expect(seen(await landing(() => create({ approvalAware: undefined }), () => earn(777)))).toEqual({ status: 409, reason: "admin_update_required", amount: null });
+    expect([await amounts(), await waiting(), await audited()]).toEqual([[], [], []]);
+  });
+  it("still within the maximum, or no maximum at all: made, and the audit names the amount that is paid", async () => {
+    for (const on of [true, false]) {
+      await maximum(on ? 10_000_000 : 1, on);
+      await someoneElse();
+      await earn(50_000);
+      expect(seen(await landing(create, () => earn(777)))).toEqual({ status: 201, reason: null, amount: 50_777 });
+      expect([await amounts(), await audited()]).toEqual([[50_777], [["money.payout_create", 50_777]]]);
+    }
+  });
+  it("nothing to pay when it is counted, money over the maximum lands then: a second admin is asked", async () => {
+    await maximum(50_000);
+    await earn(1_000);
+    await db().updateTable("earnings_entries").set({ at: new Date(sim.clock.now.getTime() - 5 * 86_400_000) }).execute(); // not in the period
+    const counted = during(create, (trx) => earn(60_000, "SEK", trx));
+    expect((await counted).status).toBe(202);
+    expect([await amounts(), await waiting()]).toEqual([[], [["pending_approval", 60_000]]]);
+  });
+  it("it changes twice: try again, nothing is made or asked; pressed again it is right", async () => {
+    await maximum(10_000_000);
+    await earn(50_000);
+    expect(seen(await landing(create, () => earn(777), () => earn(5)))).toEqual({ status: 503, reason: "server_busy", amount: null });
+    expect([await amounts(), await open(), await waiting(), await audited()]).toEqual([[], 3, [], []]);
+    expect(seen(await create())).toEqual({ status: 201, reason: null, amount: 50_782 });
+    expect(await audited()).toEqual([["money.payout_create", 50_782]]);
+  });
+
+  describe("the only admin who can approve", () => {
+    let secret: string;
+    const code = () => totpCode(base32Decode(secret), totpStep(sim.clock.now));
+    beforeAll(async () => {
+      await db().updateTable("admins").set({ active: false }).where("admin_id", "!=", await adminId(owner)).execute();
+      secret = (await owner.post("/admin/auth/totp/enrol", { password: PASSWORD })).body["secret"];
+      expect((await owner.post("/admin/auth/totp/enrol/confirm", { code: code() })).status).toBe(200);
+      await sim.advance(60);
+    });
+    it("over the maximum by money that lands then: his code is asked, nothing is made", async () => {
+      await maximum(50_000);
+      await earn(50_000);
+      expect(seen(await landing(create, () => earn(777)))).toEqual({ status: 403, reason: "second_factor_required", amount: null });
+      expect([await amounts(), await audited()]).toEqual([[], []]);
+    });
+    it("with his code: made, the audit names the amount that is paid, and the code is used up once", async () => {
+      await earn(50_000);
+      const secondFactor = { totpCode: code() };
+      expect(seen(await landing(() => create({ secondFactor }), () => earn(777)))).toEqual({ status: 201, reason: null, amount: 50_777 });
+      expect([await amounts(), await audited()]).toEqual([[50_777], [["money.payout_create.self_approved_2fa", 50_777]]]);
+      await earn(9_000);
+      expect(seen(await create({ secondFactor }))).toMatchObject({ status: 403, reason: "invalid_totp_code" });
+      expect(await amounts()).toEqual([50_777]);
+    });
+  });
 });
