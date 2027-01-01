@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.352",
+  "version": "0.18.353",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -984,7 +984,7 @@
       "code": "1234"
     },
     "devices": {
-      "note": "POST /push/devices { token, provider, platform, appVersion?, locale? } registers the device for push, keyed by token and actor; POST /push/devices/unregister { token } on sign-out. The same for rider and driver.",
+      "note": "POST /push/devices { token, provider, platform, appVersion?, locale? } registers the device for push, keyed by token and actor; POST /push/devices/unregister { token } on sign-out. The same for rider and driver. v0.18.353: a push goes only to a phone whose sign-in is alive when it is sent; a sign-in ended by the server loses its push address. One exception: a phone whose sign-in was just ended by a sign-in on another phone or by a change of the phone number or e-mail still gets the notice about that one event (signed_in_elsewhere, phone_changed, email_changed), once, and nothing else.",
       "providers": [
         "fcm",
         "apns"
