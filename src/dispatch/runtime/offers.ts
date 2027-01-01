@@ -7,7 +7,9 @@ import { liveDocument } from "../../config/service.js";
 import { autoOfflineIfDue, COUNTING_KINDS, countsAsIgnored } from "../autoOffline.js";
 import { queueOfferPush } from "../offerPush.js";
 import { appPaymentMethodField, viewerPaymentMethod } from "../../payments/appMethods.js";
+import { TERMINAL, type TripStatus } from "../../rules/transitions.js";
 import { moveraDiscountOf } from "../../finance/moveraCredit.js";
+import { lockPlaces, toTheBack } from "../../airportQueue/service.js";
 
 /* ---------------------------------------------------------------- offers */
 
@@ -18,7 +20,29 @@ export async function loadOffer(ex: Executor, offerId: string, lock = false) {
   return query.executeTakeFirst();
 }
 
-export function offerView(offer: NonNullable<OfferRow>, trip: TripRow): Record<string, unknown> {
+/**
+ * contract.json#driverOffers.closedOffer: whether the offer's driver gets the places and the measures of the ride. Yes
+ * while he can still take it (open, and its time not over when `now` is given), and while the ride he took is his and
+ * not ended. Asked at the moment of the read, so a change of the ride counts at once.
+ */
+export function driverSeesPlaces(offer: { status: string; driver_id: string; expires_at: Date }, trip: { driver_id: string | null; status: string }, now?: Date): boolean {
+  if (offer.status === "open") return now === undefined || offer.expires_at.getTime() > now.getTime();
+  return offer.status === "claimed" && trip.driver_id === offer.driver_id && !TERMINAL.has(trip.status as TripStatus);
+}
+
+/** The fields of an offer that tell where the ride goes and how far it is. */
+const PLACES_AND_MEASURES = ["pickup", "dropoff", "stops", "routePolyline", "pickupEtaSeconds", "pickupMeters", "tripSeconds", "tripMeters"];
+export function withoutPlaces(offer: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(offer).filter(([key]) => !PLACES_AND_MEASURES.includes(key)));
+}
+
+/** An offer as its driver may read it; staff reads name the viewer "admin" and get it whole. `now`: for a read. */
+export function offerView(offer: NonNullable<OfferRow>, trip: TripRow, viewer: "driver" | "admin" = "driver", now?: Date): Record<string, unknown> {
+  const whole = wholeOffer(offer, trip);
+  return viewer === "admin" || driverSeesPlaces(offer, trip, now) ? whole : withoutPlaces(whole);
+}
+
+function wholeOffer(offer: NonNullable<OfferRow>, trip: TripRow): Record<string, unknown> {
   const money = (minor: string | number) => ({ amountMinor: Number(minor), currency: offer.currency });
   // A Movera bonus is inside the fare and earnings the driver sees (contract.json#adminDispatch.driverBonus).
   // Owner bug 2026-11-01: only the money (and badge) the admin added for this kind of offer (bonusScope.ts).
@@ -95,6 +119,10 @@ export class FeedQueue {
   async flush(trx: Trx, now: Date, alsoLock: string[] = []): Promise<void> {
     const ids = [...new Set([...this.drivers(), ...alsoLock])].sort();
     if (ids.length === 0) return;
+    // contract.json#airportQueue.decline: every declined and every missed offer passes here once, in the transaction that
+    // closed it. A driver's place in an airport line is locked before his driver row, for an accept (alsoLock) too.
+    await toTheBack(trx, this.events.filter((e) => ["declined", "expired"].includes(String(e.offer["status"]))).map((e) => String(e.offer["offerId"])));
+    if (alsoLock.length > 0) await lockPlaces(trx, alsoLock);
     await trx.selectFrom("drivers").select("driver_id").where("driver_id", "in", ids).orderBy("driver_id").forUpdate().execute();
     // v0.8.0 (contract.json#autoOffline): an expired Exclusive offer may end a run that sets the driver offline;
     // v0.18.6 (owner G4-E3 "Count them"): a hand-sent (assigned) one too. v0.18.120 (owner 2026-11-16 "It count when

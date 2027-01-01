@@ -43,6 +43,6 @@ export async function callRoutes(app: FastifyInstance, deps: CallDeps): Promise<
     const who = await authenticateAdmin(request, guard, "trips.read");
     const { tripId } = parseBody(z.object({ tripId: ID }), request.params);
     const trip = await adminTrip(deps.db, who, tripId);
-    return tripCallLog(deps.db, trip.trip_id);
+    return tripCallLog(deps.db, trip.trip_id, now());
   });
 }

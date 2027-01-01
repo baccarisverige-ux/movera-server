@@ -1,15 +1,19 @@
 import { recordPaidToMovera } from "../admin/driversOwing.js";
 import { nextPayoutOf, payoutSentNotice } from "../admin/payouts.js";
+import { DISPUTE_LABEL } from "../admin/payoutDetails.js";
 import { freezePayoutSummary } from "../admin/payoutSummary.js";
 import type { Db, Executor, Trx } from "../db/db.js";
 import { countryHome } from "../drivers/payRequest.js";
 import { sql, type RawBuilder } from "kysely";
 import { moveraBalanceOf, owedByDriver, PAID_AFTER_PAYOUT } from "../drivers/owes.js";
 import { ApiError } from "../http/errors.js";
+import { newId } from "../ids.js";
+import { pickNoticeLanguage, TEXT_LANGUAGE } from "../notifications/noticeLanguage.js";
 import { cardFlows } from "./rideCard.js";
 import { CASH_ONLY_COUNTRIES } from "./cardZone.js";
 import { alertOnce } from "./cardEvents.js";
-import { CARD_JOB_LOCK, noteFailure, noteSuccess, notBackedOff, recordOp, stripeOnce, withRunLock } from "./cardOps.js";
+import { CARD_JOB_LOCK, LEASE_MS, noteFailure, noteSuccess, notBackedOff, OpBusy, plannedOp, recordOp, solveRefusedAlert, stripeOnce, withRunLock } from "./cardOps.js";
+import { credit } from "../trips/ride/money.js";
 import type { StripeCardApi } from "./stripe.js";
 import "./cardSchema.js";
 import { baselineFromAccount, driverBankHoldView, driverPayable, noBankHoldSql, runningBankHold } from "./bankChange.js";
@@ -288,16 +292,105 @@ export async function transferDriver(db: Db, card: StripeCardApi, driverId: stri
   return sent;
 }
 
+type HeldShare = { payout_id: string; trip_id: string; driver_id: string; currency: string; account_id: string };
+/** What a release was last planned with; `changed`: no longer the first amount, so it goes out under a key of its own. */
+type ReleasePayload = { amountMinor: number; changed?: true; notSent?: number[] };
+const releaseKey = (i: HeldShare) => `card_hold_release:${i.payout_id}:${i.trip_id}`;
+
+/**
+ * A planned release that was not finished and whose amount is no longer his (a lost dispute kept a part since). Stripe is
+ * asked first, with the op leased (nobody sends it meanwhile) and no transaction open. Made after all: it is recorded as
+ * it was sent. Not there: the plan takes the present amount in ONE write, so there is never an old and a new plan side by
+ * side; the send then uses a key that names that amount (releaseHeldShares).
+ */
+async function replanRelease(db: Db, card: StripeCardApi, key: string, amount: number, now: Date): Promise<void> {
+  const op = () => db.updateTable("card_ops").where("op_key", "=", key).where("status", "=", "pending");
+  const leased = await op().set({ lease_until: new Date(now.getTime() + LEASE_MS) }).where((eb) => eb.or([eb("lease_until", "is", null), eb("lease_until", "<=", now)])).returning("payload").executeTakeFirst();
+  if (!leased) throw new OpBusy(key);
+  try {
+    const found = await card.findTransferByGroup(key);
+    if (found) {
+      await recordOp(db, key, { id: found.id, ok: true }, now);
+      await solveRefusedAlert(db, key, "card_job", now);
+      return;
+    }
+    const old = leased.payload as ReleasePayload;
+    const payload: ReleasePayload = { amountMinor: amount, changed: true, notSent: [...(old.notSent ?? []), old.amountMinor] };
+    await op().set({ payload: JSON.stringify(payload) }).execute();
+  } finally {
+    await db.updateTable("card_ops").set({ lease_until: null }).where("op_key", "=", key).execute();
+  }
+}
+
+/**
+ * Records a finished release (trip, then share locked, as a lost dispute locks them). Stripe sent more than is his now, when
+ * a dispute was lost after that send: that part was not kept but paid, so it is a share already paid and comes off his next
+ * payout ("Other", contract.json#cardPayments.disputes), on the record of the dispute that kept it. False: done already.
+ */
+async function recordRelease(db: Db, item: HeldShare, transferId: string | null, now: Date): Promise<boolean> {
+  return db.transaction().execute(async (trx) => {
+    await trx.selectFrom("trips").select("trip_id").where("trip_id", "=", item.trip_id).forUpdate().execute();
+    const share = await trx.selectFrom("card_transfer_items").select(["amount_minor", "forfeited_minor", "outcome"]).where("payout_id", "=", item.payout_id).where("trip_id", "=", item.trip_id).forUpdate().executeTakeFirst();
+    if (!share || share.outcome === "released") return false;
+    const his = Number(share.amount_minor) - Number(share.forfeited_minor);
+    // What was really sent, as its answer was recorded; found at Stripe later: what the plan said (never replaced once sent).
+    const op = transferId ? await plannedOp(trx, releaseKey(item)) : null;
+    const sent = typeof op?.result["sentMinor"] === "number" ? op.result["sentMinor"] : (op?.amountMinor ?? his);
+    const over = Math.max(0, sent - his);
+    await trx.updateTable("card_transfer_items").set({ outcome: "released", release_transfer_id: transferId, released_at: now, forfeited_minor: sql`forfeited_minor - ${over}` }).where("payout_id", "=", item.payout_id).where("trip_id", "=", item.trip_id).execute();
+    if (over === 0) return true;
+    const disputes = await trx.selectFrom("card_dispute_adjustments").select(["dispute_id", "held_kept_minor", "entry_id"]).where("trip_id", "=", item.trip_id).where("held_kept_minor", ">", "0").orderBy("created_at").orderBy("dispute_id").forUpdate().execute();
+    let left = over;
+    for (const d of disputes) {
+      const part = Math.min(left, Number(d.held_kept_minor));
+      if (part <= 0) break;
+      left -= part;
+      const entryId = await credit(trx, { driverId: item.driver_id, tripId: item.trip_id, kind: "adjustment", currency: item.currency, amount: -part }, now);
+      // A dispute names one payout line. One that had its own already keeps that one; the new entry gets its own "Other" line.
+      if (d.entry_id !== null && entryId) await disputeLine(trx, item, { entryId, amountMinor: -part }, now);
+      await trx.updateTable("card_dispute_adjustments").set({ held_kept_minor: sql`held_kept_minor - ${part}`, ...(d.entry_id === null ? { payout_line_minor: sql`payout_line_minor + ${part}`, entry_id: entryId ?? null } : {}) }).where("dispute_id", "=", d.dispute_id).execute();
+    }
+    // Never dropped: without a dispute that kept it, nothing is written and the job's own alert tells the admin after 8 tries.
+    if (left > 0) throw new Error("a held share was sent with a part no lost dispute has on record");
+    await trx.updateTable("trips").set({ driver_adjustments_minor: sql`driver_adjustments_minor - ${over}` }).where("trip_id", "=", item.trip_id).execute();
+    return true;
+  });
+}
+
+/** A second payout line of one lost dispute: listed under "Other" as that dispute's first line is (admin/payoutDetails.ts). */
+async function disputeLine(trx: Trx, item: HeldShare, entry: { entryId: string; amountMinor: number }, now: Date): Promise<void> {
+  const who = await trx.selectFrom("drivers").select([TEXT_LANGUAGE, "country"]).where("driver_id", "=", item.driver_id).executeTakeFirst();
+  const reason = DISPUTE_LABEL[pickNoticeLanguage(who?.language, who?.country)];
+  await trx.insertInto("payout_adjustments").values({ adjustment_id: newId("adj", now.getTime()), driver_id: item.driver_id, type: "dispute", reason, trip_id: item.trip_id, currency: item.currency, amount_minor: entry.amountMinor, entry_id: entry.entryId, created_by: null, created_at: now }).execute();
+}
+
+/**
+ * Shares lost disputes kept whole while an earlier try of their release may have reached Stripe: never sent, only recorded.
+ * A query of its own: as an OR in the one below it made Postgres compile that whole query first (17 s instead of 20 ms).
+ */
+async function keptButMaybeSent(db: Db, now: Date, limit: number): Promise<HeldShare[]> {
+  return db
+    .selectFrom("card_transfer_items as i")
+    .innerJoin("driver_payout_accounts as a", "a.driver_id", "i.driver_id")
+    .select(["i.payout_id", "i.trip_id", "i.driver_id", "i.currency", "a.account_id"])
+    .where("i.held", "=", true)
+    .where("i.outcome", "=", "forfeited")
+    .where(maybeSentSql(sql`'card_hold_release:' || i.payout_id || ':' || i.trip_id`))
+    .where(notBackedOff(sql<string>`'release:' || i.payout_id || ':' || i.trip_id`, now))
+    .limit(limit)
+    .execute();
+}
+
 /**
  * Fable deep audit H2: a held-out ride share is sent once its money is settled (trips.card_available_on reached) and no
  * dispute of that ride is open; after a lost dispute only its rest (amount − forfeited_minor) is sent (cardEvents.ts). Outbox key
  * card_hold_release:<payout>:<trip>.
  */
 export async function releaseHeldShares(db: Db, card: StripeCardApi, now: Date, limit = 50): Promise<number> {
-  const items = await db
+  const items: HeldShare[] = await db
     .selectFrom("card_transfer_items as i")
     .innerJoin("driver_payout_accounts as a", "a.driver_id", "i.driver_id")
-    .select(["i.payout_id", "i.trip_id", "i.driver_id", "i.currency", "i.amount_minor", "i.forfeited_minor", "a.account_id"])
+    .select(["i.payout_id", "i.trip_id", "i.driver_id", "i.currency", "a.account_id"])
     .where("i.held", "=", true)
     .where("i.outcome", "is", null)
     .where("a.status", "=", "active")
@@ -311,32 +404,37 @@ export async function releaseHeldShares(db: Db, card: StripeCardApi, now: Date, 
     .where(sql<boolean>`(NOT ${sendStopSql(sql.ref("i.payout_id"))} OR ${maybeSentSql(sql`'card_hold_release:' || i.payout_id || ':' || i.trip_id`)})`)
     .limit(limit)
     .execute();
+  items.push(...(await keptButMaybeSent(db, now, limit)));
   let released = 0;
   for (const item of items) {
-    const key = `card_hold_release:${item.payout_id}:${item.trip_id}`;
+    const key = releaseKey(item);
     const ref = `release:${item.payout_id}:${item.trip_id}`;
     try {
-      // v0.18.226 (payoutHold.bankChange.payable): checked again under his row lock right before the transfer.
-      const stopped = await db.transaction().execute(async (trx) => {
-        if (!(await driverPayable(trx, item.driver_id, now))) return null;
-        const waits = await isSendStopped(trx, item.payout_id);
-        if (!waits) await forgetNotSent(trx, key);
-        return waits;
+      // v0.18.226 (payoutHold.bankChange.payable): checked again under his row lock right before the transfer. Owner
+      // 2026-12-14: after a lost dispute only the part Movera kept (forfeited_minor) stays; the rest is sent, as it stands
+      // now, read under the share's lock (the lost dispute takes it too; share before driver, as there).
+      const claim = await db.transaction().execute(async (trx) => {
+        const share = await trx.selectFrom("card_transfer_items").select(["amount_minor", "forfeited_minor", "outcome"]).where("payout_id", "=", item.payout_id).where("trip_id", "=", item.trip_id).forUpdate().executeTakeFirst();
+        if (!share || share.outcome === "released" || !(await driverPayable(trx, item.driver_id, now))) return null;
+        const onlyRecord = share.outcome === "forfeited" || (await isSendStopped(trx, item.payout_id));
+        if (!onlyRecord) await forgetNotSent(trx, key);
+        return { onlyRecord, amount: Number(share.amount_minor) - Number(share.forfeited_minor) };
       });
-      if (stopped === null) continue;
-      // Owner 2026-12-14: after a lost dispute only the part Movera kept (forfeited_minor) stays; the rest is sent.
-      const amount = Number(item.amount_minor) - Number(item.forfeited_minor);
+      if (claim === null) continue;
+      const { amount } = claim;
       let transferId: string | null = null;
-      if (stopped) {
+      if (claim.onlyRecord) {
         transferId = await sentBefore(db, card, key, now);
         if (!transferId) continue;
       } else if (amount > 0) {
+        const planned = await plannedOp(db, key);
+        if (planned?.status === "pending" && planned.amountMinor !== null && planned.amountMinor !== amount) await replanRelease(db, card, key, amount, now);
         // Fable final review (SHOULD): the release amount is stored with its key; a rerun sends the stored amount.
-        const op = await stripeOnce<{ amountMinor: number }>(
+        const op = await stripeOnce<ReleasePayload>(
           db,
           { key, kind: "transfer", ref: item.payout_id, payload: { amountMinor: amount } },
           now,
-          async (p, stripeKey) => ({ id: (await card.transfer({ amountMinor: p.amountMinor, currency: item.currency, destination: item.account_id, metadata: { purpose: "driver_payout_release", payoutId: item.payout_id, tripId: item.trip_id, driverId: item.driver_id, op: key }, idempotencyKey: stripeKey, transferGroup: key })).id, ok: true }),
+          async (p, stripeKey) => ({ id: (await card.transfer({ amountMinor: p.amountMinor, currency: item.currency, destination: item.account_id, metadata: { purpose: "driver_payout_release", payoutId: item.payout_id, tripId: item.trip_id, driverId: item.driver_id, op: key }, idempotencyKey: p.changed ? `${stripeKey}:a${p.amountMinor}` : stripeKey, transferGroup: key })).id, ok: true, result: { sentMinor: p.amountMinor } }),
           async () => {
             const found = await card.findTransferByGroup(key);
             return found ? { id: found.id, ok: true } : null;
@@ -347,8 +445,7 @@ export async function releaseHeldShares(db: Db, card: StripeCardApi, now: Date, 
         if (op.status !== "done") continue;
         transferId = op.stripeId;
       }
-      const done = await db.updateTable("card_transfer_items").set({ outcome: "released", release_transfer_id: transferId, released_at: now }).where("payout_id", "=", item.payout_id).where("trip_id", "=", item.trip_id).where("outcome", "is", null).executeTakeFirst();
-      if (Number(done.numUpdatedRows) > 0) released++;
+      if (await recordRelease(db, item, transferId, now)) released++;
       await noteSuccess(db, ref, now);
     } catch (error) {
       await noteFailure(db, ref, error, now).catch(() => 0);
