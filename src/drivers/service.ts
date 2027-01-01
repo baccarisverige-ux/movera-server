@@ -121,9 +121,11 @@ export type DriverRow = {
 
 type Fix = { lat: number; lng: number; accuracy: number; heading?: number; speedMps?: number; moving?: boolean; measuredAt: string; resentAt?: string | undefined };
 
-export async function loadDriver(ex: Executor, driverId: string, lock = false): Promise<DriverRow> {
+/** `lock` "ride": FOR NO KEY UPDATE, for a command that also holds his trips (drivers/standing.ts says why). */
+export async function loadDriver(ex: Executor, driverId: string, lock: boolean | "ride" = false): Promise<DriverRow> {
   let query = ex.selectFrom("drivers").selectAll().where("driver_id", "=", driverId);
-  if (lock) query = query.forUpdate();
+  if (lock === "ride") query = query.forNoKeyUpdate();
+  else if (lock) query = query.forUpdate();
   const row = await query.executeTakeFirst();
   if (row === undefined) throw new ApiError("not_found", "No such driver.", { reason: "driver_not_found" });
   return row as unknown as DriverRow;

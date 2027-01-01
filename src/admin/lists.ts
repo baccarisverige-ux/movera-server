@@ -17,6 +17,7 @@ import { markSetOffline } from "../drivers/offlineReason.js";
 import { riderView } from "../riders/service.js";
 import { COUNTRY_WALLET_CURRENCY, riderPlaces } from "../riders/place.js";
 import "../riders/walletSchema.js";
+import { lockQueuedTrips, sendQueuedBack } from "../trips/ride/cancel.js";
 import { withEta } from "../trips/eta.js";
 import { TERMINAL, type TripStatus } from "../rules/transitions.js";
 import { audit } from "./audit.js";
@@ -275,7 +276,8 @@ export async function listAudit(ex: Executor, who: Principal, input: { cursor?: 
 /* ---------------------------------------------------------------- account status */
 
 export async function setDriverStatus(trx: Trx, who: Principal, driverId: string, body: { expectedVersion: number; accountStatus: "pending" | "active" | "on_hold" | "suspended"; note: string }, now: Date) {
-  const row = await loadDriver(trx, driverId, true);
+  if (body.accountStatus !== "active") await lockQueuedTrips(trx, [driverId]);
+  const row = await loadDriver(trx, driverId, "ride");
   if (!row.zone_ids.some((z) => adminCoversZone(who, z)) && !who.zones.includes("*")) throw new ApiError("forbidden", "This driver is outside your zones.", { reason: "zone_out_of_scope" });
   if (row.version !== body.expectedVersion) throw new ApiError("version_mismatch", "The driver changed since you last saw them.", { projection: maskDriverView(await driverView(trx, row, "admin", now), who) });
   if (body.accountStatus === "active" && row.account_status !== "active") {
@@ -298,6 +300,8 @@ export async function setDriverStatus(trx: Trx, who: Principal, driverId: string
   const firstActive = body.accountStatus === "active" && row.first_activated_at == null ? { first_activated_at: now } : {};
   await trx.updateTable("drivers").set({ account_status: body.accountStatus, ...online, ...firstActive, version: row.version + 1, updated_at: now }).where("driver_id", "=", driverId).execute();
   if (blocked) await scheduleTimer(trx, { kind: "withdraw_driver_offers", refId: driverId, dueAt: now, payload: {} });
+  // The next rider is not left waiting for a driver who may not come; the trip he drives runs to its end.
+  if (blocked) await sendQueuedBack(trx, driverId, now);
   // v0.18.6 (owner "Send the real reason"): account_status.
   if ("online_status" in online) await markSetOffline(trx, driverId, "account_status", {}, now);
   await audit(trx, { adminId: who.subjectId, action: "driver.status", targetType: "driver", targetId: driverId, zoneId: row.zone_ids[0] ?? null, detail: { from: row.account_status, to: body.accountStatus, note: body.note }, at: now });
