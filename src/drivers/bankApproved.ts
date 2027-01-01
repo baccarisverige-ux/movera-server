@@ -23,7 +23,7 @@ export const bankStopSql = (payoutId: RawBuilder<unknown>) => sql<boolean>`(NOT 
 export const cardBankStopSql = (payoutId: RawBuilder<unknown>) =>
   sql<boolean>`(SELECT NOT (EXISTS (SELECT 1 FROM driver_payout_accounts sa WHERE sa.driver_id = cb.payee AND sa.status = 'active')
     AND NOT EXISTS (SELECT 1 FROM driver_bank_details sb WHERE sb.driver_id = cb.payee)) AND NOT ${bankIsApprovedSql(sql.ref("cb.payee"))}
-    FROM (SELECT ${payeeOfPayoutSql(payoutId)} AS payee) cb)`;
+    FROM (SELECT ${payeeOfPayoutSql(payoutId)} AS payee OFFSET 0) cb)`;
 
 export async function isBankStopped(ex: Executor, payoutId: string): Promise<boolean> {
   return (await sql<{ stop: boolean }>`SELECT ${bankStopSql(sql`${payoutId}`)} AS stop`.execute(ex)).rows[0]!.stop;

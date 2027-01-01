@@ -294,10 +294,10 @@ export async function transferDriver(db: Db, card: StripeCardApi, driverId: stri
  * card_hold_release:<payout>:<trip>.
  */
 export async function releaseHeldShares(db: Db, card: StripeCardApi, now: Date, limit = 50): Promise<number> {
-  const items = await db
+  const waiting = await db
     .selectFrom("card_transfer_items as i")
     .innerJoin("driver_payout_accounts as a", "a.driver_id", "i.driver_id")
-    .select(["i.payout_id", "i.trip_id", "i.driver_id", "i.currency", "i.amount_minor", "i.forfeited_minor", "a.account_id"])
+    .select(["i.payout_id", "i.trip_id", "i.driver_id", "i.currency", "i.amount_minor", "i.forfeited_minor", "a.account_id", maybeSentSql(sql`'card_hold_release:' || i.payout_id || ':' || i.trip_id`).as("maybe_sent")])
     .where("i.held", "=", true)
     .where("i.outcome", "is", null)
     .where("a.status", "=", "active")
@@ -307,10 +307,15 @@ export async function releaseHeldShares(db: Db, card: StripeCardApi, now: Date, 
     // v0.18.226 (payoutHold.bankChange.payable): never released to a driver with a manual hold or a bank change pause.
     .where(sql<boolean>`NOT EXISTS (SELECT 1 FROM drivers hd WHERE hd.driver_id = i.driver_id AND hd.payout_hold_at IS NOT NULL)`)
     .where(noBankHoldSql(sql.ref("i.driver_id"), now))
-    // Company stop, or the zone's bank payouts switch off: the share waits; only one that may already be at Stripe is looked at (to record it).
-    .where(sql<boolean>`(NOT ${sendStopSql(sql.ref("i.payout_id"))} OR ${maybeSentSql(sql`'card_hold_release:' || i.payout_id || ':' || i.trip_id`)})`)
-    .limit(limit)
     .execute();
+  // Company stop, or the zone's bank payouts switch off: the share waits; only one that may already be at Stripe is looked at
+  // (to record it). Asked by batch (notStopped), until the run has its `limit`.
+  const items: typeof waiting = [];
+  for (let i = 0; i < waiting.length && items.length < limit; i += STOP_BATCH) {
+    const batch = waiting.slice(i, i + STOP_BATCH);
+    const free = await notStopped(db, batch.map((w) => w.payout_id));
+    items.push(...batch.filter((w) => free.has(w.payout_id) || w.maybe_sent).slice(0, limit - items.length));
+  }
   let released = 0;
   for (const item of items) {
     const key = `card_hold_release:${item.payout_id}:${item.trip_id}`;
@@ -389,39 +394,48 @@ export async function transferRun(db: Db, now: Date, limit = 50): Promise<number
 }
 
 /**
- * The payouts a transfer run may work on: pending, above 0, not transferred yet, of a driver with an active account, no
- * manual hold and no bank change pause (driverPayable's rule).
+ * How many payouts one question asks the stop rule about. The rule is some thirty sub-questions per payout, so a question
+ * over every payout is estimated so high that the database compiles it at run time (seconds to minutes) before it reads a
+ * row. By batch the estimate stays the same however many payouts wait (test/payments/payout_job_many.test.ts).
  */
-const payable = (db: Db, now: Date) =>
-  db
+export const STOP_BATCH = 100;
+
+/** Of these payouts the ones sendStopSql does NOT stop; any other, also one that is not there, is stopped. */
+async function notStopped(db: Db, payoutIds: readonly string[]): Promise<Set<string>> {
+  const free = new Set<string>();
+  const ids = [...new Set(payoutIds)];
+  for (let i = 0; i < ids.length; i += STOP_BATCH) {
+    const rows = await db.selectFrom("payouts as p").select("p.payout_id").where("p.payout_id", "in", ids.slice(i, i + STOP_BATCH)).where(sql<boolean>`NOT ${sendStopSql(sql.ref("p.payout_id"))}`).execute();
+    for (const r of rows) free.add(r.payout_id);
+  }
+  return free;
+}
+
+type PayablePayout = { payout_id: string; driver_id: string; account_id: string; zone_id: string | null; currency: string; amount_minor: string; period_start: Date; stopped: boolean };
+
+/**
+ * The payouts a transfer run may work on: pending, above 0, not transferred yet, of a driver with an active account, no
+ * manual hold and no bank change pause (driverPayable's rule); each driver's in the order the run sends them
+ * (pendingPayouts). The cheap conditions are asked first, in one question; the stop rule only for what is left.
+ */
+export async function payablePayouts(db: Db, now: Date): Promise<PayablePayout[]> {
+  const rows = await db
     .selectFrom("driver_payout_accounts as a")
     .innerJoin("payouts as p", "p.driver_id", "a.driver_id")
     .innerJoin("drivers as d", "d.driver_id", "a.driver_id")
+    .select(["p.payout_id", "p.driver_id", "a.account_id", "p.zone_id", "p.currency", "p.amount_minor", "p.period_start", maybeSentSql(sql`'card_payout:' || p.payout_id`).as("maybe_sent")])
     .where("a.status", "=", "active")
     .where("p.status", "=", "pending")
     .where("p.amount_minor", ">", "0")
     .where("d.payout_hold_at", "is", null)
     .where(noBankHoldSql(sql.ref("a.driver_id"), now))
     .where(({ not, exists, selectFrom }) => not(exists(selectFrom("card_transfers").select("card_transfers.payout_id").whereRef("card_transfers.payout_id", "=", "p.payout_id"))))
-    // Company stop, or the zone's bank payouts switch off: the payout is in the run only for a transfer that may already be at Stripe (to record it).
-    .where(sql<boolean>`(NOT ${sendStopSql(sql.ref("p.payout_id"))} OR ${maybeSentSql(sql`'card_payout:' || p.payout_id`)})`);
-
-type PayablePayout = { payout_id: string; driver_id: string; account_id: string; zone_id: string | null; currency: string; amount_minor: string; period_start: Date; stopped: boolean };
-
-/** Every payable payout by currency, each driver's in the order the run sends them (pendingPayouts). */
-async function payablePayouts(db: Db, now: Date): Promise<Map<string, PayablePayout[]>> {
-  const rows = await payable(db, now)
-    .select(["p.payout_id", "p.driver_id", "a.account_id", "p.zone_id", "p.currency", "p.amount_minor", "p.period_start", sendStopSql(sql.ref("p.payout_id")).as("stopped")])
     .orderBy("p.driver_id")
     .orderBy("p.period_start")
     .execute();
-  const by = new Map<string, PayablePayout[]>();
-  for (const r of rows) {
-    const list = by.get(r.currency);
-    if (list) list.push(r);
-    else by.set(r.currency, [r]);
-  }
-  return by;
+  const free = await notStopped(db, rows.map((r) => r.payout_id));
+  // Company stop, or the zone's bank payouts switch off: the payout is in the run only for a transfer that may already be at Stripe (to record it).
+  return rows.flatMap(({ maybe_sent, ...r }) => (free.has(r.payout_id) || maybe_sent ? [{ ...r, stopped: !free.has(r.payout_id) }] : []));
 }
 
 /**
@@ -462,7 +476,9 @@ export async function transferRunLocked(db: Db, now: Date, limit = 50): Promise<
   // Fable security 10: the platform balance must cover the planned transfers of each currency; if not, an alert for the
   // admin and that currency waits for the next run (never a half run).
   const short = new Set<string>();
-  for (const [currency, rows] of await payablePayouts(db, now)) {
+  const all = await payablePayouts(db, now);
+  for (const currency of new Set(all.map((r) => r.currency))) {
+    const rows = all.filter((r) => r.currency === currency);
     const available = await card.availableBalance(currency);
     // A transfer is never above its payout, so a balance that covers the full payouts covers the plans: nothing to work out.
     if (available >= rows.reduce((sum, r) => sum + (r.stopped ? 0 : Number(r.amount_minor)), 0)) continue;
@@ -474,15 +490,18 @@ export async function transferRunLocked(db: Db, now: Date, limit = 50): Promise<
   }
   // M23: only drivers who can be paid now take a place (no hold, no bank change pause, no currency that waits), the oldest
   // pending payout first; the claim checks the holds again under the driver's lock.
-  let due = payable(db, now)
-    .select("a.driver_id")
-    .where(notBackedOff(sql<string>`'driver:' || a.driver_id`, now))
-    .groupBy("a.driver_id")
+  const payoutIds = all.filter((r) => !short.has(r.currency)).map((r) => r.payout_id);
+  const drivers = await db
+    .selectFrom("payouts as p")
+    .select("p.driver_id")
+    .where(sql<boolean>`p.payout_id = ANY(${payoutIds}::text[])`)
+    .where("p.status", "=", "pending")
+    .where(notBackedOff(sql<string>`'driver:' || p.driver_id`, now))
+    .groupBy("p.driver_id")
     .orderBy(sql`min(p.period_start)`)
-    .orderBy("a.driver_id")
-    .limit(limit);
-  if (short.size > 0) due = due.where("p.currency", "not in", [...short]);
-  const drivers = await due.execute();
+    .orderBy("p.driver_id")
+    .limit(limit)
+    .execute();
   let sent = 0;
   for (const d of drivers) {
     try {
