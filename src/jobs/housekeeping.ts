@@ -1,5 +1,6 @@
 import { purgeOldSentryViews } from "../telemetry/sentry.js";
 import { purgeBiometricTokenHistory } from "../auth/biometric.js";
+import { sql } from "kysely";
 import type { Executor } from "../db/db.js";
 import { sweepIdempotencyKeys } from "../http/idempotency.js";
 import { bookSilenceChecks } from "../trips/ride.js";
@@ -13,6 +14,7 @@ import { purgeOldShares } from "../safety/shareCleanup.js";
 import { ACCOUNT_ERASE, eraseDueAccounts } from "../accounts/deletion.js";
 import { sweepPromotions } from "../promotions/wire.js";
 import { RIDER_GROUP_RECOUNT, riderGroupRecountTick } from "../riders/groups/recount.js";
+import { TRACE_KEEP_MS } from "../trips/path.js";
 import type { TimerHandler } from "./timers.js";
 
 import { purgeVoucherTries } from "../promotions/voucherTries.js";
@@ -34,6 +36,7 @@ export const HOUSEKEEPING_AGAIN_MS = 5_000;
 
 export const CLEANUP_IDEMPOTENCY_KEYS = "cleanup_idempotency_keys";
 export const CLEANUP_TRIP_LOCATIONS = "cleanup_trip_locations";
+export const CLEANUP_TRIP_EVENT_PLACES = "cleanup_trip_event_places";
 export const CLEANUP_TRIP_GAP_ROADS = "cleanup_trip_gap_roads";
 export const CLEANUP_TELEMETRY = "cleanup_telemetry";
 export const CLEANUP_ERROR_GROUPS = "cleanup_error_groups";
@@ -70,6 +73,17 @@ const CLEANUPS: Record<string, Cleanup> = {
     const old = ex.selectFrom("trip_locations").select(["trip_id", "measured_at", "driver_id"]).where("measured_at", "<", cut).limit(limit);
     const gone = await ex.deleteFrom("trip_locations").where("measured_at", "<", cut).where((eb) => eb(eb.refTuple("trip_id", "measured_at", "driver_id"), "in", old.$asTuple("trip_id", "measured_at", "driver_id"))).executeTakeFirst();
     return Number(gone.numDeletedRows);
+  },
+  // The same places in the trip events (kind location: the GPS batch's and the ETA tick's, with its road line from the
+  // car): emptied after the same 30 days. The event stays (its sequence is the stream's order), as purgeOldMessages does.
+  // The WHERE is the words of the index trip_events_places (0259), so the whole table is never read.
+  [CLEANUP_TRIP_EVENT_PLACES]: async (ex, now, limit) => {
+    const done = await sql`WITH old AS MATERIALIZED (
+        SELECT trip_id, sequence FROM trip_events
+        WHERE kind = 'location' AND (location IS NOT NULL OR eta ? 'legRoute') AND occurred_at < ${ago(now, TRACE_KEEP_MS)}
+        ORDER BY occurred_at LIMIT ${limit} FOR UPDATE SKIP LOCKED)
+      UPDATE trip_events e SET location = NULL, eta = e.eta - 'legRoute' FROM old WHERE e.trip_id = old.trip_id AND e.sequence = old.sequence`.execute(ex);
+    return Number(done.numAffectedRows ?? 0);
   },
   // Road-snapped gaps (0092) go with the trace they were routed from.
   [CLEANUP_TRIP_GAP_ROADS]: async (ex, now, limit) => {
