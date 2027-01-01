@@ -895,7 +895,7 @@ describe("the driver who holds a booked ride is gone in the last hour", () => {
       await a.fix(PLACES.nearSergels);
       const version = (await a.get("/driver/profile")).body.version as number;
       sim.clock.now = new Date(sim.clock.now.getTime() + 60_000);
-      const [res] = await Promise.all([a.post("/driver/availability", { expectedVersion: version, onlineStatus: "online" }), sim.worker.runDue()]);
+      const [res] = await Promise.all([onceMore(() => a.post("/driver/availability", { expectedVersion: version, onlineStatus: "online" })), sim.worker.runDue()]);
       expect([200, 409]).toContain(res.status);
       await pass(6);
       const t = await row(tripId);
