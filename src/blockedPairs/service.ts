@@ -2,7 +2,11 @@ import { sql } from "kysely";
 import type { Executor, Trx } from "../db/db.js";
 import { liveDocument } from "../config/service.js";
 import { contract } from "../contract/contract.js";
+import { lockTrip, type TripRow } from "../db/tripLog.js";
+import { FeedQueue, offerView } from "../dispatch/runtime/offers.js";
+import { OPEN_STATUSES, ROUND } from "../dispatch/runtime/shared.js";
 import { newId } from "../ids.js";
+import { scheduleTimer } from "../jobs/timers.js";
 
 /**
  * v0.18.43 §64 fix job 10 (contract.json#blockedPairs; owner G16 Q16-4, G15 2026-11-05 "Never told", "No, only Support").
@@ -48,8 +52,44 @@ export function pairView(r: PairRow) {
   };
 }
 
-/** Writes the pair, or returns the active one (two copies at once → one row, ON CONFLICT DO NOTHING). */
+/** The rider's rides in the search, locked in id order (the ride's lock comes before the driver's, as in every accept). */
+async function lockSearchingRides(trx: Trx, riderId: string): Promise<TripRow[]> {
+  const rides = await trx.selectFrom("trips").select("trip_id").where("rider_id", "=", riderId).where("status", "in", [...OPEN_STATUSES]).orderBy("trip_id").execute();
+  const locked: TripRow[] = [];
+  for (const { trip_id } of rides) locked.push(await lockTrip(trx, trip_id));
+  return locked;
+}
+
+/**
+ * v0.18.357 (contract.json#blockedPairs.dispatch): takes back the driver's open offers of these rides that an automatic
+ * way sent (offers.source "system"), as a rider cancel does: withdrawn, never a missed offer, no word why. An offer
+ * staff sent (source "admin") stays (owner 2026-11-06 "Leave as now").
+ */
+async function takeBackOpenOffers(trx: Trx, rides: TripRow[], driverId: string, now: Date): Promise<void> {
+  const queue = new FeedQueue();
+  for (const trip of rides) {
+    const offers = await trx.selectFrom("offers").selectAll().where("trip_id", "=", trip.trip_id).where("driver_id", "=", driverId).where("status", "=", "open").where("source", "=", "system").orderBy("offer_id").forUpdate().execute();
+    if (offers.length === 0) continue;
+    for (const offer of offers) {
+      const closed = { ...offer, status: "withdrawn" as const, version: offer.version + 1 };
+      await trx.updateTable("offers").set({ status: closed.status, version: closed.version, answered_at: now }).where("offer_id", "=", offer.offer_id).execute();
+      queue.push(driverId, "offer_withdrawn", offerView(closed, trip));
+    }
+    // Nobody else holds an offer of this ride: the next round is due at once, without him.
+    const left = await trx.selectFrom("offers").select("offer_id").where("trip_id", "=", trip.trip_id).where("status", "=", "open").executeTakeFirst();
+    if (!left && trip.status === "offered") await scheduleTimer(trx, { kind: ROUND, refId: trip.trip_id, dueAt: now, payload: {} });
+  }
+  await queue.flush(trx, now);
+}
+
+/**
+ * Writes the pair, or returns the active one (two copies at once → one row, ON CONFLICT DO NOTHING), and takes back what
+ * is open between the two. The order matters: her searching rides are locked first, then the driver's row (the feed), and
+ * the pair, whose foreign key holds that row too, is written last; an accept holds the ride and waits for the driver. A
+ * round or an accept under way is so waited for: what it wrote is seen here, and what comes after it sees the pair.
+ */
 export async function blockPair(trx: Trx, input: { riderId: string; driverId: string; by: PairBy; reason?: string | null; tripId?: string | null; adminId?: string | null }, now: Date) {
+  await takeBackOpenOffers(trx, await lockSearchingRides(trx, input.riderId), input.driverId, now);
   await trx.insertInto("blocked_pairs").values({
     pair_id: newId("bpr", now.getTime()), rider_id: input.riderId, driver_id: input.driverId, blocked_by: input.by,
     reason: input.reason ?? null, trip_id: input.tripId ?? null, admin_id: input.adminId ?? null, at: now,
