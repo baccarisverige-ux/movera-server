@@ -117,6 +117,12 @@ async function expectLeftHim(next: string, reason: string) {
   await expectSentBack(next);
   expect(await driverRow(a)).toMatchObject({ online_status: "offline", offline_reason: reason });
 }
+/** No version told twice, and the rider told once (he stands once in its list: expectSentBack). */
+async function expectSentBackOnce(next: string) {
+  const versions = (await sim.db.selectFrom("trip_events").select("version").where("trip_id", "=", next).where("kind", "=", "trip_projection").execute()).map((e) => Number(e.version));
+  expect(new Set(versions).size, `each version told once: ${versions.join()}`).toBe(versions.length);
+  expect(await toldChanged(next), "the rider is told once").toHaveLength(1);
+}
 /** At the block itself: the next rider's trip is away from him, the ride going on is still his and runs to its end. */
 async function expectLeftAtOnce(cur: string, next: string) {
   await expectSentBack(next);
@@ -316,8 +322,24 @@ describe("taking a next trip while not allowed to drive", () => {
     await sim.db.updateTable("trips").set({ status: "accepted", driver_id: a.id, accepted_at: sim.clock.now, next_after_trip_id: cur }).where("trip_id", "=", second).execute();
     await setAccount("suspended");
     await complete(cur);
-    await expectLeftHim(next, "account_status");
-    await expectLeftHim(second, "account_status");
+    for (const id of [next, second]) {
+      await expectLeftHim(id, "account_status");
+      await expectSentBackOnce(id);
+    }
+  });
+
+  it.each([["a required paper runs out during the trip", "documents_expired"], ["his account is no longer active", "account_status"]])("two queued trips in the table, found only when his trip ends (%s): each is sent back once", async (_name, reason) => {
+    const { cur, next } = await currentAndQueued();
+    const second = (await third.book()).tripId;
+    await sim.db.updateTable("trips").set({ status: "accepted", driver_id: a.id, accepted_at: sim.clock.now, next_after_trip_id: cur }).where("trip_id", "=", second).execute();
+    if (reason === "documents_expired") await sim.db.updateTable("documents").set({ expires_at: new Date(sim.clock.now.getTime() + 30_000) }).where("owner_kind", "=", "driver").where("owner_id", "=", a.id).where("type", "=", "driving_license").execute();
+    else await sim.db.updateTable("drivers").set({ account_status: "suspended" }).where("driver_id", "=", a.id).execute();
+    for (const id of [next, second]) expect(await row(id)).toMatchObject({ status: "accepted", driver_id: a.id, next_after_trip_id: cur });
+    await complete(cur);
+    for (const id of [next, second]) {
+      await expectLeftHim(id, reason);
+      await expectSentBackOnce(id);
+    }
   });
 });
 
