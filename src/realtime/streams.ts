@@ -2,12 +2,13 @@ import { streamOwnerOf, watchOf } from "./sessionWatch.js";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { Db } from "../db/db.js";
 import type { ConfigDoc } from "../db/schema.js";
-import { TRIP_EVENTS_CHANNEL, tripEventsAfter } from "../db/tripLog.js";
+import { TRIP_EVENTS_CHANNEL } from "../db/tripLog.js";
 import { CONFIG_CHANNEL, liveDocument } from "../config/service.js";
 import { AIRPORT_QUEUE_CHANNEL } from "../airportQueue/service.js";
 import type { Principal } from "../auth/guard.js";
 import { newId } from "../ids.js";
-import { eventEnvelope } from "./events.js";
+import { readTripEvents } from "./tripReads.js";
+import { firstReadableSequence } from "../trips/readFrom.js";
 import { TERMINAL, type TripStatus } from "../rules/transitions.js";
 import type { NotificationHub } from "./hub.js";
 import { LIVE_LOCATION_CHANNEL } from "../trips/liveLocation.js";
@@ -27,12 +28,12 @@ type Who = Pick<Principal, "actor" | "subjectId">;
 export const RECONNECT_CLOSE_MAX_HOLD_MS = 120_000;
 
 /** Whether `who` may see the trip, and (v0.18.5 G9) whether its chat text is hidden from him: rider / driver after the trip. */
-async function maySee(db: Db, tripId: string, who: Who): Promise<{ ok: boolean; hideMessage: boolean }> {
-  if (who.actor === "admin") return { ok: true, hideMessage: false };
-  const trip = await db.selectFrom("trips").select(["rider_id", "driver_id", "status"]).where("trip_id", "=", tripId).executeTakeFirst();
-  if (trip === undefined) return { ok: false, hideMessage: true };
+async function maySee(db: Db, tripId: string, who: Who): Promise<{ ok: boolean; hideMessage: boolean; version: number }> {
+  if (who.actor === "admin") return { ok: true, hideMessage: false, version: 0 };
+  const trip = await db.selectFrom("trips").select(["rider_id", "driver_id", "status", "version"]).where("trip_id", "=", tripId).executeTakeFirst();
+  if (trip === undefined) return { ok: false, hideMessage: true, version: 0 };
   const ok = (who.actor === "rider" && trip.rider_id === who.subjectId) || (who.actor === "driver" && trip.driver_id === who.subjectId);
-  return { ok, hideMessage: TERMINAL.has(trip.status as TripStatus) };
+  return { ok, hideMessage: TERMINAL.has(trip.status as TripStatus), version: trip.version };
 }
 
 export async function streamTrip(
@@ -50,6 +51,9 @@ export async function streamTrip(
   let running = false;
   let again = false;
   let told = false;
+  // From which event he may read (chat.appStorage.driverFrom), asked again only when the trip's version moved: every change
+  // of driver moves it, a GPS point does not.
+  let from: { version: number; sequence: number } | undefined;
   const retry = readRetry(() => void pump(), () => stream.closed(), () => giveUpStream(stream));
   stream.onClose(retry.stop);
 
@@ -68,12 +72,12 @@ export async function streamTrip(
           stream.close();
           return;
         }
-        const rows = await tripEventsAfter(deps.db, tripId, last, 200);
-        const now = deps.clock?.() ?? new Date();
+        if (from?.version !== access.version) from = { version: access.version, sequence: await firstReadableSequence(deps.db, { trip_id: tripId }, who) };
+        const rows = await readTripEvents(deps.db, { trip_id: tripId }, who, last, 200, { now: deps.clock?.() ?? new Date(), hideMessage: access.hideMessage, from: from.sequence });
         for (const row of rows) {
           if (stream.closed()) return;
-          stream.send(Number(row.sequence), eventEnvelope(row, viewer, now, { hideMessage: access.hideMessage }));
-          last = Number(row.sequence);
+          stream.send(row.sequence, row.event);
+          last = row.sequence;
         }
         if (rows.length === 200) again = true;
         // v0.18.231 (limitedSession.runningRide): a blocked rider's stream ends with the ride, after its last news.

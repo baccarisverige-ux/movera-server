@@ -99,14 +99,16 @@ export async function stripeOnce<P = unknown>(
     .where("op_key", "=", op.key)
     .where("status", "=", "pending")
     .where((eb) => eb.or([eb("lease_until", "is", null), eb("lease_until", "<=", now)]))
+    .returning(["payload", "refusals"])
     .executeTakeFirst();
-  if (Number(leased.numUpdatedRows) === 0) {
+  if (!leased) {
     const again = (await read(db, op.key))!;
     if (again.status !== "pending") return again;
     throw new OpBusy(op.key);
   }
-  const payload = (row.payload ?? op.payload) as P;
-  const refusals = retryRefused ? Number((await db.selectFrom("card_ops").select("refusals").where("op_key", "=", op.key).executeTakeFirst())?.refusals ?? 0) : 0;
+  // As they stand under the lease, never the copy read before it: another run may have planned the op again in between.
+  const payload = (leased.payload ?? op.payload) as P;
+  const refusals = retryRefused ? Number(leased.refusals ?? 0) : 0;
   try {
     if (now.getTime() - row.createdAt.getTime() > RECHECK_AFTER_MS) {
       const found = await find();
