@@ -22,6 +22,7 @@ import { NOT_HELD } from "../reservations/view.js";
 import { DRIVER_ASSIGNED } from "../rules/transitions.js";
 import { noticeLanguage, pickNoticeLanguage, TEXT_LANGUAGE } from "../notifications/noticeLanguage.js";
 import type { CodeSmsOutcome, CodeSmsSender, SmsCompany } from "../sms/elks.js";
+import { forgetPhonesOf } from "../push/devices.js";
 import { pokeAlerts } from "../alerts/detector.js";
 import { DAY_MS, SIGN_IN_SMS_KIND, SMS_CODE_LENGTH, SMS_NO_ANSWER, bucketSmsLastDay, callingCodeOfPhone, codeSmsLastDay, maskPhone, smsLastMinute, smsSignInOtherFor, nearCap, signInSmsText, smsBucketOf, smsLanguage, storedSmsText } from "./smsSignIn.js";
 
@@ -761,6 +762,7 @@ export async function rotateRefresh(trx: Trx, refreshToken: string, now: Date, o
       await trx.updateTable("auth_sessions").set({ revoked_at: now, revoked_reason: "refresh_token_reused" }).where("session_id", "=", session.session_id).execute();
       // S4c fix 3: every copy forgets it now (session check cache).
       await sessionsRevoked(trx, [session.session_id]);
+      await forgetPhonesOf(trx, [session.session_id]);
       return { ok: false, error: unauthenticated("refresh_token_reused") };
     }
     // Drop the replacement the app never received; it can no longer be used.
@@ -911,7 +913,7 @@ async function signOutOtherPhones(trx: Trx, driverId: string, now: Date, samePho
   // no "signed in elsewhere" notice and no offline step, it is the same phone.
   if (samePhone !== undefined) {
     const mine = new Set((await trx.selectFrom("biometric_devices").select("id").where("actor", "=", "driver").where("subject_id", "=", driverId).where("device_id", "=", samePhone).execute()).map((r) => r.id));
-    if (ended.every((r) => r.biometric_device_row_id !== null && mine.has(r.biometric_device_row_id))) return;
+    if (ended.every((r) => r.biometric_device_row_id !== null && mine.has(r.biometric_device_row_id))) return forgetPhonesOf(trx, ended.map((r) => r.session_id));
   }
   // Decision (driver-g1.md): the OLD phone goes offline — a free driver is set offline (offers withdrawn) and goes
   // online again from the new phone; one on a trip keeps it (the new phone carries on with it).
