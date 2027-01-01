@@ -1,10 +1,13 @@
-import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { sql } from "kysely";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { makePayouts } from "../../src/admin/payouts.js";
-import { fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json } from "../e2e/harness.js";
+import { base32Decode, totpCode, totpStep } from "../../src/admin/totp.js";
+import { fakeOsrm, PLACES, Sim, until, type Admin, type Driver, type Json } from "../e2e/harness.js";
 
 /** The approval of a payout run counts the payouts the list shows: one without a zone goes by its driver's first zone. */
 let sim: Sim;
 let osrm: Awaited<ReturnType<typeof fakeOsrm>>;
+let owner: Admin;
 let all: Admin; // finance, every zone
 let swedish: Admin;
 let french: Admin;
@@ -33,7 +36,7 @@ async function card(a: Admin, query = "") {
   const rows = ((await a.get(`/admin/payouts?limit=100${query}`)).body["items"] as Json[]).filter((p) => p["status"] === "pending_approval" && p["periodEnd"] === end.toISOString());
   return { ids: rows.map((p) => String(p["payoutId"])).sort(), count: rows.length, total: rows.reduce((s, p) => s + Number(p["amount"]["amountMinor"]), 0) };
 }
-const approve = (a: Admin, seen: { count: number; total: number }, country = "SE") => a.post("/admin/payouts/runs/approve", { country, periodEnd: end.toISOString(), reason: "weekly", expectedCount: seen.count, expectedTotal: [SEK(seen.total)], approvalAware: true });
+const approve = (a: Admin, seen: { count: number; total: number }, country = "SE", more: Json = {}) => a.post("/admin/payouts/runs/approve", { country, periodEnd: end.toISOString(), reason: "weekly", expectedCount: seen.count, expectedTotal: [SEK(seen.total)], approvalAware: true, ...more });
 const answer = (r: { status: number; body: Json }) => ({ status: r.status, reason: r.body?.["reason"] ?? null });
 const OUT = { status: 403, reason: "zone_out_of_scope" };
 const waiting = async () => (await db().selectFrom("payouts").select("payout_id").where("status", "=", "pending_approval").orderBy("payout_id").execute()).map((p) => p.payout_id);
@@ -42,7 +45,7 @@ beforeAll(async () => {
   osrm = await fakeOsrm({ distance: 8000, duration: 1080 });
   sim = await Sim.start({ osrmUrl: osrm.url });
   const zonesOf = async (country: string) => (await db().selectFrom("zones").select("zone_id").where("country", "=", country).execute()).map((z) => z.zone_id);
-  await sim.owner();
+  owner = await sim.owner();
   all = await sim.admin("finance");
   french = await sim.admin("finance", await zonesOf("FR"));
   swedish = await sim.admin("finance", await zonesOf("SE"));
@@ -130,4 +133,63 @@ it("over the maximum the run still waits for an admin of every zone, and then ap
   expect(answer(await french.post(`/admin/approvals/${id}/approve`, {}))).toEqual(OUT);
   expect((await all.post(`/admin/approvals/${id}/approve`, {})).body["status"]).toBe("approved");
   expect(await waiting()).toEqual([]);
+});
+
+/** The run is checked first, then approved: `joins` lets another payout join it between the two, when no second admin is asked. */
+describe("the run changes in the instant it is approved", () => {
+  const GATE = 918_274_001;
+  async function joins<T>(go: () => Promise<T>, write: () => Promise<unknown>): Promise<T> {
+    await sql`CREATE FUNCTION test_run_gate() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock_shared(${sql.lit(GATE)}); RETURN NULL; END $$`.execute(db());
+    await sql`CREATE TRIGGER test_run_gate BEFORE UPDATE ON payouts FOR EACH STATEMENT EXECUTE FUNCTION test_run_gate()`.execute(db());
+    try {
+      return await db().connection().execute(async (gate) => {
+        await sql`SELECT pg_advisory_lock(${GATE}::bigint)`.execute(gate);
+        try {
+          const decision = go();
+          expect(await until(async () => (await sql<{ n: number }>`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = ${GATE}::bigint AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`.execute(gate)).rows[0]!.n > 0)).toBe(true);
+          await write();
+          await sql`SELECT pg_advisory_unlock(${GATE}::bigint)`.execute(gate);
+          return await decision;
+        } finally {
+          await sql`SELECT pg_advisory_unlock_all()`.execute(gate);
+        }
+      });
+    } finally {
+      await sql`DROP TRIGGER test_run_gate ON payouts`.execute(db());
+      await sql`DROP FUNCTION test_run_gate()`.execute(db());
+    }
+  }
+  const audits = async () => Number((await sql<{ n: string }>`SELECT count(*) AS n FROM admin_audit WHERE action LIKE 'money.payout_run%' OR action = 'payout.run_approve'`.execute(db())).rows[0]!.n);
+  const fresh = () => ({ country: "SE", periodEnd: end.toISOString(), count: 2, total: [SEK(57_000)] });
+
+  it("another payout joins: refused with the new numbers, nothing approved; those numbers are approved", async () => {
+    await place(home);
+    const first = await weekly(driver, 50_000);
+    const before = await audits();
+    let second = "";
+    const res = await joins(() => approve(swedish, { count: 1, total: 50_000 }), async () => { second = await weekly(other, 7_000); });
+    expect({ ...answer(res), card: res.body["projection"] }).toEqual({ status: 409, reason: "run_changed", card: fresh() });
+    expect(await waiting()).toEqual([first, second].sort());
+    expect(await audits()).toBe(before);
+    expect(answer(await approve(swedish, { count: 2, total: 57_000 }))).toEqual({ status: 200, reason: null });
+    expect(await waiting()).toEqual([]);
+  });
+
+  it("the only admin who can approve, over the maximum with his code: refused the same way, the code is not used up", async () => {
+    const me = (await owner.get("/admin/auth/me")).body["adminId"] as string;
+    await db().updateTable("admins").set({ active: false }).where("admin_id", "!=", me).execute();
+    const secret = base32Decode(String((await owner.post("/admin/auth/totp/enrol", { password: "a long e2e test password" })).body["secret"]));
+    const secondFactor = () => ({ secondFactor: { totpCode: totpCode(secret, totpStep(sim.clock.now)) } });
+    expect((await owner.post("/admin/auth/totp/enrol/confirm", { code: secondFactor().secondFactor.totpCode })).status).toBe(200);
+    await sim.advance(60);
+    await db().updateTable("admin_approval_settings").set({ on_switch: true, max_minor: JSON.stringify({ SEK: 1_000 }) }).execute();
+    await place(home);
+    await weekly(driver, 50_000);
+    const code = secondFactor();
+    const res = await joins(() => approve(owner, { count: 1, total: 50_000 }, "SE", code), () => weekly(other, 7_000));
+    expect({ ...answer(res), card: res.body["projection"] }).toEqual({ status: 409, reason: "run_changed", card: fresh() });
+    expect((await waiting()).length).toBe(2);
+    expect(answer(await approve(owner, { count: 2, total: 57_000 }, "SE", code))).toEqual({ status: 200, reason: null });
+    expect(await waiting()).toEqual([]);
+  });
 });
