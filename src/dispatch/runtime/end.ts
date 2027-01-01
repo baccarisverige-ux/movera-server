@@ -1,5 +1,5 @@
 import { leaveIfGone } from "../../airportQueue/service.js";
-import { searchesAgain } from "../../reservations/service.js";
+import { endBookedNoDriver, planHolderCheck, searchesAgain } from "../../reservations/service.js";
 import type { Trx } from "../../db/db.js";
 import { appendTripEvent, lockTrip, type TripRow } from "../../db/tripLog.js";
 import { ApiError } from "../../http/errors.js";
@@ -81,9 +81,9 @@ export async function expireSearch(trx: Trx, tripId: string, now: Date) {
   if (!locked || !OPEN_STATUSES.includes(locked.status)) return;
   let trip = locked;
   const queue = new FeedQueue();
-  // v0.18.17 (contract.json#bookLater.plan, owner Q3 "keep searching"): a booked ride's search that ends before the
-  // pickup time starts again; after the pickup time it ends like a live ride's.
-  if (searchesAgain(trip, now)) {
+  // v0.18.17 (contract.json#bookLater.plan, owner Q3 "keep searching"): a booked ride's search that ends starts again,
+  // until noDriverStopAfterMin after its pickup time; then the ride ends with the booked ending (P17).
+  if (await searchesAgain(trx, trip, now)) {
     await closeOpenOffers(trx, trip, "withdrawn", now, queue);
     await queue.flush(trx, now);
     await endSearchTimers(trx, tripId);
@@ -93,6 +93,7 @@ export async function expireSearch(trx: Trx, tripId: string, now: Date) {
     await startSearch(trx, trip, now);
     return;
   }
+  if (trip.kind === "scheduled") return endBookedNoDriver(trx, trip, now);
   // Deep fix 2026-11-02 (MED "search end counts as miss"): the search ending takes the offers back (withdrawn) — the
   // driver did not let them run out, so they never count as missed offers for auto offline.
   await closeOpenOffers(trx, trip, "withdrawn", now, queue);
@@ -181,12 +182,20 @@ export const withdrawCashHandler: TimerHandler = async (trx, timer) => {
   await queue.flush(trx, now);
 };
 
-/** Closes a driver's open offers on other trips, one trip at a time (trip → offer → driver). */
+/**
+ * Every way a driver goes offline or is blocked plans this job: his open offers on other trips are closed, one trip at a
+ * time (trip → offer → driver), and each booked ride he holds is looked at again (reservations/service.ts planHolderCheck).
+ */
 export const withdrawHandler: TimerHandler = async (trx, timer) => {
   const driverId = timer.refId;
   const now = timer.firedAt;
   // v0.18.145: a driver who went offline leaves the airport line now (the line is told).
   await leaveIfGone(trx, driverId, now);
+  const held = await trx.selectFrom("trips").select("trip_id").where("driver_id", "=", driverId).where("kind", "=", "scheduled").where("status", "=", "accepted").orderBy("trip_id").execute();
+  for (const { trip_id } of held) {
+    const trip = await lockTripNow(trx, trip_id);
+    if (trip?.driver_id === driverId) await planHolderCheck(trx, trip, now);
+  }
   const open = await trx.selectFrom("offers").select(["offer_id", "trip_id"]).where("driver_id", "=", driverId).where("status", "=", "open").orderBy("trip_id").execute();
   const queue = new FeedQueue();
   for (const { trip_id } of open) {
