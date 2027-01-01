@@ -117,10 +117,12 @@ export async function legalForApps(ex: Executor, country: string, zoneId?: strin
 }
 
 /** POST /admin/legal/{country}/publish: the next version, audited. The apps read it on start and on return (contract). */
-export async function publishLegal(trx: Trx, adminId: string, country: string, body: { terms: LegalDocument; privacy: LegalDocument; company?: LegalCompany | undefined; reaccept?: boolean | undefined }, now: Date): Promise<LegalVersion> {
+export async function publishLegal(trx: Trx, adminId: string, country: string, body: { terms: LegalDocument; privacy: LegalDocument; company?: LegalCompany | undefined; reaccept?: boolean | undefined; expectedVersion?: number | undefined }, now: Date): Promise<LegalVersion> {
   knownCountry(country);
   await sql`SELECT pg_advisory_xact_lock(hashtext(${`legal:${country}`}))`.execute(trx);
   const last = await trx.selectFrom("legal_texts").select("version").where("country", "=", country).orderBy("version", "desc").executeTakeFirst();
+  // v0.18.358 (contract.json#legal.publishExpected): made from a version that is no longer the newest, nothing is written.
+  if (body.expectedVersion !== undefined && body.expectedVersion !== (last?.version ?? 0)) throw new ApiError("version_mismatch", "These texts changed since you last saw them.", { projection: await liveLegal(trx, country) });
   const version = (last?.version ?? 0) + 1;
   const company = Object.fromEntries(Object.entries(body.company ?? {}).filter(([, v]) => typeof v === "string" && v.trim() !== "").map(([k, v]) => [k, v.trim()]));
   await trx
