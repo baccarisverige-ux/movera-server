@@ -762,14 +762,15 @@ export async function approvePayoutRun(trx: Trx, who: Principal, body: { country
   const rows = await trx
     .selectFrom("payouts as p")
     .innerJoin("drivers as d", "d.driver_id", "p.driver_id")
-    .leftJoin("zones as z", "z.zone_id", "p.zone_id")
-    .select(["p.payout_id", "p.zone_id", "p.currency", "p.amount_minor"])
+    // A payout without a zone follows its driver's first zone, as in the list (payoutsFor).
+    .leftJoin("zones as z", (j) => j.on(sql<boolean>`z.zone_id = coalesce(p.zone_id, d.zone_ids[1])`))
+    .select(["p.payout_id", sql<string | null>`coalesce(p.zone_id, d.zone_ids[1])`.as("of_zone"), "p.currency", "p.amount_minor"])
     .where("p.status", "=", "pending_approval")
     .where("p.period_end", "=", periodEnd)
     .where(sql<boolean>`coalesce(z.country, d.country) = ${body.country}`)
     .forUpdate("p")
     .execute();
-  const mine = rows.filter((r) => r.zone_id === null ? who.zones.includes("*") : adminCoversZone(who, r.zone_id));
+  const mine = rows.filter((r) => r.of_zone === null ? who.zones.includes("*") : adminCoversZone(who, r.of_zone));
   if (rows.length === 0) throw new ApiError("invalid_transition", "No payout of this run waits for approval.", { reason: "nothing_to_approve" });
   if (mine.length === 0) throw new ApiError("forbidden", "This run is outside your zones.", { reason: "zone_out_of_scope" });
   const totals = new Map<string, number>();
