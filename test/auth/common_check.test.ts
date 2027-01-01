@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -239,19 +240,21 @@ describe("no answer of a real road changes", () => {
 
   it("N10: no call reads more from the database than without the common check", async () => {
     const { sessionCache } = await import("../../src/auth/sessionCache.js");
-    const query = vi.spyOn(pg.Client.prototype, "query");
+    /** Only what the call itself asks the database: the server's own timers also read, at any moment. */
+    const call = new AsyncLocalStorage<{ reads: number }>();
+    const asked = pg.Client.prototype.query as (...args: unknown[]) => unknown;
+    const query = vi.spyOn(pg.Client.prototype, "query").mockImplementation(function (this: unknown, ...args: unknown[]) {
+      const own = call.getStore();
+      if (own !== undefined) own.reads += 1;
+      return asked.apply(this, args);
+    } as never);
     try {
-      /** The fewest of three: the server's own timers also read. */
       const reads = async (on: boolean, path: string, token: string) => {
-        const counts: number[] = [];
-        for (let i = 0; i < 3; i += 1) {
-          // Each call as the first one of its sign-in: the memory of a rider's or driver's session empty.
-          sessionCache.clear();
-          query.mockClear();
-          expect((await send(on, "GET", path, token)).status, path).toBe(200);
-          counts.push(query.mock.calls.length);
-        }
-        return Math.min(...counts);
+        // Each call as the first one of its sign-in: the memory of a rider's or driver's session empty.
+        sessionCache.clear();
+        const own = { reads: 0 };
+        expect((await call.run(own, () => send(on, "GET", path, token))).status, path).toBe(200);
+        return own.reads;
       };
       const without: [string, number][] = [];
       const withIt: [string, number][] = [];
