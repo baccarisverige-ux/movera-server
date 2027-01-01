@@ -1,5 +1,5 @@
 import { leaveIfGone } from "../../airportQueue/service.js";
-import { searchesAgain } from "../../reservations/service.js";
+import { endBookedNoDriver, searchesAgain } from "../../reservations/service.js";
 import type { Trx } from "../../db/db.js";
 import { appendTripEvent, lockTrip, type TripRow } from "../../db/tripLog.js";
 import { ApiError } from "../../http/errors.js";
@@ -81,9 +81,9 @@ export async function expireSearch(trx: Trx, tripId: string, now: Date) {
   if (!locked || !OPEN_STATUSES.includes(locked.status)) return;
   let trip = locked;
   const queue = new FeedQueue();
-  // v0.18.17 (contract.json#bookLater.plan, owner Q3 "keep searching"): a booked ride's search that ends before the
-  // pickup time starts again; after the pickup time it ends like a live ride's.
-  if (searchesAgain(trip, now)) {
+  // v0.18.17 (contract.json#bookLater.plan, owner Q3 "keep searching"): a booked ride's search that ends starts again,
+  // until noDriverStopAfterMin after its pickup time; then the ride ends with the booked ending (P17).
+  if (await searchesAgain(trx, trip, now)) {
     await closeOpenOffers(trx, trip, "withdrawn", now, queue);
     await queue.flush(trx, now);
     await endSearchTimers(trx, tripId);
@@ -93,6 +93,7 @@ export async function expireSearch(trx: Trx, tripId: string, now: Date) {
     await startSearch(trx, trip, now);
     return;
   }
+  if (trip.kind === "scheduled") return endBookedNoDriver(trx, trip, now);
   // Deep fix 2026-11-02 (MED "search end counts as miss"): the search ending takes the offers back (withdrawn) — the
   // driver did not let them run out, so they never count as missed offers for auto offline.
   await closeOpenOffers(trx, trip, "withdrawn", now, queue);
