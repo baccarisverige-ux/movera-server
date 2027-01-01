@@ -1,11 +1,11 @@
-# Movera API v0.18.346 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.362 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.346
+  version: 0.18.362
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.346 in this folder; this file must agree with them.
+    v0.18.362 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.346
+  version: 0.18.362
   source: contract.json
 paths:
   /auth/otp/request:
@@ -1611,7 +1611,13 @@ paths:
         (contract.json#liveLocation): The server relays each accepted send to the other side''s open GET /trips/{tripId}/events
         stream (only one opened with ?live=true) as an SSE frame ''event: live_location'' with no id: LiveLocationEvent {
         tripId, side, sharing, lat?, lng?, accuracyM?, at }. The relay uses its own NOTIFY channel (not the trip event channel),
-        so no stream re-reads the trip log. A stream without ?live=true never gets the frame (apps built before v0.18.144).'
+        so no stream re-reads the trip log. A stream without ?live=true never gets the frame (apps built before v0.18.144).
+        v0.18.349 (job TEN OF TEN, owner 2027-01-01): a driver reads the messages and events of a trip from his own accept
+        on; when he takes the same trip again, from his newest accept on. GET /trips/{tripId}/messages, GET /trips/{tripId}/events
+        and the trip stream leave out everything before it, whatever cursor or after he sends; the first event he gets may
+        therefore have any sequence, and no number is missing after it. POST /trips/{tripId}/messages/translate for an earlier
+        message is 404 not_found, reason message_not_found, and a call from before his accept is 404 not_found, reason call_not_found;
+        an event after his accept about such a call has no call data. The rider and the admin read as before.'
       tags:
       - Realtime
       x-actor:
@@ -2911,7 +2917,13 @@ paths:
         not only call_* kinds. v0.18.66 §87: answered to an admin, each Message carries translations (the kept translations,
         read-only; never a new provider call). Rider and driver answers never carry translations. v0.18.83 (S2, owner ''Yes,
         7 checks''): under overload it may answer 503 unavailable, reason server_busy, Retry-After 2 at once; the app keeps
-        the last value (contract.json#fastDispatch.shedPolls).'
+        the last value (contract.json#fastDispatch.shedPolls). v0.18.349 (job TEN OF TEN, owner 2027-01-01): a driver reads
+        the messages and events of a trip from his own accept on; when he takes the same trip again, from his newest accept
+        on. GET /trips/{tripId}/messages, GET /trips/{tripId}/events and the trip stream leave out everything before it, whatever
+        cursor or after he sends; the first event he gets may therefore have any sequence, and no number is missing after
+        it. POST /trips/{tripId}/messages/translate for an earlier message is 404 not_found, reason message_not_found, and
+        a call from before his accept is 404 not_found, reason call_not_found; an event after his accept about such a call
+        has no call data. The rider and the admin read as before.'
       tags:
       - Notifications & messages
       x-actor:
@@ -3417,6 +3429,14 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      description: 'v0.18.350 (job TEN OF TEN, owner 2027-01-01): an offer carries the places and the measures of the ride
+        (pickup, dropoff, stops, routePolyline, pickupEtaSeconds, pickupMeters, tripSeconds, tripMeters) to its driver only
+        while the offer is open and its time is not over, and on a claimed offer while the trip is his and not ended. At every
+        other moment they are left out, decided when it is read: GET /driver/offers, GET /driver/offers/{offerId}, the answers
+        of accept and decline that carry the offer, and the offer feed (GET /driver/offers/stream and GET /driver/stream,
+        also an older event read again: it keeps its sequence, kind and stored status). The feed''s claimed event comes without
+        them; the accept answer has the whole trip. offerId, tripId, kind, status, version, expiresAt, the money, categoryId
+        and paymentMethod are always sent. Staff read offers whole.'
   /driver/offers/stream:
     get:
       operationId: streamDriverOffers
@@ -3461,13 +3481,29 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
       description: 'v0.18.128 (contract.json#realtime.appStreamsPerSession): more than 3 open app streams of one session on
-        a server copy are logged and counted, never refused in this version.'
+        a server copy are logged and counted, never refused in this version. v0.18.350 (job TEN OF TEN, owner 2027-01-01):
+        an offer carries the places and the measures of the ride (pickup, dropoff, stops, routePolyline, pickupEtaSeconds,
+        pickupMeters, tripSeconds, tripMeters) to its driver only while the offer is open and its time is not over, and on
+        a claimed offer while the trip is his and not ended. At every other moment they are left out, decided when it is read:
+        GET /driver/offers, GET /driver/offers/{offerId}, the answers of accept and decline that carry the offer, and the
+        offer feed (GET /driver/offers/stream and GET /driver/stream, also an older event read again: it keeps its sequence,
+        kind and stored status). The feed''s claimed event comes without them; the accept answer has the whole trip. offerId,
+        tripId, kind, status, version, expiresAt, the money, categoryId and paymentMethod are always sent. Staff read offers
+        whole.'
   /driver/offers/{offerId}:
     get:
       operationId: getDriverOffer
       summary: Did my accept go through? One of my offers, now
       description: 'v0.18.6 (G4 decision 4, contract.json#driverOffers.acceptCheck): the offer as it is now, any status; with
-        the trip when status is claimed. Read-only. Another driver''s offer or an unknown id → 404 offer_not_found.'
+        the trip when status is claimed. Read-only. Another driver''s offer or an unknown id → 404 offer_not_found. v0.18.350
+        (job TEN OF TEN, owner 2027-01-01): an offer carries the places and the measures of the ride (pickup, dropoff, stops,
+        routePolyline, pickupEtaSeconds, pickupMeters, tripSeconds, tripMeters) to its driver only while the offer is open
+        and its time is not over, and on a claimed offer while the trip is his and not ended. At every other moment they are
+        left out, decided when it is read: GET /driver/offers, GET /driver/offers/{offerId}, the answers of accept and decline
+        that carry the offer, and the offer feed (GET /driver/offers/stream and GET /driver/stream, also an older event read
+        again: it keeps its sequence, kind and stored status). The feed''s claimed event comes without them; the accept answer
+        has the whole trip. offerId, tripId, kind, status, version, expiresAt, the money, categoryId and paymentMethod are
+        always sent. Staff read offers whole.'
       tags:
       - Driver · Offers
       x-actor:
@@ -7382,45 +7418,49 @@ paths:
         transfer (the weekly payout or the release of a held share) that Stripe refuses (HTTP 400) is NOT final. The payout
         stays pending and keeps its one claim (no second transfer is planned beside it); ONE payment_failed card alert (transfer_refused)
         names the driver; the card job backs off (1 min, 2, 4 … at most 6 h) and tries again with a NEW Stripe idempotency
-        key (<op>:r1, :r2 …, because Stripe keeps a refusal on its key), the same amount. While it is refused an admin may
-        close it: POST /admin/payouts/{payoutId}/paid with reason (5-500 characters, how it was paid) marks the payout paid
-        and closes the transfer (who and why kept in the audit; the card job never sends it after). Without reason that call
-        is 400 invalid_request reason reason_required. A payout whose transfer was not refused, or is being sent at this moment,
-        stays 409 paid_by_card_transfer. Fable re-check: closing a refused transfer takes the card job lock (the same lock
-        as the card job run); while the card job runs it is 409 conflict reason card_job_running (try again in a minute) and
-        nothing is closed. A transfer_refused alert is closed (solved) when a retry sends the transfer and when the admin
-        closes the transfer. A payout marked paid by hand pays its full amount: older cash commission is not netted from it
-        as the card transfer would (the admin settles that apart). v0.18.226 (contract.json#payoutHold.bankChange): POST /admin/payouts/{payoutId}/paid
-        while a bank hold runs for that driver needs confirmBankHold: true, else 409 conflict reason bank_hold_active with
-        details ["until:<ISO time>", "newLast4:<4 digits>", "oldLast4:<4 digits>" (absent when unknown)] (nothing changes;
-        the admin shows the warning with both last 4 and asks to confirm); the audit line keeps bankHoldActive true and the
-        hold''s until. v0.18.245: reason payout_goes_to_company = 409 conflict: the money of a company''s driver who is not
-        its owner goes to the company, so nothing changes. On two calls: (1) POST /admin/payouts/{payoutId}/paid of a payout
-        above 0 whose period did not end before the driver joined the company (a payout from before joining is the driver''s
-        own; the week of joining waits, and so does every payout when the joining time is not known); (2) POST /driver/payout-account/onboarding-link
-        of such a driver: only the owner can add a bank. v0.18.245; an app that does not know it shows its general text. v0.18.245
-        (company stop): a payout of a driver paused for left_company (payoutPause) may be closed by hand with a reason, also
-        with an active account; no payout notice is sent for it. POST /admin/payouts/{payoutId}/paid with reason (5-500 characters,
-        how the company was paid); without it 400 invalid_request, reason reason_required, details ["company"] (so the admin
-        page asks how the company was paid). The audit names the company. A transfer that was made, or a send that may still
-        run: 409 conflict, reason paid_by_card_transfer, as before; a claim that only waits is closed in the same step, so
-        it is never sent later. A payout of 0 or less is closed as before, without a reason. A driver who is still a member:
-        409 payout_goes_to_company, as before. Create payout (POST /admin/payouts) for a driver paused for left_company ends
-        at the moment the driver left and starts no earlier than the moment the driver joined that company (when that time
-        is known) (409 conflict, reason nothing_for_company, when nothing in the range is from before it); Mark as paid for
-        a payout that reaches past that moment: 409 conflict, reason holds_own_money. v0.18.246: both reasons are answered
-        for money from before the joining too. v0.18.300 (contract.json#bankPayouts): the owner (2026-12-25): "In admin can
-        be manual or automatic". Automatic = the payout''s zone is on and the card job sends it. By hand = POST /admin/payouts/{payoutId}/paid.
-        While the payout''s zone is off, a driver''s active payout account no longer refuses the payment by hand: without
-        this the payout could be paid neither way. While the zone is on it stays 409 conflict, reason paid_by_card_transfer.
-        Never twice: a payout whose transfer Stripe made, or may have made, stays 409 paid_by_card_transfer, also while the
-        zone is off (one that was claimed and that Stripe does not have: bankPayouts.notSentByHand), and a payout marked as
-        paid is never sent by the card job, also when the zone goes on later. Both take the same payout under one lock, so
-        at the same moment exactly one pays. Every other rule of the payment by hand is as before. (the owner, 2026-12-25):
-        a payout whose transfer was claimed but that Stripe does not have, while its zone is off, is paid by hand with a written
-        reason (reason, 5-500 characters, how it was paid), as a refused transfer is (cardPayments.transferRefused). At POST
-        /admin/payouts/{payoutId}/paid the server first asks Stripe for the transfer, at every such click, never beside a
-        run of the card job; so it does for a refused transfer in every zone. It is never closed blind. Stripe has it: it
+        key (<op>:r1, :r2 …, because Stripe keeps a refusal on its key): the weekly payout with the same amount, the release
+        of a held share with the amount that is his at that moment. v0.18.360: a release that is tried again, after a refusal
+        or after no answer, sends the held share less what lost disputes kept since (cardPayments.disputes), never the amount
+        of an earlier try; before a changed amount is sent Stripe is asked whether the first transfer exists. If it does,
+        nothing is sent again and the kept part follows the rule for a share already paid: one ''Other'' line on his next
+        weekly payout. While it is refused an admin may close it: POST /admin/payouts/{payoutId}/paid with reason (5-500 characters,
+        how it was paid) marks the payout paid and closes the transfer (who and why kept in the audit; the card job never
+        sends it after). Without reason that call is 400 invalid_request reason reason_required. A payout whose transfer was
+        not refused, or is being sent at this moment, stays 409 paid_by_card_transfer. Fable re-check: closing a refused transfer
+        takes the card job lock (the same lock as the card job run); while the card job runs it is 409 conflict reason card_job_running
+        (try again in a minute) and nothing is closed. A transfer_refused alert is closed (solved) when a retry sends the
+        transfer and when the admin closes the transfer. A payout marked paid by hand pays its full amount: older cash commission
+        is not netted from it as the card transfer would (the admin settles that apart). v0.18.226 (contract.json#payoutHold.bankChange):
+        POST /admin/payouts/{payoutId}/paid while a bank hold runs for that driver needs confirmBankHold: true, else 409 conflict
+        reason bank_hold_active with details ["until:<ISO time>", "newLast4:<4 digits>", "oldLast4:<4 digits>" (absent when
+        unknown)] (nothing changes; the admin shows the warning with both last 4 and asks to confirm); the audit line keeps
+        bankHoldActive true and the hold''s until. v0.18.245: reason payout_goes_to_company = 409 conflict: the money of a
+        company''s driver who is not its owner goes to the company, so nothing changes. On two calls: (1) POST /admin/payouts/{payoutId}/paid
+        of a payout above 0 whose period did not end before the driver joined the company (a payout from before joining is
+        the driver''s own; the week of joining waits, and so does every payout when the joining time is not known); (2) POST
+        /driver/payout-account/onboarding-link of such a driver: only the owner can add a bank. v0.18.245; an app that does
+        not know it shows its general text. v0.18.245 (company stop): a payout of a driver paused for left_company (payoutPause)
+        may be closed by hand with a reason, also with an active account; no payout notice is sent for it. POST /admin/payouts/{payoutId}/paid
+        with reason (5-500 characters, how the company was paid); without it 400 invalid_request, reason reason_required,
+        details ["company"] (so the admin page asks how the company was paid). The audit names the company. A transfer that
+        was made, or a send that may still run: 409 conflict, reason paid_by_card_transfer, as before; a claim that only waits
+        is closed in the same step, so it is never sent later. A payout of 0 or less is closed as before, without a reason.
+        A driver who is still a member: 409 payout_goes_to_company, as before. Create payout (POST /admin/payouts) for a driver
+        paused for left_company ends at the moment the driver left and starts no earlier than the moment the driver joined
+        that company (when that time is known) (409 conflict, reason nothing_for_company, when nothing in the range is from
+        before it); Mark as paid for a payout that reaches past that moment: 409 conflict, reason holds_own_money. v0.18.246:
+        both reasons are answered for money from before the joining too. v0.18.300 (contract.json#bankPayouts): the owner
+        (2026-12-25): "In admin can be manual or automatic". Automatic = the payout''s zone is on and the card job sends it.
+        By hand = POST /admin/payouts/{payoutId}/paid. While the payout''s zone is off, a driver''s active payout account
+        no longer refuses the payment by hand: without this the payout could be paid neither way. While the zone is on it
+        stays 409 conflict, reason paid_by_card_transfer. Never twice: a payout whose transfer Stripe made, or may have made,
+        stays 409 paid_by_card_transfer, also while the zone is off (one that was claimed and that Stripe does not have: bankPayouts.notSentByHand),
+        and a payout marked as paid is never sent by the card job, also when the zone goes on later. Both take the same payout
+        under one lock, so at the same moment exactly one pays. Every other rule of the payment by hand is as before. (the
+        owner, 2026-12-25): a payout whose transfer was claimed but that Stripe does not have, while its zone is off, is paid
+        by hand with a written reason (reason, 5-500 characters, how it was paid), as a refused transfer is (cardPayments.transferRefused).
+        At POST /admin/payouts/{payoutId}/paid the server first asks Stripe for the transfer, at every such click, never beside
+        a run of the card job; so it does for a refused transfer in every zone. It is never closed blind. Stripe has it: it
         is recorded and the call is 409 conflict, reason paid_by_card_transfer. Stripe does not answer: 409 conflict, reason
         paid_by_card_transfer, nothing changes. The card job runs: 409 conflict, reason card_job_running. Stripe does not
         have it: without a reason 400 invalid_request, reason reason_required, details ["not_sent"] (so the admin page does
@@ -10738,7 +10778,9 @@ paths:
       operationId: adminGetConfigDraft
       summary: Get the config draft for a zone
       description: 'pricing and dispatch (v0.5.1) are server-only documents: only admins with settings.read read them; GET
-        /rider/config and /driver/config never include them.'
+        /rider/config and /driver/config never include them. v0.18.348 (configDocs.liveDocument): the answer also carries
+        liveDocument, the published document itself, so the admin can show and compare what is live and not only the last
+        draft.'
       tags:
       - Admin · Config
       x-actor:
@@ -12711,10 +12753,13 @@ paths:
         timed clean-ups (90 / 30 / 30 days). v0.18.322 (owner 2026-12-25 ''Yes, 30 days''): the same run also removes the
         phone numbers and e-mails the person had before, and a number typed for a change and never confirmed; only the person''s
         own rows: rows of whoever has the number now, or had it earlier and still has an account, stay. What accountDeletion.kept
-        lists stays as it is. v0.18.134 (accountDeletion): v0.18.134: kept, linked only to the emptied account id: trips with
-        price, times, zone and fare lines, rider fees, wallet entries, refunds, earnings entries, payouts, ratings (stars
-        only), admin audit rows and the debt record. Swedish bookkeeping law keeps money records for 7 years; how long exactly
-        for each table, and whether trip addresses and the driver''s name on money records may go, is for the lawyer (FLAGGED,
+        lists stays as it is. v0.18.352 (job TEN OF TEN, owner 2027-01-01): the rider''s first name and her guests'' names
+        are also emptied in the stored pictures of her rides, in the driver''s ''time to drive'' notice and in the staff alerts
+        about her (each as it is written for a rider without a name); text messages sent to a driver''s emergency contacts
+        are deleted. v0.18.134 (accountDeletion): v0.18.134: kept, linked only to the emptied account id: trips with price,
+        times, zone and fare lines, rider fees, wallet entries, refunds, earnings entries, payouts, ratings (stars only),
+        admin audit rows and the debt record. Swedish bookkeeping law keeps money records for 7 years; how long exactly for
+        each table, and whether trip addresses and the driver''s name on money records may go, is for the lawyer (FLAGGED,
         not decided; owner privacy Q2 + Q5 open). Until decided: nothing in this list is erased, the driver''s first and last
         name stay on his row for the money records. v0.18.134: Account > Delete account (since v0.5.1) works with the same
         rules: on 202 it signs out and wipes the phone; 409 deletion_open_trip shows the same text. It accepts any status
@@ -17539,7 +17584,10 @@ paths:
         only; a part that lowered what was owed never becomes the rider''s to choose. Example: before, ONE row: 80, destination
         card, cardRefund { amount 50 }. After the failure, TWO rows: 30, destination card, cardRefund not_charged; and a new
         row: 50, destination null, choices, cardRefund failed. A failed row has no cardRefund.amount. One credit note. Push
-        and bell row: cardRefundFailedPush. v0.18.247: the admin''s list and its button (cardPayments.cardRefundFailedAdmin).'
+        and bell row: cardRefundFailedPush. v0.18.247: the admin''s list and its button (cardPayments.cardRefundFailedAdmin).
+        v0.18.356: a late success after a final failure, or a late failure after a success, is believed only after Stripe''s
+        present state is read: until then nothing changes, her choice stays hers, and no alert is raised; when Stripe does
+        not answer, the server asks again later.'
       tags:
       - Rider · Payments
       x-actor:
@@ -19963,8 +20011,11 @@ paths:
       summary: Relay a WebRTC offer / answer / ICE candidate (emits call_signal)
       description: 'v0.18.38: POST /calls/{callId}/signal { type: offer|answer|ice, sdp?, candidate? } by the call''s caller
         or callee → 202; the server relays it as call_signal on the trip stream (from = the sender''s side). Media goes peer
-        to peer (or through the TURN server); the server never sees audio and stores none. Not live: 409 invalid_transition,
-        reason call_not_live.'
+        to peer (or through the TURN server); the server never sees audio and stores none. v0.18.349: the signal data (type,
+        sdp, candidate) is relayed only while the call is live and is not kept after it ends: a call_signal event read later
+        keeps its sequence, kind and time and has no signal. A call still live from before the trip''s present driver is ended
+        by the server with endedReason hangup when the next call on the trip starts or the staff open the call list. Not live:
+        409 invalid_transition, reason call_not_live.'
       tags:
       - Notifications & messages
       x-actor:
@@ -20408,7 +20459,8 @@ paths:
         error, an empty answer) the app shows the original text with "Translate to <language>" under it and says nothing (no
         notice, no retry loop). After coming_soon, translation_off or auto_translate_off the app stops asking by itself for
         that trip. A tap still asks and shows the usual one-line notice (chat.translate.texts). v0.18.245: stays open for
-        a blocked rider''s own going ride (contract.json#riderModeration.limitedSession.runningRide).'
+        a blocked rider''s own going ride (contract.json#riderModeration.limitedSession.runningRide). v0.18.349 (chat.appStorage.driverFrom):
+        for a driver, a message from before his own accept is 404 not_found, reason message_not_found.'
       tags:
       - Notifications & messages
       x-actor:
@@ -21874,10 +21926,13 @@ paths:
         timed clean-ups (90 / 30 / 30 days). v0.18.322 (owner 2026-12-25 ''Yes, 30 days''): the same run also removes the
         phone numbers and e-mails the person had before, and a number typed for a change and never confirmed; only the person''s
         own rows: rows of whoever has the number now, or had it earlier and still has an account, stay. What accountDeletion.kept
-        lists stays as it is. v0.18.134 (accountDeletion): v0.18.134: kept, linked only to the emptied account id: trips with
-        price, times, zone and fare lines, rider fees, wallet entries, refunds, earnings entries, payouts, ratings (stars
-        only), admin audit rows and the debt record. Swedish bookkeeping law keeps money records for 7 years; how long exactly
-        for each table, and whether trip addresses and the driver''s name on money records may go, is for the lawyer (FLAGGED,
+        lists stays as it is. v0.18.352 (job TEN OF TEN, owner 2027-01-01): the rider''s first name and her guests'' names
+        are also emptied in the stored pictures of her rides, in the driver''s ''time to drive'' notice and in the staff alerts
+        about her (each as it is written for a rider without a name); text messages sent to a driver''s emergency contacts
+        are deleted. v0.18.134 (accountDeletion): v0.18.134: kept, linked only to the emptied account id: trips with price,
+        times, zone and fare lines, rider fees, wallet entries, refunds, earnings entries, payouts, ratings (stars only),
+        admin audit rows and the debt record. Swedish bookkeeping law keeps money records for 7 years; how long exactly for
+        each table, and whether trip addresses and the driver''s name on money records may go, is for the lawyer (FLAGGED,
         not decided; owner privacy Q2 + Q5 open). Until decided: nothing in this list is erased, the driver''s first and last
         name stay on his row for the money records. v0.18.134: Profile > Delete my account: a confirm step (what closes at
         once, what is kept, 30 days), then the request; on 202 the app signs out and wipes the phone; 409 deletion_open_trip
@@ -22060,18 +22115,21 @@ paths:
         -> failed; payment_intent.canceled -> canceled; charge.refunded -> refunded. Unknown events and PaymentIntents: 200,
         nothing changes. Lock order: the rider row first, then the payment, then the fee (also in pay and refund). When a
         fee stops being owed (Mark as paid, waive, paid with a ride), its open PaymentIntents become canceled and lose their
-        clientSecret; money that still arrives for one is paidTwice. Server environment variables only, names: STRIPE_SECRET_KEY,
-        STRIPE_PUBLISHABLE_KEY, STRIPE_WEBHOOK_SECRET. Values are never in code, the contract, a config document or a log.
-        One Stripe mode at a time, read from the key prefixes (live mode, owner 2026-11-21 "Yes, build live mode now (Recommended)"):
-        test mode = secret ''sk_test_…'' + publishable ''pk_test_…''; live mode = secret ''sk_live_…'' + publishable ''pk_live_…'';
-        the webhook secret (''whsec_…'') is the signing secret of the Stripe webhook endpoint made in that same mode. MOVERA_ENV
-        production takes live keys only; staging and development take test keys only. Stripe is off (the Stripe routes answer
-        503 unavailable, reason payments_unavailable, and nothing is charged) with no key (reason no_keys), with only one
-        or two of the three (keys_incomplete), with a mix of test and live keys such as a test secret with a live publishable
-        key (mixed_keys), with a webhook secret that does not start with ''whsec_'' (bad_webhook_secret), with test keys in
-        production (test_keys_in_production) or with live keys on staging or development (live_keys_outside_production); any
-        other key kind (a restricted key ''rk_…'') counts as a mix. Only no_keys is the normal off; every other reason is
-        a setup mistake and is shown to the admin (stripeFees.status). The apps never assume a mode: they get only publishableKey
+        clientSecret; money that still arrives for one is paidTwice. v0.18.356: messages can come late and in the wrong order:
+        a charge.refunded for a payment of which a refund failed before, a failed word about a refund that arrived, and a
+        payment_intent.payment_failed for a payment being processed are believed only after Stripe''s present state is read;
+        when Stripe does not answer, nothing changes and the server asks again later. Server environment variables only, names:
+        STRIPE_SECRET_KEY, STRIPE_PUBLISHABLE_KEY, STRIPE_WEBHOOK_SECRET. Values are never in code, the contract, a config
+        document or a log. One Stripe mode at a time, read from the key prefixes (live mode, owner 2026-11-21 "Yes, build
+        live mode now (Recommended)"): test mode = secret ''sk_test_…'' + publishable ''pk_test_…''; live mode = secret ''sk_live_…''
+        + publishable ''pk_live_…''; the webhook secret (''whsec_…'') is the signing secret of the Stripe webhook endpoint
+        made in that same mode. MOVERA_ENV production takes live keys only; staging and development take test keys only. Stripe
+        is off (the Stripe routes answer 503 unavailable, reason payments_unavailable, and nothing is charged) with no key
+        (reason no_keys), with only one or two of the three (keys_incomplete), with a mix of test and live keys such as a
+        test secret with a live publishable key (mixed_keys), with a webhook secret that does not start with ''whsec_'' (bad_webhook_secret),
+        with test keys in production (test_keys_in_production) or with live keys on staging or development (live_keys_outside_production);
+        any other key kind (a restricted key ''rk_…'') counts as a mix. Only no_keys is the normal off; every other reason
+        is a setup mistake and is shown to the admin (stripeFees.status). The apps never assume a mode: they get only publishableKey
         with a payment (StripeFeePayment, StripeDriverPayment) and pass it to the Stripe SDK as is.'
       tags:
       - System
@@ -26813,7 +26871,13 @@ paths:
         groups, drafts and vouchers; a senior admin (riders.promotions.start) starts, pauses, ends, changes the budget and
         may choose everyone; the category editor (riders.promotions.look) sets non-default colours. super has all. Every save,
         start, pause, end and budget change is audited (promotion.create, promotion.start, promotion.pause, promotion.end,
-        promotion.budget, voucher.create; voucher.redeem by a rider, with no admin). v0.18.213 (contract.json#promotions.wiring):
+        promotion.budget, voucher.create; voucher.redeem by a rider, with no admin). v0.18.362 (job TEN OF TEN, owner 2027-01-01):
+        every admin call of a promotion follows the admin''s countries exactly as vouchers do (vouchers.moneyRules.scope:
+        all zones, or at least one of the admin''s zones is in the country; single zones are not compared): create, edit,
+        start, pause, end, budget, and the reads of one promotion (itself, results, held-riders) answer 403 zone_out_of_scope
+        for a promotion of another country, nothing changed; an edit never moves a promotion to a country that is not the
+        admin''s. The two lists (GET /admin/promotions and GET /admin/vouchers) and GET /admin/promotions/cost leave the other
+        countries out. The Home card pictures are one shared library without a country. v0.18.213 (contract.json#promotions.wiring):
         Owner 2026-12-11, FINAL form (replaces the earlier refuse versions; server movera-server#388 "one promotion per rider,
         final form", src/promotions/{slots,handover,overlap,routes}.ts, jobs/housekeeping.ts, migration 0167): (1) A rider
         is never in two promotions at once: one open slot per rider and country (server table promotion_rider_slots, database
@@ -26949,7 +27013,13 @@ paths:
         a senior admin (riders.promotions.start) starts, pauses, ends, changes the budget and may choose everyone; the category
         editor (riders.promotions.look) sets non-default colours. super has all. Every save, start, pause, end and budget
         change is audited (promotion.create, promotion.start, promotion.pause, promotion.end, promotion.budget, voucher.create;
-        voucher.redeem by a rider, with no admin). v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388,
+        voucher.redeem by a rider, with no admin). v0.18.362 (job TEN OF TEN, owner 2027-01-01): every admin call of a promotion
+        follows the admin''s countries exactly as vouchers do (vouchers.moneyRules.scope: all zones, or at least one of the
+        admin''s zones is in the country; single zones are not compared): create, edit, start, pause, end, budget, and the
+        reads of one promotion (itself, results, held-riders) answer 403 zone_out_of_scope for a promotion of another country,
+        nothing changed; an edit never moves a promotion to a country that is not the admin''s. The two lists (GET /admin/promotions
+        and GET /admin/vouchers) and GET /admin/promotions/cost leave the other countries out. The Home card pictures are
+        one shared library without a country. v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388,
         claude/promotions-wire-s, 2026-12-11): POST /admin/promotions/{promotionId}/start | pause | end { expectedVersion
         } and PUT .../budget { expectedVersion, budgetMinor > 0 }: no route permission; the senior permission riders.promotions.start
         is checked per action (403 forbidden reason promotion_role). start refusals: 409 promotions_off (country switch off),
@@ -27025,7 +27095,13 @@ paths:
         a senior admin (riders.promotions.start) starts, pauses, ends, changes the budget and may choose everyone; the category
         editor (riders.promotions.look) sets non-default colours. super has all. Every save, start, pause, end and budget
         change is audited (promotion.create, promotion.start, promotion.pause, promotion.end, promotion.budget, voucher.create;
-        voucher.redeem by a rider, with no admin). v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388,
+        voucher.redeem by a rider, with no admin). v0.18.362 (job TEN OF TEN, owner 2027-01-01): every admin call of a promotion
+        follows the admin''s countries exactly as vouchers do (vouchers.moneyRules.scope: all zones, or at least one of the
+        admin''s zones is in the country; single zones are not compared): create, edit, start, pause, end, budget, and the
+        reads of one promotion (itself, results, held-riders) answer 403 zone_out_of_scope for a promotion of another country,
+        nothing changed; an edit never moves a promotion to a country that is not the admin''s. The two lists (GET /admin/promotions
+        and GET /admin/vouchers) and GET /admin/promotions/cost leave the other countries out. The Home card pictures are
+        one shared library without a country. v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388,
         claude/promotions-wire-s, 2026-12-11): POST /admin/promotions/{promotionId}/start | pause | end { expectedVersion
         } and PUT .../budget { expectedVersion, budgetMinor > 0 }: no route permission; the senior permission riders.promotions.start
         is checked per action (403 forbidden reason promotion_role). start refusals: 409 promotions_off (country switch off),
@@ -27083,7 +27159,13 @@ paths:
         a senior admin (riders.promotions.start) starts, pauses, ends, changes the budget and may choose everyone; the category
         editor (riders.promotions.look) sets non-default colours. super has all. Every save, start, pause, end and budget
         change is audited (promotion.create, promotion.start, promotion.pause, promotion.end, promotion.budget, voucher.create;
-        voucher.redeem by a rider, with no admin). v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388,
+        voucher.redeem by a rider, with no admin). v0.18.362 (job TEN OF TEN, owner 2027-01-01): every admin call of a promotion
+        follows the admin''s countries exactly as vouchers do (vouchers.moneyRules.scope: all zones, or at least one of the
+        admin''s zones is in the country; single zones are not compared): create, edit, start, pause, end, budget, and the
+        reads of one promotion (itself, results, held-riders) answer 403 zone_out_of_scope for a promotion of another country,
+        nothing changed; an edit never moves a promotion to a country that is not the admin''s. The two lists (GET /admin/promotions
+        and GET /admin/vouchers) and GET /admin/promotions/cost leave the other countries out. The Home card pictures are
+        one shared library without a country. v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388,
         claude/promotions-wire-s, 2026-12-11): POST /admin/promotions/{promotionId}/start | pause | end { expectedVersion
         } and PUT .../budget { expectedVersion, budgetMinor > 0 }: no route permission; the senior permission riders.promotions.start
         is checked per action (403 forbidden reason promotion_role). start refusals: 409 promotions_off (country switch off),
@@ -36220,15 +36302,8 @@ components:
       - expiresAt
       - fare
       - driverEarnings
-      - pickup
-      - dropoff
-      - stops
       - categoryId
       - paymentMethod
-      - pickupEtaSeconds
-      - pickupMeters
-      - tripSeconds
-      - tripMeters
       properties:
         offerId:
           $ref: '#/components/schemas/Id'
@@ -36286,27 +36361,45 @@ components:
           - $ref: '#/components/schemas/Id'
           description: Admin radar group this offer belongs to (contract.json#adminDispatch.radarGroup).
         pickup:
-          $ref: '#/components/schemas/Place'
+          allOf:
+          - $ref: '#/components/schemas/Place'
+          description: 'v0.18.350 (contract.json#driverOffers.closedOffer): sent while the offer is open and on the driver''s
+            own ride; not sent to a driver on a closed offer.'
         dropoff:
-          $ref: '#/components/schemas/Place'
+          allOf:
+          - $ref: '#/components/schemas/Place'
+          description: 'v0.18.350 (contract.json#driverOffers.closedOffer): sent while the offer is open and on the driver''s
+            own ride; not sent to a driver on a closed offer.'
         stops:
           type: array
           items:
             $ref: '#/components/schemas/Place'
+          description: 'v0.18.350 (contract.json#driverOffers.closedOffer): sent while the offer is open and on the driver''s
+            own ride; not sent to a driver on a closed offer.'
         categoryId:
           $ref: '#/components/schemas/CategoryId'
         paymentMethod:
           $ref: '#/components/schemas/PaymentMethod'
         pickupEtaSeconds:
-          $ref: '#/components/schemas/DurationSeconds'
+          allOf:
+          - $ref: '#/components/schemas/DurationSeconds'
+          description: 'v0.18.350 (contract.json#driverOffers.closedOffer): sent while the offer is open and on the driver''s
+            own ride; not sent to a driver on a closed offer.'
         pickupMeters:
           type: integer
           minimum: 0
+          description: 'v0.18.350 (contract.json#driverOffers.closedOffer): sent while the offer is open and on the driver''s
+            own ride; not sent to a driver on a closed offer.'
         tripSeconds:
-          $ref: '#/components/schemas/DurationSeconds'
+          allOf:
+          - $ref: '#/components/schemas/DurationSeconds'
+          description: 'v0.18.350 (contract.json#driverOffers.closedOffer): sent while the offer is open and on the driver''s
+            own ride; not sent to a driver on a closed offer.'
         tripMeters:
           type: integer
           minimum: 0
+          description: 'v0.18.350 (contract.json#driverOffers.closedOffer): sent while the offer is open and on the driver''s
+            own ride; not sent to a driver on a closed offer.'
         riderRating:
           type: number
           minimum: 0
@@ -40339,15 +40432,19 @@ components:
             (HTTP 400) is NOT final. The payout stays pending and keeps its one claim (no second transfer is planned beside
             it); ONE payment_failed card alert (transfer_refused) names the driver; the card job backs off (1 min, 2, 4 …
             at most 6 h) and tries again with a NEW Stripe idempotency key (<op>:r1, :r2 …, because Stripe keeps a refusal
-            on its key), the same amount. While it is refused an admin may close it: POST /admin/payouts/{payoutId}/paid with
-            reason (5-500 characters, how it was paid) marks the payout paid and closes the transfer (who and why kept in
-            the audit; the card job never sends it after). Without reason that call is 400 invalid_request reason reason_required.
-            A payout whose transfer was not refused, or is being sent at this moment, stays 409 paid_by_card_transfer. Fable
-            re-check: closing a refused transfer takes the card job lock (the same lock as the card job run); while the card
-            job runs it is 409 conflict reason card_job_running (try again in a minute) and nothing is closed. A transfer_refused
-            alert is closed (solved) when a retry sends the transfer and when the admin closes the transfer. A payout marked
-            paid by hand pays its full amount: older cash commission is not netted from it as the card transfer would (the
-            admin settles that apart).'
+            on its key): the weekly payout with the same amount, the release of a held share with the amount that is his at
+            that moment. v0.18.360: a release that is tried again, after a refusal or after no answer, sends the held share
+            less what lost disputes kept since (cardPayments.disputes), never the amount of an earlier try; before a changed
+            amount is sent Stripe is asked whether the first transfer exists. If it does, nothing is sent again and the kept
+            part follows the rule for a share already paid: one ''Other'' line on his next weekly payout. While it is refused
+            an admin may close it: POST /admin/payouts/{payoutId}/paid with reason (5-500 characters, how it was paid) marks
+            the payout paid and closes the transfer (who and why kept in the audit; the card job never sends it after). Without
+            reason that call is 400 invalid_request reason reason_required. A payout whose transfer was not refused, or is
+            being sent at this moment, stays 409 paid_by_card_transfer. Fable re-check: closing a refused transfer takes the
+            card job lock (the same lock as the card job run); while the card job runs it is 409 conflict reason card_job_running
+            (try again in a minute) and nothing is closed. A transfer_refused alert is closed (solved) when a retry sends
+            the transfer and when the admin closes the transfer. A payout marked paid by hand pays its full amount: older
+            cash commission is not netted from it as the card transfer would (the admin settles that apart).'
         confirmBankHold:
           type: boolean
           description: 'v0.18.226 (contract.json#payoutHold.bankChange): POST /admin/payouts/{payoutId}/paid while a bank
@@ -41036,6 +41133,17 @@ components:
                   description: The payment test of the method is done (set by a server release).
               additionalProperties: false
           additionalProperties: false
+        liveDocument:
+          oneOf:
+          - $ref: '#/components/schemas/RiderAppConfig'
+          - $ref: '#/components/schemas/DriverAppConfig'
+          - $ref: '#/components/schemas/PricingDocument'
+          - $ref: '#/components/schemas/DispatchDocument'
+          - $ref: '#/components/schemas/CountryRules'
+          - $ref: '#/components/schemas/OnboardingSettings'
+          description: 'v0.18.348 GET answer only, read only (configDocs.liveDocument): the published document behind liveVersion,
+            next to the draft in document. Absent when nothing of its own is published for the scope: a zone that uses its
+            country''s Standard, or liveVersion 0.'
     ConfigPublication:
       type: object
       required:
@@ -43408,8 +43516,12 @@ components:
             $ref: '#/components/schemas/TestAccount'
     PushDeviceRequest:
       type: object
-      description: POST /push/devices { token, provider, platform, appVersion?, locale? } registers the device for push, keyed
-        by token and actor; POST /push/devices/unregister { token } on sign-out. The same for rider and driver.
+      description: 'POST /push/devices { token, provider, platform, appVersion?, locale? } registers the device for push,
+        keyed by token and actor; POST /push/devices/unregister { token } on sign-out. The same for rider and driver. v0.18.353:
+        a push goes only to a phone whose sign-in is alive when it is sent; a sign-in ended by the server loses its push address.
+        One exception: a phone whose sign-in was just ended by a sign-in on another phone or by a change of the phone number
+        or e-mail still gets the notice about that one event (signed_in_elsewhere, phone_changed, email_changed), once, and
+        nothing else.'
       required:
       - token
       - provider
@@ -52495,9 +52607,14 @@ components:
         pair answers the pair that exists). A blocked pair is never offered: no Exclusive, no Radar, no airport-queue offer,
         no admin money offer, no on-trip next trip, and the booked ride is not listed to that driver in Scheduled rides nor
         claimable by him. The search goes on with the other drivers exactly as if that driver were not there; with nobody
-        else it goes on as ''no driver'' (no special step, no message). The other side is never told (owner ''Never told''):
-        no event, push, notice, field or count shows a block to the rider or driver who was blocked; the trip, offer and profile
-        projections are unchanged. Only admins see pairs.'
+        else it goes on as ''no driver'' (no special step, no message). v0.18.357: an offer that is already open when the
+        pair is made: the driver''s open offers of this rider''s rides that an automatic way sent (Offer.source system) are
+        taken back in the same transaction like any offer taken back (offer_withdrawn, status withdrawn; never a missed offer)
+        and the search goes on with the others; the accept reads the pair again and answers 409 conflict, reason offer_withdrawn.
+        Decided exceptions: an offer staff sent by hand Assign or to chosen drivers by Radar is neither closed nor refused
+        (owner 2026-11-06 ''Leave as now''), and a booked ride he already holds stays his (owner 2026-12-29). The other side
+        is never told (owner ''Never told''): no event, push, notice, field or count shows a block to the rider or driver
+        who was blocked; the trip, offer and profile projections are unchanged. Only admins see pairs.'
       required:
       - pairId
       - riderId
@@ -56699,7 +56816,10 @@ components:
       type: object
       description: 'v0.18.38: POST /calls/{callId}/signal { type: offer|answer|ice, sdp?, candidate? } by the call''s caller
         or callee → 202; the server relays it as call_signal on the trip stream (from = the sender''s side). Media goes peer
-        to peer (or through the TURN server); the server never sees audio and stores none.'
+        to peer (or through the TURN server); the server never sees audio and stores none. v0.18.349: the signal data (type,
+        sdp, candidate) is relayed only while the call is live and is not kept after it ends: a call_signal event read later
+        keeps its sequence, kind and time and has no signal. A call still live from before the trip''s present driver is ended
+        by the server with endedReason hangup when the next call on the trip starts or the staff open the call list.'
       required:
       - type
       properties:
@@ -63678,7 +63798,13 @@ components:
         starts, pauses, ends, changes the budget and may choose everyone; the category editor (riders.promotions.look) sets
         non-default colours. super has all. Every save, start, pause, end and budget change is audited (promotion.create,
         promotion.start, promotion.pause, promotion.end, promotion.budget, voucher.create; voucher.redeem by a rider, with
-        no admin). v0.18.213 (contract.json#promotions.wiring): PromotionInput in the server write-up is this schema.'
+        no admin). v0.18.362 (job TEN OF TEN, owner 2027-01-01): every admin call of a promotion follows the admin''s countries
+        exactly as vouchers do (vouchers.moneyRules.scope: all zones, or at least one of the admin''s zones is in the country;
+        single zones are not compared): create, edit, start, pause, end, budget, and the reads of one promotion (itself, results,
+        held-riders) answer 403 zone_out_of_scope for a promotion of another country, nothing changed; an edit never moves
+        a promotion to a country that is not the admin''s. The two lists (GET /admin/promotions and GET /admin/vouchers) and
+        GET /admin/promotions/cost leave the other countries out. The Home card pictures are one shared library without a
+        country. v0.18.213 (contract.json#promotions.wiring): PromotionInput in the server write-up is this schema.'
       required:
       - country
       - currency

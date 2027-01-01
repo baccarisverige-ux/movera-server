@@ -60,8 +60,9 @@ export function withoutLegRoute(eta: unknown): unknown {
 /**
  * `hideMessage` (v0.18.5 G9, contract.json#chat.appStorage.afterTrip): once the trip is terminal the rider and the driver
  * get the message events without their text; the admin's trip details keep it.
+ * `hideCall` (contract.json#inAppCalls.signalling): a call event without its data (realtime/tripReads.ts says when).
  */
-export function eventEnvelope(row: Selectable<TripEventsTable>, viewer: Viewer, serverTime: Date, options: { hideMessage?: boolean } = {}): Record<string, unknown> {
+export function eventEnvelope(row: Selectable<TripEventsTable>, viewer: Viewer, serverTime: Date, options: { hideMessage?: boolean; hideCall?: boolean } = {}): Record<string, unknown> {
   return {
     eventId: row.event_id,
     tripId: row.trip_id,
@@ -79,6 +80,6 @@ export function eventEnvelope(row: Selectable<TripEventsTable>, viewer: Viewer, 
     ...(row.cancel_fee ? { cancelFee: row.cancel_fee } : {}),
     ...(row.message && !options.hideMessage ? { message: row.message } : {}),
     // v0.18.38 §62: call events carry the CallView as `call`, call_signal the relayed signal as `signal`.
-    ...(row.call ? (row.kind === "call_signal" ? { signal: row.call } : { call: row.call }) : {}),
+    ...(row.call && !options.hideCall ? (row.kind === "call_signal" ? { signal: row.call } : { call: row.call }) : {}),
   };
 }

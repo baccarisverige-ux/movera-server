@@ -2,6 +2,7 @@ import { sql } from "kysely";
 import type { Executor } from "../db/db.js";
 import { notFound } from "../http/errors.js";
 import { runningAt } from "./lock.js";
+import { inCountriesOf } from "./scope.js";
 import { promotionById, type PromotionRow } from "./store.js";
 import { promotionsEnabled } from "./switch.js";
 
@@ -113,15 +114,17 @@ export type CostRow = { sourceType: "promotion" | "voucher"; sourceId: string; c
 
 /**
  * Movera's "Promotion cost" in [from, to): per promotion the counted ride discounts (count = rides), per voucher the
- * wallet credits it gave (count = riders who redeemed). Both are Movera-funded.
+ * wallet credits it gave (count = riders who redeemed). Both are Movera-funded. `who`: only his countries' rows.
  */
-export async function costReport(ex: Executor, from: Date, to: Date): Promise<CostRow[]> {
+export async function costReport(ex: Executor, from: Date, to: Date, who: { zones?: readonly string[] } = { zones: ["*"] }): Promise<CostRow[]> {
   const r = await sql<{ source_type: "promotion" | "voucher"; source_id: string; currency: string; n: string; amount: string }>`
     SELECT 'promotion' AS source_type, source_id, currency, count(*) AS n, sum(amount_minor) AS amount FROM promotion_holds
-    WHERE state = 'counted' AND settled_at >= ${from} AND settled_at < ${to} GROUP BY source_id, currency
+    WHERE state = 'counted' AND settled_at >= ${from} AND settled_at < ${to}
+      AND ${inCountriesOf(who, sql`(SELECT p.country FROM promotions p WHERE p.promotion_id = source_id)`)} GROUP BY source_id, currency
     UNION ALL
     SELECT 'voucher' AS source_type, voucher_id AS source_id, currency, count(*) AS n, sum(amount_minor) AS amount FROM voucher_redemptions
-    WHERE created_at >= ${from} AND created_at < ${to} GROUP BY voucher_id, currency
+    WHERE created_at >= ${from} AND created_at < ${to}
+      AND ${inCountriesOf(who, sql`(SELECT v.country FROM vouchers v WHERE v.voucher_id = voucher_redemptions.voucher_id)`)} GROUP BY voucher_id, currency
     ORDER BY source_type, source_id, currency`.execute(ex);
   return r.rows.map((x) => ({ sourceType: x.source_type, sourceId: x.source_id, currency: x.currency, count: Number(x.n), cost: { amountMinor: Number(x.amount), currency: x.currency } }));
 }

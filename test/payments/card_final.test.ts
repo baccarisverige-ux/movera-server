@@ -130,7 +130,7 @@ describe("10 SHOULD server", () => {
     expect(keys).toEqual([`card_debt:${debtId}:3`]);
     expect((await db.selectFrom("rider_card_debts").select("status").where("debt_id", "=", debtId).executeTakeFirstOrThrow()).status).toBe("paid");
   });
-  it("a held share's release amount is stored with its key: a rerun sends the same amount", async () => {
+  it("a held share's release amount is stored with its key: a changed amount goes out under a key of its own", async () => {
     const db = sim.database.db;
     const { releaseHeldShares } = await import("../../src/payments/connect.js");
     const { tripId } = await endedCardTrip(30000, 36000);
@@ -144,7 +144,8 @@ describe("10 SHOULD server", () => {
     await db.updateTable("card_transfer_items").set({ forfeited_minor: 1000 }).where("payout_id", "=", payoutId).execute();
     await releaseHeldShares(db, fake.card, new Date(sim.clock.now.getTime() + 10 * 60_000));
     const sent = fake.ops("transfer").filter((c) => (c["metadata"] as Record<string, string>)["payoutId"] === payoutId);
-    expect(sent.map((c) => c["amountMinor"])).toEqual([2400, 2400]);
+    const key = `card_hold_release:${payoutId}:${tripId}`;
+    expect(sent.map((c) => [c["amountMinor"], c["idempotencyKey"]])).toEqual([[2400, key], [1400, `${key}:a1400`]]);
   });
   it("a refused hold renewal is tried again later with a new key (at most 3), then an alert", async () => {
     const db = sim.database.db;
