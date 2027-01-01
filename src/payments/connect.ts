@@ -1,11 +1,14 @@
 import { recordPaidToMovera } from "../admin/driversOwing.js";
 import { nextPayoutOf, payoutSentNotice } from "../admin/payouts.js";
+import { DISPUTE_LABEL } from "../admin/payoutDetails.js";
 import { freezePayoutSummary } from "../admin/payoutSummary.js";
 import type { Db, Executor, Trx } from "../db/db.js";
 import { countryHome } from "../drivers/payRequest.js";
 import { sql, type RawBuilder } from "kysely";
 import { moveraBalanceOf, owedByDriver, PAID_AFTER_PAYOUT } from "../drivers/owes.js";
 import { ApiError } from "../http/errors.js";
+import { newId } from "../ids.js";
+import { pickNoticeLanguage, TEXT_LANGUAGE } from "../notifications/noticeLanguage.js";
 import { cardFlows } from "./rideCard.js";
 import { CASH_ONLY_COUNTRIES } from "./cardZone.js";
 import { alertOnce } from "./cardEvents.js";
@@ -330,7 +333,9 @@ async function recordRelease(db: Db, item: HeldShare, transferId: string | null,
     const share = await trx.selectFrom("card_transfer_items").select(["amount_minor", "forfeited_minor", "outcome"]).where("payout_id", "=", item.payout_id).where("trip_id", "=", item.trip_id).forUpdate().executeTakeFirst();
     if (!share || share.outcome === "released") return false;
     const his = Number(share.amount_minor) - Number(share.forfeited_minor);
-    const sent = transferId ? ((await plannedOp(trx, releaseKey(item)))?.amountMinor ?? his) : his;
+    // What was really sent, as its answer was recorded; found at Stripe later: what the plan said (never replaced once sent).
+    const op = transferId ? await plannedOp(trx, releaseKey(item)) : null;
+    const sent = typeof op?.result["sentMinor"] === "number" ? op.result["sentMinor"] : (op?.amountMinor ?? his);
     const over = Math.max(0, sent - his);
     await trx.updateTable("card_transfer_items").set({ outcome: "released", release_transfer_id: transferId, released_at: now, forfeited_minor: sql`forfeited_minor - ${over}` }).where("payout_id", "=", item.payout_id).where("trip_id", "=", item.trip_id).execute();
     if (over === 0) return true;
@@ -341,7 +346,8 @@ async function recordRelease(db: Db, item: HeldShare, transferId: string | null,
       if (part <= 0) break;
       left -= part;
       const entryId = await credit(trx, { driverId: item.driver_id, tripId: item.trip_id, kind: "adjustment", currency: item.currency, amount: -part }, now);
-      // A dispute names one payout line: one that had its own already keeps that one, the new entry is in his payout as well.
+      // A dispute names one payout line. One that had its own already keeps that one; the new entry gets its own "Other" line.
+      if (d.entry_id !== null && entryId) await disputeLine(trx, item, { entryId, amountMinor: -part }, now);
       await trx.updateTable("card_dispute_adjustments").set({ held_kept_minor: sql`held_kept_minor - ${part}`, ...(d.entry_id === null ? { payout_line_minor: sql`payout_line_minor + ${part}`, entry_id: entryId ?? null } : {}) }).where("dispute_id", "=", d.dispute_id).execute();
     }
     // Never dropped: without a dispute that kept it, nothing is written and the job's own alert tells the admin after 8 tries.
@@ -349,6 +355,13 @@ async function recordRelease(db: Db, item: HeldShare, transferId: string | null,
     await trx.updateTable("trips").set({ driver_adjustments_minor: sql`driver_adjustments_minor - ${over}` }).where("trip_id", "=", item.trip_id).execute();
     return true;
   });
+}
+
+/** A second payout line of one lost dispute: listed under "Other" as that dispute's first line is (admin/payoutDetails.ts). */
+async function disputeLine(trx: Trx, item: HeldShare, entry: { entryId: string; amountMinor: number }, now: Date): Promise<void> {
+  const who = await trx.selectFrom("drivers").select([TEXT_LANGUAGE, "country"]).where("driver_id", "=", item.driver_id).executeTakeFirst();
+  const reason = DISPUTE_LABEL[pickNoticeLanguage(who?.language, who?.country)];
+  await trx.insertInto("payout_adjustments").values({ adjustment_id: newId("adj", now.getTime()), driver_id: item.driver_id, type: "dispute", reason, trip_id: item.trip_id, currency: item.currency, amount_minor: entry.amountMinor, entry_id: entry.entryId, created_by: null, created_at: now }).execute();
 }
 
 /**
@@ -426,7 +439,7 @@ export async function releaseHeldShares(db: Db, card: StripeCardApi, now: Date, 
           db,
           { key, kind: "transfer", ref: item.payout_id, payload: { amountMinor: amount } },
           now,
-          async (p, stripeKey) => ({ id: (await card.transfer({ amountMinor: p.amountMinor, currency: item.currency, destination: item.account_id, metadata: { purpose: "driver_payout_release", payoutId: item.payout_id, tripId: item.trip_id, driverId: item.driver_id, op: key }, idempotencyKey: p.changed ? `${stripeKey}:a${p.amountMinor}` : stripeKey, transferGroup: key })).id, ok: true }),
+          async (p, stripeKey) => ({ id: (await card.transfer({ amountMinor: p.amountMinor, currency: item.currency, destination: item.account_id, metadata: { purpose: "driver_payout_release", payoutId: item.payout_id, tripId: item.trip_id, driverId: item.driver_id, op: key }, idempotencyKey: p.changed ? `${stripeKey}:a${p.amountMinor}` : stripeKey, transferGroup: key })).id, ok: true, result: { sentMinor: p.amountMinor } }),
           async () => {
             const found = await card.findTransferByGroup(key);
             return found ? { id: found.id, ok: true } : null;
