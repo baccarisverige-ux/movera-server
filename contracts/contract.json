@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.359",
+  "version": "0.18.361",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -1847,7 +1847,7 @@
     "staleAfterSeconds": 120,
     "pollSeconds": 5,
     "traceKeepDays": 30,
-    "keep": "trip GPS traces are deleted after traceKeepDays; only each driver's latest position is kept beyond that"
+    "keep": "trip GPS traces are deleted after traceKeepDays; only each driver's latest position is kept beyond that. v0.18.361: the copies of the car's place in the trip events (kind location: location and eta.legRoute) follow the same rule: emptied traceKeepDays after the event, by the server's hourly clean-up; the event itself stays (sequence, times, etaSeconds and the rest of eta), so GET /trips/{tripId}/events and the streams send an old location event without a place."
   },
   "riderNearby": {
     "note": "v0.5.2 (CONTRACT.md §13): the free cars near the rider, drawn on the rider's map while it chooses a ride. No driver id, name, plate or trip; positions rounded; the key changes every day. v0.18.4 (G3-D4): positions moved 100–200 m, stable per 10 min (contract.json#driverHome.nearbyBlur).",
