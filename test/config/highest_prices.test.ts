@@ -191,6 +191,62 @@ describe.each(ZONES)("the highest prices in $currency ($zoneId)", ({ zoneId, cur
     }
   }, 60_000);
 
+  it("P4: a fixed route that is live above its limit stays only as the same route, and only as often as it is live", async () => {
+    const original = await live(scope);
+    const price = { amountMinor: ROUTE[at] + 500, currency };
+    const place = (lat: number) => ({ lat, lng: 18, radiusMeters: 500 });
+    const route: Json = { id: "r-high", from: "Airport", to: "City", categoryId: "economy", price, fromPlace: place(59), toPlace: place(60) };
+    const high = (...routes: Json[]) => (document: Json) => void (document["fixedRoutes"] = routes);
+    await store("config_live", scope, high(route));
+    await store("config_drafts", scope, high(route));
+    const other = { ...route, id: "r-low", price: { amountMinor: ROUTE[at], currency } };
+    expect((await save(scope, high(other, route))).status).toBe(200);
+    const notRefused: string[] = [];
+    for (const [what, routes] of Object.entries({
+      "another from": [{ ...route, from: "Harbour" }],
+      "another to": [{ ...route, to: "Harbour" }],
+      "another place to start": [{ ...route, fromPlace: place(58) }],
+      "another place to end": [{ ...route, toPlace: place(58) }],
+      "a wider place": [{ ...route, toPlace: { ...place(60), radiusMeters: 5000 } }],
+      "no places": [{ id: route["id"], from: route["from"], to: route["to"], categoryId: route["categoryId"], price }],
+      "another car type": [{ ...route, categoryId: "premium" }],
+      "another id": [{ ...route, id: "r-new" }],
+      "three times": [route, route, route],
+      "twice, the second to another place": [route, { ...route, to: "Harbour" }],
+    })) {
+      const res = await save(scope, high(...routes));
+      if (res.status !== 400 || res.body["reason"] !== "invalid_document" || !String(res.body["message"]).includes("fixedRoutes.r-")) notRefused.push(`${what} → ${res.status}`);
+    }
+    expect(notRefused).toEqual([]);
+    // Live twice: may stay twice, not three times.
+    await store("config_live", scope, high(route, route));
+    expect((await save(scope, high(route, route))).status).toBe(200);
+    expect((await save(scope, high(route, route, route))).status).toBe(400);
+    const back = (document: Json) => void Object.assign(document, structuredClone(original));
+    await store("config_live", scope, back);
+    await store("config_drafts", scope, back);
+  });
+
+  it("P4: a live document in another currency never excuses a price", async () => {
+    const original = await live(scope);
+    const [base] = fields(at, currency);
+    const other = currency === "TND" ? "SEK" : "TND";
+    const high = (document: Json) => base!.set(document, base!.max + 500);
+    await store("config_live", scope, (document) => {
+      high(document);
+      document["currency"] = other;
+      document["categories"]["economy"]["base"]["currency"] = other;
+    });
+    expect((await save(scope, high)).status).toBe(400);
+    // The document's currency is right, only this price is in the other one: no excuse either.
+    await store("config_live", scope, (document) => {
+      document["currency"] = currency;
+      document["categories"]["economy"]["base"]["currency"] = other;
+    });
+    expect((await save(scope, high)).status).toBe(400);
+    await store("config_live", scope, (document) => void Object.assign(document, structuredClone(original)));
+  });
+
   it("P8: a car type that is off has the same limits", async () => {
     const res = await save(scope, (document) => void (document["categories"]["pet"] = { ...document["categories"]["pet"], enabled: false, perKm: { amountMinor: CATEGORY["perKm"]![at]! + 1, currency } }));
     expect(res.status).toBe(400);
