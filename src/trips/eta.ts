@@ -10,7 +10,7 @@ import { prepareLegs, preparedRouter, type Router } from "../maps/routing.js";
 import { DISPATCH } from "../dispatch/engine.js";
 import { tripLegVersion, tripProjection } from "./projection.js";
 import { TERMINAL, type TripStatus } from "../rules/transitions.js";
-import { headingTick } from "./headingCheck.js";
+import { atPickupFrom, headingTick } from "./headingCheck.js";
 import { takeBackLateBooked } from "./ride.js";
 import { statusTarget, TRIP_ETA } from "./etaNow.js";
 import { maybePushArriving } from "../notifications/tripPush.js";
@@ -58,6 +58,11 @@ export const isFreshEta = (eta: TripEta | null | undefined, now: Date): eta is T
 export const isStaleFix = (fix: { received_at: Date; measured_at?: Date }, now: Date): boolean =>
   now.getTime() - fix.received_at.getTime() > STALE_AFTER_SECONDS * 1000 ||
   (fix.measured_at !== undefined && now.getTime() - fix.measured_at.getTime() > ETA_FIX_MAX_AGE_SECONDS * 1000);
+/**
+ * contract.json#bookedTakeBack: a booked ride the driver started. Its take-back check needs the road to the pickup also
+ * while his position is old, as the check before the start (reservations/service.ts driveSecondsOf).
+ */
+const asksLastKnown = (trip: TripRow, target: "pickup" | "dropoff"): boolean => target === "pickup" && trip.kind === "scheduled" && trip.status === "driver_to_pickup";
 const staleOf = (previous: TripEta, target: "pickup" | "dropoff", now: Date): TripEta => ({ ...previous, target, at: now.toISOString(), source: "stale" });
 
 /** Books the first tick (at accept, and for a trip that has none yet). */
@@ -95,7 +100,9 @@ export function etaHandler(router: Router, traffic?: Router): TimerHandler {
     let leg: { distanceMeters: number; durationSeconds: number } | null = null;
     let legRoute: TripEtaLegRoute | undefined;
     if (isStaleFix(fix, now)) {
-      if (target === "pickup" && (await headingTick(trx, trip, { fix: null, leg: null, now }, takeBackLateBooked))) return;
+      // A started booked ride: the take-back rule goes on with the road from his latest known position.
+      const lastKnown = asksLastKnown(trip, target) ? { ...(await routerNow.route([{ lat: fix.lat, lng: fix.lng }, trip.pickup as Place])), atPickup: atPickupFrom(fix, trip) } : null;
+      if (target === "pickup" && (await headingTick(trx, trip, { fix: null, leg: null, now, lastKnown }, takeBackLateBooked))) return;
       // No fresh position: nothing new to route; the apps keep the last number and see it is old (source stale).
       if (!previous || previous.target !== target) return;
       eta = staleOf(previous, target, now);
@@ -164,8 +171,10 @@ export function etaHandler(router: Router, traffic?: Router): TimerHandler {
     const target = etaTarget(trip);
     if (target === null) return null;
     const fix = await db.selectFrom("driver_locations").selectAll().where("driver_id", "=", trip.driver_id!).executeTakeFirst();
-    if (!fix || isStaleFix(fix, timer.firedAt)) return null;
+    if (!fix) return null;
     const to = (target === "pickup" ? trip.pickup : trip.dropoff) as Place;
+    // Never a Google call for a silent driver: the same router as the booked ride's check before the start.
+    if (isStaleFix(fix, timer.firedAt)) return asksLastKnown(trip, target) ? prepareLegs(router, [[{ lat: fix.lat, lng: fix.lng }, to]], { shape: false }) : null;
     // v0.18.163: live traffic on → the stored Google route (a call only after accept, off the route or far behind).
     const stops = (Array.isArray(trip.stops) ? (trip.stops as Place[]) : []).map((p) => ({ lat: p.lat, lng: p.lng }));
     const next = target === "dropoff" ? nextStopIndex(stops.length, visitsOf({ stop_visits: trip.stop_visits })) : null;

@@ -1,6 +1,7 @@
-import { afterBackToRequested, afterStartedTakeBack, lateStartedBooked } from "../../reservations/service.js";
+import { afterBackToRequested, afterStartedTakeBack, bookedEndPassed, closeChangeAsk, lateStartedBooked, planRiderTimers } from "../../reservations/service.js";
 import { BOOKED_LATE_REASON } from "../../reservations/takeBack.js";
 import { commissionOf } from "../../rules/commission.js";
+import type { FareLine } from "../../rules/fare.js";
 import { askUnexpectedEnd } from "../../safety/rideCheckServer.js";
 import { sql } from "kysely";
 import { liveDocument } from "../../config/service.js";
@@ -14,7 +15,7 @@ import { nextStatus } from "../../rules/transitions.js";
 import { tripProjection, type EndInfo } from "../projection.js";
 import { headingSettingsFor, isFreeCancel as headingFreeCancel, NOT_HEADING_REASON, noticeTakenBack, type HeadingState } from "../headingCheck.js";
 import { type Money, type Waiting, REASONS, ONBOARD } from "./shared.js";
-import { rulesOf, waitingOf, bookedNoShowFee, raisedMinor } from "./settings.js";
+import { rulesOf, waitingOf, bookedNoShowFee, fareColumns, fareWithWaiting } from "./settings.js";
 import { noticeTexts } from "../../notifications/noticeTexts.js";
 import { notify } from "../../notifications/service.js";
 import { contract } from "../../contract/contract.js";
@@ -197,19 +198,30 @@ export async function driverCancel(trx: Trx, driverId: string, tripId: string, b
 }
 
 /**
+ * The ride's money for its next driver: its price and the driver's pay as they stand (every upgrade, route change and raise
+ * writes both). The leaving driver's own money stays with him: his pickup pay and staff's change of his pay have their own
+ * columns; his waiting money, on the price when staff corrected it, is taken off by pricing the ride without waiting.
+ */
+async function priceForNextDriver(trx: Trx, trip: TripRow, now: Date) {
+  const lines = (trip.fare_lines as FareLine[] | null) ?? [];
+  const alone = { ...trip, waiting: null, pickup_pay_minor: "0" } as TripRow;
+  if (lines.some((l) => l.code === "waiting")) {
+    const fare = await fareWithWaiting(trx, alone, 0, now);
+    // The rider's discount is on the ride part only: it stays as it is (as at staff's correction, admin/trips.ts).
+    return fareColumns(alone, { ...fare, fareLines: [...fare.fareLines, ...lines.filter((l) => l.code === "discount")] });
+  }
+  const earnings = Number(trip.driver_earnings_minor ?? 0);
+  return { driver_earnings_minor: earnings, commission_minor: commissionOf(Number(trip.fare_minor), lines, earnings, 0, Number(trip.driver_bonus_minor ?? 0)) };
+}
+
+/**
  * The trip leaves its driver and goes back to dispatch (driver cancel before boarding, admin reassign): the
  * driver is free, open offers are withdrawn and a new search starts (§3.6 "One search per driver cancel").
  */
 export async function backToDispatch(trx: Trx, trip: TripRow, input: { command: "cancel" | "reassign" | "release"; actor: "driver" | "admin" | "system"; now: Date; exclude?: string }): Promise<TripRow> {
   const now = input.now;
-  const quote = trip.quote_id ? await trx.selectFrom("quotes").select("driver_earnings_minor").where("quote_id", "=", trip.quote_id).executeTakeFirst() : undefined;
-  const booked = Number(trip.booked_fare_minor);
-  // The rider's raises are whole the driver's (contract.json#dispatch.raisePrice), also the next one's: left out of the share.
-  const raised = raisedMinor(trip);
-  const fare = Number(trip.fare_minor) - raised;
-  const quoted = quote ? Number(quote.driver_earnings_minor) : Number(trip.driver_earnings_minor ?? 0) - raised;
-  // An admin may have changed the fare: the driver's share follows it.
-  const earnings = (booked > 0 && fare !== booked ? Math.round((quoted * fare) / booked) : quoted) + raised;
+  trip = await closeChangeAsk(trx, trip);
+  const price = await priceForNextDriver(trx, trip, now);
   const back = await applyCommand(trx, trip, {
     command: input.command,
     actor: input.actor,
@@ -239,8 +251,7 @@ export async function backToDispatch(trx: Trx, trip: TripRow, input: { command: 
       // v0.18.13 (G5-8): the heading check starts again with the next driver.
       heading_check: null,
       pickup_pay_minor: 0,
-      driver_earnings_minor: earnings,
-      commission_minor: commissionOf(Number(trip.fare_minor), trip.fare_lines, earnings, 0, Number(trip.driver_bonus_minor ?? 0)),
+      ...price,
       wallet_applied_minor: 0,
       search_step: null,
       // v0.18.50 §72 (L4): a queued next trip that goes back to dispatch is no longer queued behind anyone.
@@ -251,7 +262,9 @@ export async function backToDispatch(trx: Trx, trip: TripRow, input: { command: 
   });
   await stopSearch(trx, back, now);
   await releaseDriver(trx, trip.driver_id, now);
-  if (back.status === "searching") await startSearch(trx, back, now);
+  // P17: a booked ride that loses its driver after its end time is not searched again; its own timer ends it now.
+  if (back.status === "searching" && !(await bookedEndPassed(trx, back, now))) await startSearch(trx, back, now);
+  if (back.status === "searching" && back.kind === "scheduled") await planRiderTimers(trx, back.trip_id, now);
   // v0.18.17 (contract.json#bookLater.driver.release): a booked ride back on the list; after its dispatch time, searched now.
   if (back.status === "requested") return afterBackToRequested(trx, back, now);
   return back;

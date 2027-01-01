@@ -76,7 +76,7 @@ describe("0251 on a database where 0253, 0254, 0255, 0256 and 0257 have already 
     const lq = async (sql: string) => (await live.pool.query(sql)).rows;
     const before = await migrate(live.pool, liveDir);
     expect(before).not.toContain(NEW);
-    expect(before.slice(-5)).toEqual(["0254_app_language.sql", "0255_turn_line.sql", "0256_kpi_card_losses.sql", "0257_payout_settled_debt.sql", "0258_driver_offer_sound.sql"]);
+    expect(before.slice(-5)).toEqual(["0255_turn_line.sql", "0256_kpi_card_losses.sql", "0257_payout_settled_debt.sql", "0258_driver_offer_sound.sql", "0259_trip_event_places.sql"]);
     await lq("INSERT INTO riders (rider_id, phone) VALUES ('rdr_live', '+46701740602')");
     await lq("INSERT INTO support_tickets (ticket_id, opened_by, rider_id, category, subject, status, created_at, updated_at, last_message_at) VALUES ('tkt_live', 'rider', 'rdr_live', 'help', 'Hello', 'open', now(), now(), now())");
     const ticket = async () => (await lq("SELECT * FROM support_tickets WHERE ticket_id = 'tkt_live'"))[0];

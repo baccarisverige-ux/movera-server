@@ -8,6 +8,7 @@ import { appendTripEvent, type TripRow } from "../../db/tripLog.js";
 import { ApiError } from "../../http/errors.js";
 import { scheduleTimer, scheduleTimerEarlier, type TimerHandler } from "../../jobs/timers.js";
 import { haversineKm } from "../../maps/routing.js";
+import { commissionOf } from "../../rules/commission.js";
 import type { FareLine } from "../../rules/fare.js";
 import { extrasOf } from "../../rules/priceExtras.js";
 import { lockTripNow } from "../../dispatch/runtime.js";
@@ -73,6 +74,9 @@ export async function driverStep(trx: Trx, driverId: string, tripId: string, com
     const set: Updateable<TripsTable> = { boarded_at: now, ...noPickupEta(trip) };
     if (waiting) set["waiting"] = JSON.stringify({ ...waiting, chargedSeconds: charged });
     if (charged > 0 && trip.status === "arrived") Object.assign(set, fareColumns(trip, await fareWithWaiting(trx, trip, charged)));
+    // contract.json#moveraCredit.commissionCap: the limit of the discount below is Movera's real part of the ride as it
+    // stands now, worked out here and stored with the boarding, never what an earlier change left in the column.
+    if (trip.commission_minor !== null) set.commission_minor = commissionOf(Number(set.fare_minor ?? trip.fare_minor), set.fare_lines ?? trip.fare_lines, Number(set.driver_earnings_minor ?? trip.driver_earnings_minor ?? 0), Number(trip.pickup_pay_minor ?? 0), Number(trip.driver_bonus_minor ?? 0));
     // The wallet pays first: the driver sees the cash to collect from boarding on.
     // v0.18.33 (owner Q6): not when the rider switched the wallet off for this ride (or the zone did).
     set.wallet_applied_minor = walletFirstOf(trip) ? await walletCovers(trx, trip.rider_id, trip.currency, Number(set.fare_minor ?? trip.fare_minor)) : 0;
