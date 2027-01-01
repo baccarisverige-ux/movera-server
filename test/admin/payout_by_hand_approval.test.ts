@@ -1,5 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json } from "../e2e/harness.js";
+import { sql } from "kysely";
+import { fakeOsrm, PLACES, Sim, until, type Admin, type Driver, type Json } from "../e2e/harness.js";
+import { recordPaidToMovera } from "../../src/admin/driversOwing.js";
+import { createPayout } from "../../src/admin/payouts.js";
+import type { Trx } from "../../src/db/db.js";
 
 /** A payout by hand that waits for a second admin: unchanged = approved and made, changed = rejected with payout_changed. */
 let sim: Sim;
@@ -11,10 +15,10 @@ const db = () => sim.database.db;
 const money = (amountMinor: number, currency = "SEK") => ({ amountMinor, currency });
 
 let n = 0;
-async function earn(amountMinor: number, currency: "SEK" | "EUR" = "SEK") {
-  const row = await db().selectFrom("drivers").select("zone_ids").where("driver_id", "=", driver.id).executeTakeFirstOrThrow();
+async function earn(amountMinor: number, currency: "SEK" | "EUR" = "SEK", on: Pick<Trx, "selectFrom" | "insertInto"> = db()) {
+  const row = await on.selectFrom("drivers").select("zone_ids").where("driver_id", "=", driver.id).executeTakeFirstOrThrow();
   expect(row.zone_ids.length).toBeGreaterThan(0);
-  await db().insertInto("earnings_entries").values({ entry_id: `ern_byhand_${n++}`, driver_id: driver.id, trip_id: null, kind: "adjustment", currency, amount_minor: amountMinor, gross_minor: null, commission_minor: null, cash_minor: null, at: new Date(sim.clock.now.getTime() - 3600_000) }).execute();
+  await on.insertInto("earnings_entries").values({ entry_id: `ern_byhand_${n++}`, driver_id: driver.id, trip_id: null, kind: "adjustment", currency, amount_minor: amountMinor, gross_minor: null, commission_minor: null, cash_minor: null, at: new Date(sim.clock.now.getTime() - 3600_000) }).execute();
 }
 async function ask(): Promise<string> {
   const asked = await owner.post("/admin/payouts", { driverId: driver.id, from: new Date(sim.clock.now.getTime() - 86_400_000).toISOString(), to: sim.clock.now.toISOString(), note: "by hand", approvalAware: true });
@@ -26,6 +30,21 @@ const payouts = async () => (await db().selectFrom("payouts").selectAll().where(
 const open = async () => (await db().selectFrom("earnings_entries").select("entry_id").where("driver_id", "=", driver.id).where("payout_id", "is", null).execute()).length;
 const adminId = async (a: Admin): Promise<string> => (await a.get("/admin/auth/me")).body["adminId"];
 const storedPreview = async (id: string) => (await db().selectFrom("approvals").select("payload").where("approval_id", "=", id).executeTakeFirstOrThrow()).payload as Json;
+
+/** The second admin approves while another change of this driver's money is under way; `write` is that change, done before his approval can go on. */
+const approveDuring = (id: string, write: (trx: Trx) => Promise<unknown>) => during(() => approve(id), write);
+async function during<T>(go: () => Promise<T>, write: (trx: Trx) => Promise<unknown>): Promise<T> {
+  let decision: Promise<T> | undefined;
+  await db().transaction().execute(async (trx) => {
+    await trx.selectFrom("drivers").select("driver_id").where("driver_id", "=", driver.id).forUpdate().execute();
+    decision = go();
+    expect(await until(async () => (await sql<{ n: number }>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`.execute(trx)).rows[0]!.n > 0)).toBe(true);
+    await write(trx);
+  });
+  return decision!;
+}
+const entries = async () => (await db().selectFrom("earnings_entries").select(["amount_minor", "payout_id"]).where("driver_id", "=", driver.id).orderBy("amount_minor").execute()).map((e) => [Number(e.amount_minor), e.payout_id !== null]);
+const splitAudits = async () => (await db().selectFrom("admin_audit").select("action").where("target_id", "=", driver.id).where("action", "=", "driver.paid_movera_split").execute()).length;
 
 beforeAll(async () => {
   osrm = await fakeOsrm({ distance: 8000, duration: 1080 });
@@ -112,6 +131,72 @@ describe("a payout by hand that waited for a second admin", () => {
       expect((await payouts()).length).toBe(status === "approved" ? 2 : 0);
     }
   });
+});
+
+describe("the payout that is made is the payout that was approved, also when his money changes at that moment", () => {
+  const refused = async (done: Json) => {
+    expect(done["status"]).toBe("rejected");
+    expect(String(done["decisionNote"])).toMatch(/^payout_changed/);
+  };
+  it("nothing changes: approved with the asked amount", async () => {
+    await earn(50_000);
+    const id = await ask();
+    expect((await approveDuring(id, async () => undefined))["status"]).toBe("approved");
+    expect((await payouts()).map((p) => p.amountMinor)).toEqual([50_000]);
+  });
+  it("new earnings in the period: rejected, nothing made", async () => {
+    await earn(50_000);
+    const id = await ask();
+    await refused(await approveDuring(id, (trx) => earn(777, "SEK", trx)));
+    expect(await payouts()).toEqual([]);
+    expect(await entries()).toEqual([[777, false], [50_000, false]]);
+  });
+  it("another payout takes a part: rejected, only the other payout is made", async () => {
+    await earn(50_000);
+    const part = (await db().selectFrom("earnings_entries").select("at").executeTakeFirstOrThrow()).at;
+    await db().updateTable("earnings_entries").set({ at: new Date(part.getTime() - 1_800_000) }).execute();
+    await earn(2_000);
+    const id = await ask();
+    await refused(await approveDuring(id, (trx) => createPayout(trx, { subjectId: "adm_other", role: "super", zones: ["*"] } as never, { driverId: driver.id, from: part.toISOString(), to: new Date(part.getTime() + 1).toISOString() }, sim.clock.now)));
+    expect((await payouts()).map((p) => p.amountMinor)).toEqual([2_000]);
+    expect(await entries()).toEqual([[2_000, true], [50_000, false]]);
+  });
+  it("another payout takes everything: rejected, only the other payout is made", async () => {
+    await earn(50_000);
+    const id = await ask();
+    await refused(await approveDuring(id, (trx) => createPayout(trx, { subjectId: "adm_other", role: "super", zones: ["*"] } as never, { driverId: driver.id, from: new Date(sim.clock.now.getTime() - 86_400_000).toISOString(), to: sim.clock.now.toISOString() }, sim.clock.now)));
+    expect((await payouts()).map((p) => p.amountMinor)).toEqual([50_000]);
+  });
+  it("the driver pays Movera: a payout below zero is rejected, his payment stays whole", async () => {
+    await earn(-50_000);
+    const id = await ask();
+    const splits = await splitAudits();
+    await refused(await approveDuring(id, (trx) => recordPaidToMovera(trx, { adminId: null, driverId: driver.id, zone: null, currency: "SEK", amountMinor: 60_000, owedBefore: 60_000, reason: "Paid by bank", action: "driver.paid_movera" }, sim.clock.now)));
+    expect(await payouts()).toEqual([]);
+    expect(await entries()).toEqual([[-50_000, false], [60_000, false]]);
+    expect(await splitAudits()).toBe(splits);
+  });
+});
+
+it("under the maximum no second admin is asked: the payout is made and shown as it is then", async () => {
+  await db().updateTable("admin_approval_settings").set({ max_minor: JSON.stringify({ SEK: 10_000_000, EUR: 100 }) }).execute();
+  await earn(50_000);
+  const res = await during(() => owner.post("/admin/payouts", { driverId: driver.id, from: new Date(sim.clock.now.getTime() - 86_400_000).toISOString(), to: sim.clock.now.toISOString(), approvalAware: true }), (trx) => earn(777, "SEK", trx));
+  expect([res.status, res.body["amount"]], JSON.stringify(res.body)).toEqual([201, money(50_777)]);
+  expect((await payouts()).map((p) => p.amountMinor)).toEqual([50_777]);
+});
+
+it("a stored request without a usable preview is rejected, never left waiting", async () => {
+  for (const preview of [undefined, null, "50000", {}, [null], [{}]]) {
+    await db().deleteFrom("earnings_entries").execute();
+    await earn(50_000);
+    const id = await ask();
+    await db().updateTable("approvals").set({ payload: JSON.stringify({ ...(await storedPreview(id)), preview }) as never }).where("approval_id", "=", id).execute();
+    const res = await finance.post(`/admin/approvals/${id}/approve`, {});
+    expect([res.status, res.body["status"]], JSON.stringify(preview)).toEqual([200, "rejected"]);
+    expect(String(res.body["decisionNote"])).toMatch(/^payout_changed/);
+    expect(await payouts()).toEqual([]);
+  }
 });
 
 it("N3 a payout adjustment that waited keeps no preview: approved as asked, also when other money came in between", async () => {
