@@ -596,6 +596,9 @@ async function backToList(trx: Trx, trip: TripRow, input: { command: "cancel" | 
       driver_id: null, vehicle_id: null, accepted_at: null, arrived_at: null, waiting: null, driver_summary: null, rider_summary: null, eta: null, eta_route: null, heading_check: null, search_step: null,
       // S5 J6 (supervisor must-fix 1): an admin's change to the old driver's pay is his; the next driver starts from his own pay.
       driver_adjustments_minor: 0,
+      // So is his pickup pay: a driver who takes the ride from the list has none of it.
+      pickup_pay_minor: 0,
+      commission_minor: commissionOf(Number(trip.fare_minor), trip.fare_lines, Number(trip.driver_earnings_minor ?? 0), 0, Number(trip.driver_bonus_minor ?? 0)),
       ...(input.command === "cancel" || input.command === "release" ? { cancelled_driver_ids: sql<string[]>`array_append(cancelled_driver_ids, ${trip.driver_id})` } : {}),
       ...(input.set ?? {}),
     },
