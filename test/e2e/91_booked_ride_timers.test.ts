@@ -568,6 +568,8 @@ describe("the driver who holds a booked ride is gone in the last hour", () => {
     return { tripId, at };
   }
   const lostNotices = (tripId: string) => told(a.id, tripId, "reservation_lost");
+  /** When the "is he online?" checks of the ride are planned. */
+  const looks = async (tripId: string) => (await sim.db.selectFrom("timers").select("due_at").where("kind", "=", "resv_offline_check").where("ref_id", "=", tripId).orderBy("due_at").execute()).map((t) => t.due_at.getTime());
   /** One minute after another with only `b`'s phone alive. */
   async function passSilent(min: number) {
     for (let i = 0; i < min; i++) {
@@ -885,6 +887,55 @@ describe("the driver who holds a booked ride is gone in the last hour", () => {
     await pass(10);
     expect(await row(tripId)).toMatchObject({ status: "driver_to_pickup", driver_id: a.id });
     expect(await lostNotices(tripId)).toBe(0);
+  });
+
+  it("N9 he goes offline after the start: not taken back by this rule", async () => {
+    const { tripId } = await held(50);
+    // A look planned before the start finds a started ride.
+    await goOffline(a);
+    await pass(2);
+    await a.goOnline(PLACES.nearSergels);
+    expect(await looks(tripId)).toHaveLength(1);
+    await ok(a.post(`/driver/reservations/${tripId}/start`, {}));
+    // His own button now means "after my trips" (contract.json#goOfflineAfterTrips): he stays on the trip.
+    const tap = await ok(a.post("/driver/availability", { expectedVersion: (await a.get("/driver/profile")).body.version, onlineStatus: "offline" }));
+    expect(tap).toMatchObject({ onlineStatus: "on_trip", offlineAfterTrip: true });
+    await pass(5);
+    expect(await row(tripId)).toMatchObject({ status: "driver_to_pickup", driver_id: a.id });
+    // Offline all the same (as after a block or a lost phone), with the job every way offline plans.
+    await sim.db.updateTable("drivers").set({ online_status: "offline" }).where("driver_id", "=", a.id).execute();
+    await sim.db.insertInto("timers").values({ kind: "withdraw_driver_offers", ref_id: a.id, due_at: sim.clock.now, payload: "{}" }).execute();
+    await pass(10);
+    expect(await online(a)).toBe("offline");
+    expect(await row(tripId)).toMatchObject({ status: "driver_to_pickup", driver_id: a.id });
+    expect(await lostNotices(tripId)).toBe(0);
+    expect(await looks(tripId)).toHaveLength(0);
+  });
+
+  it("a planned look is never pushed further away", async () => {
+    const { tripId, at } = await held(50);
+    await goOffline(a);
+    await tick();
+    const planned = await looks(tripId);
+    expect(planned).toEqual([sim.clock.now.getTime() + 5 * 60_000]);
+    // Heard again and again that he is offline: the look stays where it is.
+    for (let i = 0; i < 3; i++) {
+      await pass(1);
+      await sim.db.insertInto("timers").values({ kind: "withdraw_driver_offers", ref_id: a.id, due_at: sim.clock.now, payload: "{}" }).execute();
+      await tick();
+      expect(await looks(tripId)).toEqual(planned);
+    }
+    // Online and offline again: the first look stays, and it alone moves on to his new minutes.
+    await a.goOnline(PLACES.nearSergels);
+    await goOffline(a);
+    await tick();
+    const again = sim.clock.now.getTime() + 5 * 60_000;
+    expect(await looks(tripId)).toEqual(planned);
+    await pass(2);
+    await isHis(tripId);
+    expect(await looks(tripId)).toEqual([again]);
+    await pass(3);
+    await isLost(tripId, at);
   });
 
   it("N10 the check and his 'go online' at the same moment: one end, and the notice only when he lost it", async () => {
