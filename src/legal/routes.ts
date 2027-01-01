@@ -29,6 +29,7 @@ const PublishBody = z.object({
     .strict()
     .optional(),
   reaccept: z.boolean().optional(),
+  expectedVersion: z.number().int().min(0).optional(),
 });
 const AcceptBody = z.object({ country: z.string().regex(/^[A-Z]{2}$/), version: z.number().int().min(1) });
 const CountryParam = z.object({ country: z.string().regex(/^[A-Z]{2}$/) });
