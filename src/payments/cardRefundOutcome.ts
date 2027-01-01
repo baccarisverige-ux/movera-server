@@ -142,11 +142,12 @@ export async function refundReported(trx: Trx, refund: { id: string | null; stat
   if (!found) return false;
   const op = asOp(found);
   const believed = asked !== undefined && asked === stampOf(op);
+  // A refund stored before the provider's word was kept reads as arrived (as in cardRefundStates).
+  const done = op.status === "done" && (op.result.stripeStatus ?? "succeeded") === "succeeded";
   if (REFUND_FINAL_NO.includes(refund.status)) {
     // Stripe may tell one failure up to three times, and late. After "succeeded", or while a word waits to be asked about,
     // a "failed" can be older or newer than that: Stripe is asked.
-    const arrived = op.status === "done" && !op.result.closed && (op.result.stripeStatus ?? "succeeded") === "succeeded";
-    if (!believed && (arrived || op.result.ask)) {
+    if (!believed && ((done && !op.result.closed) || op.result.ask)) {
       await markToAsk(trx, op, { refundId: refund.id, reason: refund.reason ?? null }, now);
       return true;
     }
@@ -164,7 +165,13 @@ export async function refundReported(trx: Trx, refund: { id: string | null; stat
     await paidTwiceAlert(trx, op, Number(op.payload.amountMinor ?? 0), now);
     return true;
   }
-  if (refund.status !== "succeeded" || (op.status === "done" && op.result.stripeStatus === "succeeded")) return true;
+  if (refund.status !== "succeeded") return true;
+  // A word waits to be asked about: another message never answers it, it only makes the question newer.
+  if (!believed && op.result.ask) {
+    await markToAsk(trx, op, { refundId: refund.id }, now);
+    return true;
+  }
+  if (done) return true;
   const sent = { status: "done" as const, stripe_id: refund.id ?? op.stripe_id, done_at: op.done_at ?? now, result: JSON.stringify({ stripeStatus: "succeeded", succeededAt: now.toISOString() } satisfies Result) };
   if (op.result.closed) {
     if (op.result.paidTwice) return true;
