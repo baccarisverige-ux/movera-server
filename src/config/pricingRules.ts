@@ -80,7 +80,7 @@ const routeKey = (route: Doc["fixedRoutes"][number]): string =>
 
 /**
  * Every price of the document that has a highest value: where it is, the amount, that highest value, and what makes it the
- * same price in another version. A price in another currency is left out.
+ * same price in another version. A price in another currency is left out: otherCurrencyProblems refuses it.
  */
 function limitedPrices(document: unknown): LimitedPrice[] {
   const doc = document as Partial<Doc> & { currency: string };
@@ -115,6 +115,28 @@ export function highPriceProblems(document: unknown, live: unknown = null): stri
       return at < 0;
     })
     .map((price) => `${price.path}: can be at most ${price.max / 10 ** exponentOf(currency as CurrencyCode)} ${currency}`);
+}
+
+/**
+ * The prices that are not in the document's own currency, wherever they stand, as "path: message". No exception for one
+ * that is already live: the fare needs one currency. Kept out of pricingProblems for the reason cleaningFeeProblem gives.
+ */
+export function otherCurrencyProblems(document: unknown): string[] {
+  const { currency } = document as { currency: string };
+  const problems: string[] = [];
+  const walk = (value: unknown, path: string): void => {
+    if (value === null || typeof value !== "object") return;
+    if (isMoney(value) && value.currency !== undefined) {
+      if (value.currency !== currency) problems.push(`${path}: must be in ${currency}`);
+      return;
+    }
+    for (const [key, inner] of Object.entries(value)) {
+      const id = Array.isArray(value) ? (inner as { id?: unknown } | null)?.id : undefined;
+      walk(inner, `${path}${path ? "." : ""}${typeof id === "string" ? id : key}`);
+    }
+  };
+  walk(document, "");
+  return problems;
 }
 
 /** Every problem that stops the document from being saved or published, as "path: message". */
