@@ -364,7 +364,7 @@ describe("decision 122: a refused new hold before pickup", () => {
 
   it("decision 122 repair: after the move paymentStatus is empty (not authorized) and the live event carries cardRenewal; the driver's does not", async () => {
     const { id, pickup } = await booked(72);
-    await db().updateTable("trips").set({ driver_id: driver.id }).where("trip_id", "=", id).execute();
+    await db().updateTable("trips").set({ driver_id: driver.id, driver_summary: JSON.stringify({ driverId: driver.id, firstName: "Driver", vehicle: {} }) }).where("trip_id", "=", id).execute();
     expect((await rider.trip(id))["paymentStatus"], "setup: the card hold").toBe("authorized");
     refuse();
     await sweep(at(pickup, 23));

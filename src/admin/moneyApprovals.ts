@@ -8,6 +8,7 @@ import { adminDriverPay } from "../trips/finish.js";
 import { fileApproval, registerApprovalHandler, runOrRequest, type PendingApproval } from "./approvals.js";
 import { audit } from "./audit.js";
 import { createPayoutAdjustment, type PayoutAdjustmentBody } from "./payoutDetails.js";
+import { driverInScope } from "./driversOwing.js";
 import { approvePayoutRun, createPayout, makePayouts } from "./payouts.js";
 import type { SecondFactorProof } from "./secondFactor.js";
 import { adminDriverBonus, adminLostDriverBonus, adminReverseNoShow, type BonusGate } from "./trips.js";
@@ -128,7 +129,7 @@ registerApprovalHandler(WALLET_CREDIT_ACTION, async (trx, payload, approvedBy, r
   void _requester; void gateMinor; void gateCurrency;
   const current = laterApproval(approvedBy, requestedBy) ? (await trx.selectFrom("riders").select("version").where("rider_id", "=", riderId).executeTakeFirst())?.version : undefined;
   return creditRiderWallet(trx, requester(payload, requestedBy), riderId, { ...(body as WalletCreditInput), expectedVersion: current ?? (body as WalletCreditInput).expectedVersion }, now);
-});
+}, { ofPerson: true });
 
 /* ---- (6) a payout made by hand: per driver, rolling 24 h; zone = the driver's zone; payout_changed at approval */
 type PayoutCreateBody = { driverId: string; from: string; to: string; note?: string };
@@ -138,6 +139,7 @@ export async function payoutPreview(trx: Trx, body: PayoutCreateBody, now: Date)
 }
 export async function payoutCreateGated(trx: Trx, who: Principal, body: PayoutCreateBody & Gate, now: Date) {
   const { aware, secondFactor, ...rest } = body;
+  await driverInScope(trx, who, rest.driverId); // first: a request he could never be paid by is not filed
   const preview = await payoutPreview(trx, rest, now);
   if (preview.length === 0) return { status: 201, body: await createPayout(trx, who, rest, now) }; // its own "nothing to pay" answer
   const zoneId = await driverZone(trx, rest.driverId);
@@ -151,7 +153,7 @@ registerApprovalHandler(PAYOUT_CREATE_ACTION, async (trx, payload, _by, requeste
   const again = await payoutPreview(trx, body, now);
   if (JSON.stringify(again) !== JSON.stringify(body.preview)) return reject("payout_changed", "The payout changed since it was asked. Ask again.");
   return createPayout(trx, requester(payload, requestedBy), { driverId: body.driverId, from: body.from, to: body.to, ...(body.note ? { note: body.note } : {}) }, now);
-});
+}, { ofPerson: true });
 
 /** The currency whose amount is the largest share of its maximum (a currency without a maximum is always first). */
 async function mostOver(trx: Trx, amounts: Array<{ amountMinor: number; currency: string }>): Promise<{ amountMinor: number; currency: string }> {
@@ -179,7 +181,7 @@ registerApprovalHandler(PAYOUT_RUN_ACTION, async (trx, payload, _by, requestedBy
     if (error instanceof ApiError && error.options.reason === "run_changed") return reject("run_changed", "The run changed since it was asked. Ask again.");
     throw error;
   }
-});
+}, { everyZone: true });
 
 /* ---- (10) payout adjustments: |amount| both ways, per driver rolling 24 h; zone = the driver's zone */
 export async function payoutAdjustmentGated(trx: Trx, who: Principal, driverId: string, body: PayoutAdjustmentBody & Gate, now: Date) {
@@ -191,7 +193,7 @@ registerApprovalHandler(PAYOUT_ADJUSTMENT_ACTION, async (trx, payload, _by, requ
   const { driverId, _requester, gateMinor, gateCurrency, ...body } = payload as Record<string, unknown> & { driverId: string };
   void _requester; void gateMinor; void gateCurrency;
   return createPayoutAdjustment(trx, requester(payload, requestedBy), driverId, body as unknown as PayoutAdjustmentBody, now);
-});
+}, { ofPerson: true });
 
 /* ---- (11) driver pay change: |change| both ways, per trip all time (with the fare / pay changes of trip.adjust) */
 type DriverPayBody = Parameters<typeof adminDriverPay>[3];

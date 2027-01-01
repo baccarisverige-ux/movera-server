@@ -73,7 +73,7 @@ export async function dispatchRoutes(app: FastifyInstance, deps: DispatchDeps): 
     const tripIds = [...new Set(rows.map((r) => r.trip_id))];
     const trips = tripIds.length ? await deps.db.selectFrom("trips").selectAll().where("trip_id", "in", tripIds).execute() : [];
     const tripOf = new Map(trips.map((t) => [t.trip_id, t]));
-    const items = rows.map((row) => offerView(row, tripOf.get(row.trip_id)!));
+    const items = rows.map((row) => offerView(row, tripOf.get(row.trip_id)!, "driver", now()));
     return { items, nextCursor: null };
   });
 
