@@ -76,11 +76,12 @@ const CLEANUPS: Record<string, Cleanup> = {
   },
   // The same places in the trip events (kind location: the GPS batch's and the ETA tick's, with its road line from the
   // car): emptied after the same 30 days. The event stays (its sequence is the stream's order), as purgeOldMessages does.
-  // The WHERE is the words of the index trip_events_places (0259), so the whole table is never read.
+  // A road line never stands without the place, and both go in one statement. The WHERE is the words of the index
+  // trip_events_places (0259), so the whole table is never read.
   [CLEANUP_TRIP_EVENT_PLACES]: async (ex, now, limit) => {
     const done = await sql`WITH old AS MATERIALIZED (
         SELECT trip_id, sequence FROM trip_events
-        WHERE kind = 'location' AND (location IS NOT NULL OR eta ? 'legRoute') AND occurred_at < ${ago(now, TRACE_KEEP_MS)}
+        WHERE kind = 'location' AND location IS NOT NULL AND occurred_at < ${ago(now, TRACE_KEEP_MS)}
         ORDER BY occurred_at LIMIT ${limit} FOR UPDATE SKIP LOCKED)
       UPDATE trip_events e SET location = NULL, eta = e.eta - 'legRoute' FROM old WHERE e.trip_id = old.trip_id AND e.sequence = old.sequence`.execute(ex);
     return Number(done.numAffectedRows ?? 0);

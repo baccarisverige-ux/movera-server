@@ -270,4 +270,29 @@ describe("the clean-up itself", () => {
       await sql`DROP TABLE n7_updates`.execute(db());
     }
   });
+
+  it("an event is never half done: no road line stands without its place, before, after a run that stops in the middle, and after the next one", async () => {
+    const half = async () => Number((await sql<{ n: string }>`SELECT count(*)::text AS n FROM trip_events WHERE location IS NULL AND eta::text LIKE '%legRoute%'`.execute(db())).rows[0]!.n);
+    // The server's own writers on a whole ride.
+    const { rows } = await ride();
+    expect(rows.filter((r) => r.eta?.["legRoute"] && r.location === null)).toEqual([]);
+    await seed(1_000);
+    expect(await half()).toBe(0);
+    // The run breaks at its 500th event.
+    await sql`CREATE FUNCTION half_stop() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.sequence = 1000500 THEN RAISE EXCEPTION 'stopped in the middle'; END IF; RETURN NEW; END $$`.execute(db());
+    await sql`CREATE TRIGGER half_stop BEFORE UPDATE ON trip_events FOR EACH ROW EXECUTE FUNCTION half_stop()`.execute(db());
+    const run = () => db().transaction().execute((trx) => housekeepingHandlers[KIND]!(trx, { kind: KIND, refId: "all", firedAt: now } as never));
+    try {
+      await db().deleteFrom("timers").execute();
+      await expect(run()).rejects.toThrow("stopped in the middle");
+    } finally {
+      await sql`DROP TRIGGER half_stop ON trip_events`.execute(db());
+      await sql`DROP FUNCTION half_stop()`.execute(db());
+    }
+    expect(await left()).toBe(1_000);
+    expect(await half()).toBe(0);
+    await run();
+    expect(await left()).toBe(0);
+    expect(await half()).toBe(0);
+  });
 });
