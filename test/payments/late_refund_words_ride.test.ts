@@ -292,3 +292,46 @@ describe("N12: the money reaches her once, in every order of the two words and h
     });
   }
 });
+
+/** A refund stored by an older version may lack the provider's word: it reads as arrived everywhere. */
+describe("a waiting word is never lost to another message", () => {
+  for (const older of [false, true]) {
+    const name = older ? "a refund stored without the provider's word" : "a refund stored with the provider's word";
+    const arrived = async () => {
+      const id = await refunded();
+      await provider(id, "succeeded");
+      await says(id, "succeeded");
+      if (older) await sql`UPDATE card_ops SET result = result - 'stripeStatus' WHERE op_key = ${(await op(id)).op_key}`.execute(sim.db);
+      expect(await seen(id)).toEqual(SENT);
+      return id;
+    };
+    for (const truth of ["failed", "succeeded"] as const) {
+      it(`${name}: 'failed' waits, then 'succeeded' comes, still no answer: the word waits on, and the truth (${truth}) is written`, async () => {
+        const id = await arrived();
+        fake.state.retrieveOutages = 1000;
+        await says(id, "failed");
+        const first = ((await op(id)).result as { ask: { n: string } }).ask;
+        await says(id, "succeeded");
+        const { ask, ...rest } = (await op(id)).result as { ask?: { n: string } };
+        expect(ask, "still waiting").toBeDefined();
+        expect(ask!.n, "a new word").not.toBe(first.n);
+        expect("stripeStatus" in rest, "nothing else is written").toBe(!older);
+        expect(await seen(id)).toEqual(SENT);
+        fake.state.retrieveOutages = 0;
+        await provider(id, truth);
+        await rereadPendingRefunds(sim.db, at(11));
+        expect(await waiting(id)).toBe(false);
+        expect(await seen(id)).toEqual(truth === "failed" ? HERS : SENT);
+        if (truth === "failed") expect(await choose(id)).toBe(200);
+      });
+    }
+    it(`${name}: 'succeeded' once more, nothing waiting: nothing is written and nobody is asked`, async () => {
+      const id = await arrived();
+      const before = (await op(id)).result;
+      const asked = openWhileAsked.length;
+      await says(id, "succeeded");
+      expect((await op(id)).result).toEqual(before);
+      expect(openWhileAsked.length).toBe(asked);
+    });
+  }
+});
