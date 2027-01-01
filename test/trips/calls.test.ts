@@ -155,6 +155,8 @@ describe("in-app calls (v0.18.38 §62)", () => {
     expect((await call(copy2, "POST", `/calls/${callId}/signal`, driver.headers, { type: "answer", sdp: "v=0 answer" })).statusCode).toBe(202);
     expect((await call(app, "POST", `/calls/${callId}/signal`, driver.headers, { type: "ice", candidate: { candidate: "candidate:1 1 udp 1 10.0.0.1 9 typ host", sdpMid: "0", sdpMLineIndex: 0 } })).statusCode).toBe(202);
     await advance(42);
+    const signals = (await eventsOf(tripId, rider)).filter((e) => e.kind === "call_signal");
+    expect(signals.map((e) => (e.signal as { from: string; type: string }))).toEqual([{ callId, from: "rider", type: "offer", sdp: "v=0 offer" }, { callId, from: "driver", type: "answer", sdp: "v=0 answer" }, expect.objectContaining({ from: "driver", type: "ice" })]);
     const ended = await call(app, "POST", `/calls/${callId}/end`, rider, { reason: "hangup" });
     expect(ended.statusCode).toBe(200);
     expect(ended.json()).toMatchObject({ state: "ended", endedReason: "hangup", seconds: 42 });
@@ -162,8 +164,9 @@ describe("in-app calls (v0.18.38 §62)", () => {
     expect((await call(copy2, "POST", `/calls/${callId}/end`, driver.headers, { reason: "hangup" })).json()).toMatchObject({ state: "ended", endedReason: "hangup", seconds: 42 });
     const kinds = (await eventsOf(tripId, driver.headers)).map((e) => e.kind).filter((k) => String(k).startsWith("call_"));
     expect(kinds).toEqual(["call_ringing", "call_signal", "call_answered", "call_signal", "call_signal", "call_ended"]);
-    const signals = (await eventsOf(tripId, rider)).filter((e) => e.kind === "call_signal");
-    expect(signals.map((e) => (e.signal as { from: string; type: string }))).toEqual([{ callId, from: "rider", type: "offer", sdp: "v=0 offer" }, { callId, from: "driver", type: "answer", sdp: "v=0 answer" }, expect.objectContaining({ from: "driver", type: "ice" })]);
+    // inAppCalls.signalling: the set-up data goes with the call; its three events are still there, without `signal`.
+    const after = (await eventsOf(tripId, rider)).filter((e) => e.kind === "call_signal");
+    expect(after.map((e) => "signal" in e)).toEqual([false, false, false]);
     // Only the callee answers; a signal on an ended call is 409 call_not_live.
     expect((await call(app, "POST", `/calls/${callId}/signal`, rider, { type: "ice", candidate: { candidate: "x" } })).json()).toMatchObject({ reason: "call_not_live" });
   });
