@@ -147,11 +147,32 @@ function sameAmounts(made: readonly { amountMinor: number; currency: string }[],
   return key(made) === key(asked);
 }
 class PayoutChanged extends Error {}
+/** createPayout's check: the payouts really made are these, else PayoutChanged (who calls undoes what was made). */
+const madeAs = (asked: unknown) => (made: PayoutRow[]) => {
+  if (!sameAmounts(made.map((p) => ({ amountMinor: Number(p.amount_minor), currency: p.currency })), asked)) throw new PayoutChanged();
+};
+/**
+ * The maximum is judged on a count, the payout is made after it, and his money can change in between: made is compared
+ * with counted. Different = everything is undone (a used two-step code too) and it is counted and judged once more;
+ * different again = the busy answer, nothing made.
+ */
 export async function payoutCreateGated(trx: Trx, who: Principal, body: PayoutCreateBody & Gate, now: Date) {
   const { aware, secondFactor, ...rest } = body;
   await driverInScope(trx, who, rest.driverId); // first: a request he could never be paid by is not filed
+  for (let round = 0; round < 2; round++) {
+    await sql`SAVEPOINT payout_judged`.execute(trx);
+    try {
+      return await countedAndMade(trx, who, rest, { aware, secondFactor }, now);
+    } catch (error) {
+      if (!(error instanceof PayoutChanged)) throw error;
+      await sql`ROLLBACK TO SAVEPOINT payout_judged`.execute(trx);
+    }
+  }
+  throw new ApiError("unavailable", "The server is busy. Try again in a moment.", { reason: "server_busy", retryAfterSeconds: 2 });
+}
+async function countedAndMade(trx: Trx, who: Principal, rest: PayoutCreateBody, { aware, secondFactor }: Gate, now: Date) {
   const preview = await payoutPreview(trx, rest, now);
-  if (preview.length === 0) return { status: 201, body: await createPayout(trx, who, rest, now) }; // its own "nothing to pay" answer
+  if (preview.length === 0) return { status: 201, body: await createPayout(trx, who, rest, now, madeAs(preview)) }; // its own "nothing to pay" answer
   const zoneId = await driverZone(trx, rest.driverId);
   // Each currency against its own maximum; the largest share of its maximum decides (one approval for the request).
   const over = await mostOver(trx, preview);
@@ -161,15 +182,12 @@ export async function payoutCreateGated(trx: Trx, who: Principal, body: PayoutCr
 registerApprovalHandler(PAYOUT_CREATE_ACTION, async (trx, payload, approvedBy, requestedBy, now) => {
   const body = payload as unknown as PayoutCreateBody & { preview?: unknown };
   // What a second admin approved is compared with the payouts that are really made, not with a count before them: his money
-  // can change in between. Different = everything is undone. An admin who makes it at once approved no earlier numbers.
-  const check = (made: PayoutRow[]) => {
-    if (!sameAmounts(made.map((p) => ({ amountMinor: Number(p.amount_minor), currency: p.currency })), body.preview)) throw new PayoutChanged();
-  };
+  // can change in between. Different = everything is undone. Made at once: payoutCreateGated undoes it and judges again.
   await sql`SAVEPOINT payout_by_hand`.execute(trx);
   try {
-    return await createPayout(trx, requester(payload, requestedBy), { driverId: body.driverId, from: body.from, to: body.to, ...(body.note ? { note: body.note } : {}) }, now, laterApproval(approvedBy, requestedBy) ? check : undefined);
+    return await createPayout(trx, requester(payload, requestedBy), { driverId: body.driverId, from: body.from, to: body.to, ...(body.note ? { note: body.note } : {}) }, now, madeAs(body.preview));
   } catch (error) {
-    if (!(error instanceof PayoutChanged)) throw error;
+    if (!(error instanceof PayoutChanged) || !laterApproval(approvedBy, requestedBy)) throw error;
     await sql`ROLLBACK TO SAVEPOINT payout_by_hand`.execute(trx);
     return reject("payout_changed", "The payout changed since it was asked. Ask again.");
   }
