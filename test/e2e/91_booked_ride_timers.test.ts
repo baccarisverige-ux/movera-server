@@ -70,7 +70,7 @@ async function check() {
     const why = `${tripId} ${t.status} ${JSON.stringify(kinds)}`;
     expect(kinds.some((k) => ["resv_dispatch", "resv_no_driver_stop", "dispatch_round"].includes(k)), `nothing will move it: ${why}`).toBe(true);
     expect(kinds, `nothing will end it: ${why}`).toContain("resv_no_driver_stop");
-    expect((t.reservation as Json).changeAsk ?? null, `a question without a driver: ${why}`).toBeNull();
+    expect((t.reservation as Json | null)?.changeAsk ?? null, `a question without a driver: ${why}`).toBeNull();
     expect(kinds).not.toContain("resv_change_ask");
   }
 }
@@ -489,5 +489,61 @@ describe("a started booked ride loses its driver late", () => {
     await pass(120);
     expect((await rider.trip(tripId))).toMatchObject({ status: "expired", reservation: { noDriverFound: true } });
     expect(await told(rider.id, tripId, "reservation_no_driver_found")).toBe(1);
+  });
+});
+
+describe("the end of a booked ride does not need its stored plan", () => {
+  const forget = async (tripId: string, timersToo = false) => {
+    await sim.db.updateTable("trips").set({ reservation: null }).where("trip_id", "=", tripId).execute();
+    if (timersToo) await sim.db.deleteFrom("timers").where("kind", "like", "resv_%").where("ref_id", "like", `${tripId}%`).execute();
+  };
+  /** Over with the booked ending, the rider told once, no fee, and the apps get a whole reservation object. */
+  async function ended(tripId: string) {
+    const seen = await rider.trip(tripId);
+    expect({ status: seen.status, fee: seen.cancellation?.fee ?? null }).toEqual({ status: "expired", fee: null });
+    expect(seen.reservation).toMatchObject({ mode: expect.stringMatching(/^(now|list)$/), dispatchAt: expect.any(String), freeChangeUntil: expect.any(String), noDriver: true, noDriverFound: true });
+    expect(await told(rider.id, tripId, "reservation_no_driver_found")).toBe(1);
+    await pass(5);
+    expect((await row(tripId)).status).toBe("expired");
+    expect(await told(rider.id, tripId, "reservation_no_driver_found")).toBe(1);
+    expect(sim.timerErrors).toEqual([]);
+  }
+
+  it("the plan is gone right after the booking: over at 15 min", async () => {
+    const at = minutes(180);
+    const tripId = await book(at);
+    await forget(tripId);
+    await goOffline(a);
+    await goOffline(b);
+    await passTo(at, 14);
+    expect((await row(tripId)).status).toBe("requested");
+    await pass(1);
+    await ended(tripId);
+  });
+
+  it("the plan and its timers are gone while it is searched: over when that search ends", async () => {
+    const at = minutes(180);
+    const tripId = await book(at);
+    await goOffline(a);
+    await goOffline(b);
+    await passTo(at, -8);
+    expect((await row(tripId)).status).toBe("searching");
+    open = [];
+    await forget(tripId, true);
+    await passTo(at, 60);
+    await ended(tripId);
+  });
+
+  it("the plan is gone and its driver drops it 20 min after the pickup time: over at once", async () => {
+    const at = minutes(180);
+    const tripId = await book(at);
+    await take(a, tripId);
+    await passTo(at, -30);
+    await ok(a.post(`/driver/reservations/${tripId}/start`, {}));
+    await passTo(at, 20);
+    await forget(tripId);
+    await ok(a.command(tripId, "cancel", { reasonCode: "scheduled_vehicle_issue" }));
+    await tick();
+    await ended(tripId);
   });
 });
