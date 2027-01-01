@@ -4,7 +4,7 @@ import { drive, fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type 
 /**
  * A queued next trip becomes a driver's current trip only if he may drive at that moment (account active, car and fleet
  * approved, no required paper past its end date). Otherwise it goes back to dispatch without him, as rule l12 does when
- * his car is lost (contract.json#lifecycle0_18_50.l12).
+ * his car is lost (contract.json#lifecycle0_18_50.l12). A block of his account, car or fleet sends it back at once.
  */
 let sim: Sim;
 let osrm: Awaited<ReturnType<typeof fakeOsrm>>;
@@ -81,18 +81,20 @@ async function currentAndQueued() {
   return { cur, next };
 }
 async function setAccount(accountStatus: "active" | "on_hold" | "suspended") {
-  const { version } = (await owner.get(`/admin/drivers/${a.id}`)).body;
-  ok(await owner.post(`/admin/drivers/${a.id}/status`, { expectedVersion: version, accountStatus, note: "checked by the office" }));
+  const send = async () => owner.post(`/admin/drivers/${a.id}/status`, { expectedVersion: (await owner.get(`/admin/drivers/${a.id}`)).body.version, accountStatus, note: "checked by the office" });
+  const first = await send();
+  // His own trip's end may change his row in between: the office sends it again on what it now sees.
+  ok(first.status === 409 && first.body["code"] === "version_mismatch" ? await send() : first);
 }
 async function reviewCar(decision: "blocked" | "approved") {
   const vehicleId = (await driverRow(a)).vehicle_id!;
   const { version } = await sim.db.selectFrom("vehicles").select("version").where("vehicle_id", "=", vehicleId).executeTakeFirstOrThrow();
   ok(await owner.post(`/admin/vehicles/${vehicleId}/review`, { expectedVersion: version, decision, note: "brakes" }));
 }
-async function blockFleet() {
+async function blockFleet(decision: "blocked" | "rejected" = "blocked") {
   const fleetId = (await driverRow(a)).fleet_id!;
   const { version } = await sim.db.selectFrom("fleets").select("version").where("fleet_id", "=", fleetId).executeTakeFirstOrThrow();
-  ok(await owner.post(`/admin/fleets/${fleetId}/review`, { expectedVersion: version, decision: "blocked", note: "checked by the office" }));
+  ok(await owner.post(`/admin/fleets/${fleetId}/review`, { expectedVersion: version, decision, note: "checked by the office" }));
 }
 async function complete(tripId: string) {
   await sim.advance(60);
@@ -101,16 +103,32 @@ async function complete(tripId: string) {
   expect(done.body["status"], JSON.stringify(done.body)).toBe("completed");
   await sim.tick();
 }
-/** The next rider's trip looks for another driver; he is offline with the real reason. */
-async function expectLeftHim(next: string, reason: string) {
+/** The next rider's trip looks for another driver, and is never his again. */
+async function expectSentBack(next: string) {
   const t = await row(next);
   expect(t).toMatchObject({ driver_id: null, next_after_trip_id: null });
   expect(["searching", "offered"]).toContain(t.status);
-  expect(t.cancelled_driver_ids).toContain(a.id);
-  expect(await driverRow(a)).toMatchObject({ online_status: "offline", offline_reason: reason });
+  expect(t.cancelled_driver_ids.filter((id) => id === a.id), "sent back once").toHaveLength(1);
   // The server sent it back, not he: nothing on his cancel record.
   expect(await sim.db.selectFrom("driver_cancels").select("reason_code").where("trip_id", "=", next).execute()).toEqual([]);
 }
+/** The same, and his own trip is over: he is offline with the real reason. */
+async function expectLeftHim(next: string, reason: string) {
+  await expectSentBack(next);
+  expect(await driverRow(a)).toMatchObject({ online_status: "offline", offline_reason: reason });
+}
+/** At the block itself: the next rider's trip is away from him, the ride going on is still his and runs to its end. */
+async function expectLeftAtOnce(cur: string, next: string) {
+  await expectSentBack(next);
+  await expectStillDrives(cur);
+}
+async function expectStillDrives(cur: string) {
+  const t = await row(cur);
+  expect(t.driver_id).toBe(a.id);
+  expect(["in_trip", "approaching_dropoff"]).toContain(t.status);
+  expect((await driverRow(a)).online_status).toBe("on_trip");
+}
+const toldChanged = async (next: string) => (await sim.db.selectFrom("notifications").select("data").where("trip_id", "=", next).where("audience", "=", "rider").where("kind", "=", "trip_update").execute()).filter((n) => (n.data as { moment?: string }).moment === "driver_changed");
 
 describe("a driver who may not drive at the end of his trip", () => {
   it("control: without a queued trip he is offline after the current one", async () => {
@@ -123,12 +141,11 @@ describe("a driver who may not drive at the end of his trip", () => {
   it("suspended: the queued trip goes back to dispatch, its rider is told, and he cannot drive it", async () => {
     const { cur, next } = await currentAndQueued();
     await setAccount("suspended");
+    await expectLeftAtOnce(cur, next);
     await sim.tick();
-    expect(await row(cur), "the ride already going runs to its end").toMatchObject({ driver_id: a.id });
     await complete(cur);
     await expectLeftHim(next, "account_status");
-    const moments = (await sim.db.selectFrom("notifications").select("data").where("trip_id", "=", next).where("audience", "=", "rider").where("kind", "=", "trip_update").execute()).map((n) => (n.data as { moment?: string }).moment);
-    expect(moments).toContain("driver_changed");
+    expect(await toldChanged(next)).toHaveLength(1);
     expect((await rider.trip(next))["driver"] ?? null).toBeNull();
     await sim.advance(300);
     await expect(drive(a, next, "in_trip")).rejects.toThrow();
@@ -138,9 +155,14 @@ describe("a driver who may not drive at the end of his trip", () => {
   it("suspended: another driver near gets the queued trip's rider", async () => {
     const { cur, next } = await currentAndQueued();
     await setAccount("suspended");
+    await expectLeftAtOnce(cur, next);
     await b.goOnline(PLACES.nearSergels);
-    await complete(cur);
-    const offer = await b.offerFor(next);
+    let offer: Json | undefined;
+    for (let s = 0; s < 60 && !offer; s += 5) {
+      await sim.advance(5);
+      offer = await b.offerFor(next);
+    }
+    await expectStillDrives(cur);
     expect(offer, "the free driver near is asked").toBeDefined();
     ok(await b.accept(offer!));
     expect(await row(next)).toMatchObject({ status: "accepted", driver_id: b.id, next_after_trip_id: null });
@@ -149,6 +171,7 @@ describe("a driver who may not drive at the end of his trip", () => {
   it("car blocked: the queued trip is not started with that car", async () => {
     const { cur, next } = await currentAndQueued();
     await reviewCar("blocked");
+    await expectLeftAtOnce(cur, next);
     await complete(cur);
     await expectLeftHim(next, "vehicle_blocked");
   });
@@ -156,6 +179,7 @@ describe("a driver who may not drive at the end of his trip", () => {
   it("N1 account on hold: the same", async () => {
     const { cur, next } = await currentAndQueued();
     await setAccount("on_hold");
+    await expectLeftAtOnce(cur, next);
     await complete(cur);
     await expectLeftHim(next, "account_status");
   });
@@ -163,15 +187,29 @@ describe("a driver who may not drive at the end of his trip", () => {
   it("N2 fleet blocked: the same", async () => {
     const { cur, next } = await currentAndQueued();
     await blockFleet();
+    await expectLeftAtOnce(cur, next);
     await complete(cur);
     await expectLeftHim(next, "fleet_removed");
   });
 
-  it("N3 car blocked and approved again before the end: the queued trip starts for him", async () => {
+  it("N3 car blocked and approved again before the end: the queued trip left at the block, and he is free for others", async () => {
     const { cur, next } = await currentAndQueued();
+    await reviewCar("blocked");
+    await expectLeftAtOnce(cur, next);
+    await sim.advance(30);
+    await reviewCar("approved");
+    await complete(cur);
+    await expectSentBack(next);
+    expect((await driverRow(a)).online_status).toBe("online");
+  });
+
+  it("control: blocked and approved again before he had a next trip: a next trip starts for him", async () => {
+    const cur = await onBoard();
     await reviewCar("blocked");
     await sim.advance(30);
     await reviewCar("approved");
+    const { tripId: next, offer } = await nextOffer(rider);
+    ok(await a.accept(offer));
     await complete(cur);
     expect(await row(next)).toMatchObject({ status: "accepted", driver_id: a.id, next_after_trip_id: null });
     expect((await driverRow(a)).online_status).toBe("on_trip");
@@ -240,8 +278,7 @@ describe("taking a next trip while not allowed to drive", () => {
   it("N7 car blocked with the offer still open on his phone: refused", async () => {
     await onBoard();
     const { tripId, offer } = await nextOffer(rider);
-    await reviewCar("blocked");
-    await sim.tick();
+    await reviewCar("blocked"); // the job that withdraws his offers has not run yet
     const res = await a.accept(offer);
     expect([res.status, res.body["reason"]], JSON.stringify(res.body)).toEqual([409, "driver_not_available"]);
     expect((await row(tripId)).driver_id).toBeNull();
@@ -250,8 +287,7 @@ describe("taking a next trip while not allowed to drive", () => {
   it("N7 fleet blocked with the offer still open on his phone: refused", async () => {
     await onBoard();
     const { tripId, offer } = await nextOffer(rider);
-    await blockFleet();
-    await sim.tick();
+    await blockFleet(); // the job that withdraws his offers has not run yet
     const res = await a.accept(offer);
     expect([res.status, res.body["reason"]], JSON.stringify(res.body)).toEqual([409, "driver_not_available"]);
     expect((await row(tripId)).driver_id).toBeNull();
@@ -289,6 +325,7 @@ describe("the released trip", () => {
   it("N9 two completes at the same moment: released once, one search, one offer per driver", async () => {
     const { cur, next } = await currentAndQueued();
     await setAccount("suspended");
+    const began = (await row(next)).search_started_at;
     await b.goOnline(PLACES.nearSergels);
     await sim.advance(60);
     await a.moveTo(PLACES.medborgar);
@@ -302,9 +339,10 @@ describe("the released trip", () => {
     expect(new Set(searching.map((e) => e.version)).size, "each version told once").toBe(searching.length);
     const pushes = (await sim.db.selectFrom("notifications").select("data").where("trip_id", "=", next).where("audience", "=", "rider").where("kind", "=", "trip_update").execute()).filter((n) => (n.data as { moment?: string }).moment === "driver_changed");
     expect(pushes, "the rider is told once").toHaveLength(1);
-    expect((await row(next)).search_started_at).toEqual(sim.clock.now);
-    const sent = await sim.db.selectFrom("offers").select("driver_id").where("trip_id", "=", next).where("driver_id", "=", b.id).execute();
-    expect(sent).toHaveLength(1);
+    expect((await row(next)).search_started_at, "one search").toEqual(began);
+    const sent = await sim.db.selectFrom("offers").select("sent_at").where("trip_id", "=", next).where("driver_id", "=", b.id).execute();
+    expect(sent.length, "the free driver is asked").toBeGreaterThan(0);
+    expect(new Set(sent.map((o) => o.sent_at.getTime())).size, "never twice in one round").toBe(sent.length);
     expect(await sim.db.selectFrom("earnings_entries").select("kind").where("trip_id", "=", cur).where("kind", "=", "trip").execute()).toHaveLength(1);
   });
 
@@ -344,5 +382,95 @@ describe("the released trip", () => {
     await complete(cur);
     expect((await row(held)).status).toBe("accepted");
     expect((await driverRow(a)).online_status).toBe("offline");
+  });
+});
+
+describe("the moment of the block", () => {
+  const blocks: Array<[string, string, () => Promise<void>]> = [
+    ["account suspended", "account_status", () => setAccount("suspended")],
+    ["car blocked", "vehicle_blocked", () => reviewCar("blocked")],
+    ["fleet blocked", "fleet_removed", () => blockFleet()],
+    ["fleet approval taken back", "fleet_removed", () => blockFleet("rejected")],
+  ];
+  it.each(blocks)("A1-A3 %s: the next rider is searched for and told at once, his own trip is untouched, its end changes nothing more", async (_name, reason, block) => {
+    const { cur, next } = await currentAndQueued();
+    const before = await sim.db.selectFrom("trips").select(["status", "version", "driver_id", "fare_minor", "driver_earnings_minor"]).where("trip_id", "=", cur).executeTakeFirstOrThrow();
+    await block();
+    await expectLeftAtOnce(cur, next);
+    expect(await toldChanged(next), "the rider is told once").toHaveLength(1);
+    expect((await a.get(`/trips/${next}`)).status, "his phone reads that it is not his any more").toBe(404);
+    expect((await row(next)).search_started_at).toEqual(sim.clock.now);
+    expect(await sim.db.selectFrom("trips").select(["status", "version", "driver_id", "fare_minor", "driver_earnings_minor"]).where("trip_id", "=", cur).executeTakeFirstOrThrow()).toEqual(before);
+    const started = (await row(next)).search_started_at;
+    await complete(cur);
+    await expectLeftHim(next, reason);
+    expect((await row(next)).search_started_at, "one search").toEqual(started);
+    expect(await toldChanged(next)).toHaveLength(1);
+  });
+
+  it("A1 the stop he set for next trips stays as he set it until his trip ends", async () => {
+    const { cur, next } = await currentAndQueued();
+    await sim.db.updateTable("drivers").set({ next_trips_off: true }).where("driver_id", "=", a.id).execute();
+    await setAccount("suspended");
+    await expectLeftAtOnce(cur, next);
+    expect(await sim.db.selectFrom("drivers").select("next_trips_off").where("driver_id", "=", a.id).executeTakeFirstOrThrow()).toEqual({ next_trips_off: true });
+  });
+
+  it.each([["car", () => reviewCar("blocked")], ["fleet", () => blockFleet()]] as Array<[string, () => Promise<void>]>)("A2 %s blocked with a next-trip offer open: the offer is taken back from his phone", async (_name, block) => {
+    await onBoard();
+    const { tripId } = await nextOffer(rider);
+    await block();
+    await sim.tick();
+    expect(await a.offerFor(tripId)).toBeUndefined();
+    expect((await row(tripId)).driver_id).toBeNull();
+  });
+
+  it("A4 suspended and active again within the minute: that trip stays away from him, another one may come", async () => {
+    const { cur, next } = await currentAndQueued();
+    await setAccount("suspended");
+    await sim.advance(20);
+    await setAccount("active");
+    await expectLeftAtOnce(cur, next);
+    await sim.advance(60);
+    expect(await a.offerFor(next)).toBeUndefined();
+    const { offer } = await nextOffer(third);
+    ok(await a.accept(offer));
+    await expectSentBack(next);
+  });
+
+  const races: Array<[string, () => Promise<void>, boolean]> = [
+    ["suspended", () => setAccount("suspended"), false],
+    ["suspended, next trips stopped", () => setAccount("suspended"), true],
+    ["car blocked", () => reviewCar("blocked"), false],
+    ["fleet blocked", () => blockFleet(), false],
+  ];
+  it.each(races.flatMap(([name, block, stopped]) => [1, 2, 3, 4].map((run) => [name, run, block, stopped] as const)))("A5 %s at the moment he completes (run %i): never his afterwards, sent back once", async (_name, _run, block, stopped) => {
+    const { cur, next } = await currentAndQueued();
+    if (stopped) await sim.db.updateTable("drivers").set({ next_trips_off: true }).where("driver_id", "=", a.id).execute();
+    await sim.advance(60);
+    await a.moveTo(PLACES.medborgar);
+    const { version } = await a.trip(cur);
+    const [done] = await Promise.all([a.command(cur, "complete", { expectedVersion: version }), block()]);
+    ok(done);
+    await sim.tick();
+    // The end may come first: the next trip was his for that moment, and is his current one. Then the block finds it there.
+    const t = await row(next);
+    if (t.driver_id === a.id) expect(t, "only as a ride he had already begun").toMatchObject({ next_after_trip_id: null });
+    else await expectSentBack(next);
+    expect(await toldChanged(next)).toHaveLength(t.driver_id === a.id ? 0 : 1);
+  });
+
+  it.each([1, 2, 3, 4])("A6 the next rider cancels at the moment of the suspension (run %i): one end, no fee, no word to him", async () => {
+    const { cur, next } = await currentAndQueued();
+    const { version } = await rider.trip(next);
+    const [res] = await Promise.all([rider.post(`/trips/${next}/cancel`, { expectedVersion: version, reasonCode: "plans_changed" }), setAccount("suspended")]);
+    expect([200, 409], JSON.stringify(res.body)).toContain(res.status);
+    if (res.status === 409) ok(await rider.post(`/trips/${next}/cancel`, { expectedVersion: (await rider.trip(next))["version"], reasonCode: "plans_changed" }));
+    await sim.tick();
+    const t = await sim.db.selectFrom("trips").select(["status", "cancellation"]).where("trip_id", "=", next).executeTakeFirstOrThrow();
+    expect(t.status).toBe("cancelled_by_rider");
+    expect((t.cancellation as { fee?: unknown }).fee ?? null).toBeNull();
+    await expectStillDrives(cur);
+    if (res.status === 409) expect(await sim.db.selectFrom("notifications").select("kind").where("trip_id", "=", next).where("subject_id", "=", a.id).where("kind", "like", "%cancel%").execute()).toEqual([]);
   });
 });
