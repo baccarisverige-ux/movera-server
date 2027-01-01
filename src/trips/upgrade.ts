@@ -324,7 +324,8 @@ export async function confirmUpgrade(trx: Trx, riderId: string, tripId: string, 
       // route as it is now, so earlier route changes are inside it; the early-end cap must not count them again.
       route_delta_minor: 0,
       driver_earnings_minor: earnings,
-      commission_minor: commissionOf(fareMinor, lines, earnings, 0, 0),
+      // A bonus staff put on the ride while it searches stays on it.
+      commission_minor: commissionOf(fareMinor, lines, earnings, Number(trip.pickup_pay_minor ?? 0), Number(trip.driver_bonus_minor ?? 0)),
       surge_multiplier: q.surge_multiplier,
       pricing_version: q.pricing_version,
       pricing_scope: q.pricing_scope,

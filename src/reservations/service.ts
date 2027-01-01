@@ -687,7 +687,8 @@ async function checkedReschedule(ex: Executor, riderId: string, trip: TripRow, b
     route_delta_minor: 0,
     driver_earnings_minor: quote.driver_earnings_minor, distance_meters: quote.distance_meters, duration_seconds: quote.duration_seconds, route_polyline: quote.route_polyline ?? null, eta_route: null, surge_multiplier: quote.surge_multiplier,
     price_extras: JSON.stringify(quote.price_extras ?? {}), pricing_version: quote.pricing_version, pricing_scope: quote.pricing_scope,
-    commission_minor: commissionOf(Number(quote.total_minor), quote.fare_lines, Number(quote.driver_earnings_minor), 0, 0),
+    // A driver who holds the ride keeps his pickup pay and his bonus (contract.json#moneyBase.commission).
+    commission_minor: commissionOf(Number(quote.total_minor), quote.fare_lines, Number(quote.driver_earnings_minor), Number(trip.pickup_pay_minor ?? 0), Number(trip.driver_bonus_minor ?? 0)),
   };
   return { s, quote, money };
 }
