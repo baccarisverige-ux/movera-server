@@ -1,9 +1,9 @@
 import { alertOnce } from "../../payments/cardEvents.js";
 import { sql } from "kysely";
-import type { OfflineReason } from "../../db/schema.js";
 import { markSetOffline } from "../../drivers/offlineReason.js";
 import { clearNextTripsOff, settleOfflineAfterTrip } from "../../drivers/presence.js";
-import { offlineIfDocumentsExpired } from "../../drivers/reminders.js";
+import { documentsExpiredFor, offlineIfDocumentsExpired } from "../../drivers/reminders.js";
+import { driverStanding, standingBlock } from "../../drivers/standing.js";
 import type { Executor, Trx } from "../../db/db.js";
 import type { TripRow } from "../../db/tripLog.js";
 import { newId } from "../../ids.js";
@@ -31,6 +31,17 @@ export async function releaseDriver(trx: Trx, driverId: string | null, now: Date
   // A live trip he took as an Exclusive while on that trip starts now: it is his current trip, the ETA starts ticking.
   // Rule 33: in this same transaction, with the queued row locked (FOR UPDATE), so two server copies never start it twice.
   const queued = await trx.selectFrom("trips").selectAll().where("driver_id", "=", driverId).where("status", "=", "accepted").where("next_after_trip_id", "is not", null).orderBy("accepted_at").forUpdate().executeTakeFirst();
+  // Whether he may drive is asked now, on his locked row, not remembered from the accept.
+  const before = await driverStanding(trx, driverId);
+  const block = standingBlock(before);
+  if (queued && (block !== null || before === undefined || (await documentsExpiredFor(trx, before, now)))) {
+    // He may not drive: the queued trip goes back to dispatch without him, as rule l12 does when his car is lost
+    // (contract.json#lifecycle0_18_50.l12). backToDispatch releases him once more, now without this trip: that call takes
+    // a further queued trip the same way, or sets him offline below. So there is nothing left to do here.
+    const { backToDispatch } = await import("./cancel.js");
+    await backToDispatch(trx, queued, { command: "release", actor: "system", now, exclude: driverId });
+    return;
+  }
   if (queued) {
     const started = await trx.updateTable("trips").set({ next_after_trip_id: null, version: sql`version + 1`, updated_at: now }).where("trip_id", "=", queued.trip_id).returningAll().executeTakeFirstOrThrow();
     await appendTripEvent(trx, { tripId: started.trip_id, kind: "trip_projection", version: started.version, occurredAt: now, projection: tripProjection(started, "admin", { forEvent: true, sequence: Number(started.sequence) + 1 }) });
@@ -40,28 +51,14 @@ export async function releaseDriver(trx: Trx, driverId: string | null, now: Date
   }
   // A driver, car or fleet blocked during the trip kept the trip to its end (DECISIONS.md): at the end the driver goes
   // offline instead of back online, as if the block had come when they were free (lists.ts, peopleRoutes.ts).
-  const mayDrive = sql<boolean>`account_status = 'active'
-    AND (vehicle_id IS NULL OR EXISTS (SELECT 1 FROM vehicles v WHERE v.vehicle_id = drivers.vehicle_id AND v.status = 'approved'))
-    AND (fleet_id IS NULL OR EXISTS (SELECT 1 FROM fleets f WHERE f.fleet_id = drivers.fleet_id AND f.status = 'approved'))`;
   // v0.18.6 (owner "Send the real reason"): which block keeps him offline at the end of the trip.
-  const before = await trx
-    .selectFrom("drivers")
-    .leftJoin("vehicles", "vehicles.vehicle_id", "drivers.vehicle_id")
-    .leftJoin("fleets", "fleets.fleet_id", "drivers.fleet_id")
-    .select(["drivers.online_status", "drivers.account_status", "drivers.vehicle_id", "vehicles.status as vehicleStatus", "drivers.fleet_id", "fleets.status as fleetStatus"])
-    .where("drivers.driver_id", "=", driverId)
-    .executeTakeFirst();
-  const blockedBy: OfflineReason | null =
-    before === undefined || before.online_status !== "on_trip" ? null
-    : before.account_status !== "active" ? "account_status"
-    : before.vehicle_id !== null && before.vehicleStatus !== "approved" ? "vehicle_blocked"
-    : before.fleet_id !== null && before.fleetStatus !== "approved" ? "fleet_removed"
-    : null;
+  const wasOnTrip = before?.online_status === "on_trip";
+  const blockedBy = wasOnTrip ? block : null;
   await trx
     .updateTable("drivers")
     .set({
-      online_status: sql`CASE WHEN online_status = 'on_trip' THEN (CASE WHEN ${mayDrive} THEN 'online' ELSE 'offline' END) ELSE online_status END`,
-      online_since: sql`CASE WHEN online_status = 'on_trip' AND NOT (${mayDrive}) THEN NULL ELSE online_since END`,
+      ...(wasOnTrip ? { online_status: blockedBy === null ? ("online" as const) : ("offline" as const) } : {}),
+      ...(blockedBy !== null ? { online_since: null } : {}),
       last_free_at: now,
       version: sql`version + 1`,
       updated_at: now,
@@ -73,7 +70,7 @@ export async function releaseDriver(trx: Trx, driverId: string | null, now: Date
   else await offlineIfDocumentsExpired(trx, now, driverId);
   // v0.18.33 (owner Q4 2026-11-05): a held booked ride whose time to drive has come (reservation.leaveAt reached)
   // starts now; else he is simply free. Only when he was on a trip and may still drive.
-  if (blockedBy === null && before?.online_status === "on_trip") await startDueBooked(trx, driverId, now);
+  if (blockedBy === null && wasOnTrip) await startDueBooked(trx, driverId, now);
   // v0.18.37 §61: he tapped Go offline during the trip: offline now unless a due booked ride just started.
   await settleOfflineAfterTrip(trx, driverId, now);
 }

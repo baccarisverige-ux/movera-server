@@ -1,0 +1,26 @@
+import type { Trx } from "../db/db.js";
+import type { OfflineReason } from "../db/schema.js";
+
+/**
+ * Whether a driver may drive now: his account is active, and his car and his fleet (when he has one) are approved. Read
+ * with his row locked, so an admin's change of his account either counts here or waits for this transaction. Lock
+ * order: trip, then driver.
+ */
+export async function driverStanding(trx: Trx, driverId: string) {
+  return trx
+    .selectFrom("drivers")
+    .leftJoin("vehicles", "vehicles.vehicle_id", "drivers.vehicle_id")
+    .leftJoin("fleets", "fleets.fleet_id", "drivers.fleet_id")
+    .select(["drivers.driver_id", "drivers.country", "drivers.account_type", "drivers.online_status", "drivers.account_status", "drivers.vehicle_id", "vehicles.status as vehicleStatus", "drivers.fleet_id", "fleets.status as fleetStatus"])
+    .where("drivers.driver_id", "=", driverId)
+    .forUpdate("drivers")
+    .executeTakeFirst();
+}
+
+/** Which block keeps him from driving, null = he may drive. A driver, car or fleet that cannot be read may not. */
+export function standingBlock(d: Awaited<ReturnType<typeof driverStanding>>): OfflineReason | null {
+  if (d === undefined || d.account_status !== "active") return "account_status";
+  if (d.vehicle_id !== null && d.vehicleStatus !== "approved") return "vehicle_blocked";
+  if (d.fleet_id !== null && d.fleetStatus !== "approved") return "fleet_removed";
+  return null;
+}
