@@ -1,11 +1,11 @@
-# Movera API v0.18.350 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.351 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.350
+  version: 0.18.351
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.350 in this folder; this file must agree with them.
+    v0.18.351 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.350
+  version: 0.18.351
   source: contract.json
 paths:
   /auth/otp/request:
@@ -5609,7 +5609,13 @@ paths:
         its fleet''s zone; else (a car with no fleet) its driver''s first zone (drivers.zoneIds[0]); else none (null). The
         same rule judges the admin''s own zones, zoneId / zoneIds / country, the page and its total, and POST /admin/vehicles/{vehicleId}/review.
         A car with no zone is in no zone: it is left out as soon as zoneId, zoneIds or country is given, and is seen only
-        by an all-zones admin with no filter (as before).'
+        by an all-zones admin with no filter (as before). v0.18.351 (job TEN OF TEN, owner 2027-01-01): a driver with no zone
+        follows the same rule for his money: his payouts, payout adjustments, payout pause, what he owes Movera and his bank
+        details are read and changed only by an all-zones admin (else 403 zone_out_of_scope), and a request about his money,
+        or a wallet credit of a rider with no zone, that waits for a second admin is listed for and decided by all-zones admins
+        only; the admin who asked still sees his own. From the moment the driver has a zone its admins act as for any driver,
+        also on a payout or a waiting request made before. Changing the country of a driver with no zone stays as driverCountryFirst.adminSet
+        says.'
       tags:
       - Admin · Lists
       x-actor:

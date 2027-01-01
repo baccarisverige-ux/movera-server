@@ -24,6 +24,7 @@ import { ApiError, badRequest, notFound } from "./http/errors.js";
 
 import { API_PREFIX } from "./http/prefix.js";
 import { authRoutes } from "./auth/routes.js";
+import { assertRoadsStated, collectRoads } from "./auth/routeAccess.js";
 import { adminAuthRoutes } from "./admin/routes.js";
 import { setTotpKeys, setTotpMailer, totpKeyFrom } from "./admin/totp.js";
 import { adminTotpRoutes } from "./admin/totpRoutes.js";
@@ -191,6 +192,8 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     trustProxy: env.TRUST_PROXY_HOPS > 0 ? (_address: string, hop: number) => hop < env.TRUST_PROXY_HOPS : false,
   });
 
+  // TEN OF TEN, point 5: every road is on the one list of who may call it (auth/routeAccess.ts); checked below.
+  const roads = collectRoads(app);
   // Step 63 (T6): Server-Timing on every answer; first, so `total` covers every other hook.
   registerServerTiming(app);
   // B1.9 (Q73): stream reads give up after STREAM_READ_RETRIES retries; closes spread over STREAM_CLOSE_SPREAD_MS.
@@ -538,6 +541,9 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     await googleBudgetRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     await riderGroupRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) }); // v0.18.210 rider groups (admin only)
   }
+
+  // A road that is not on that list, or an entry without its road, stops the start. Without a database only a few roads exist.
+  assertRoadsStated(roads, { complete: db !== undefined });
 
   // Live outage 2026-11-17 (#268 post-mortem): the load-shedding hooks are part of EVERY built app, last (as main.ts
   // added them after buildApp), so the inject()/listen tests run the same hooks as live. main.ts passes the real limits
