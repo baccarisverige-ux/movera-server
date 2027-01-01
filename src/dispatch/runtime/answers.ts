@@ -1,5 +1,6 @@
 import { tellDriverFound, afterHeldAccept, currentTripOf, driversWithClashingBooking, heldForLater } from "../../reservations/service.js";
 import { listHeldOf } from "../../reservations/view.js";
+import { blockedDriversFor } from "../../blockedPairs/service.js";
 import { refuseOldApp, type AppClient } from "../../config/appUpdate.js";
 import { commissionOf } from "../../rules/commission.js";
 import { bonusFor, priorityFor } from "../bonusScope.js";
@@ -39,6 +40,11 @@ export async function acceptOffer(trx: Trx, driverId: string, offerId: string, e
   if (offer.status !== "open" || offer.expires_at.getTime() <= now.getTime()) {
     const status = offer.status === "open" ? "expired" : offer.status;
     throw new ApiError("conflict", status === "claimed_elsewhere" ? "Another driver took this ride." : "This offer is no longer open.", { reason: `offer_${status}`, projection: offerView({ ...offer, status }, trip) });
+  }
+  // v0.18.357 (contract.json#blockedPairs.dispatch): the pair is read again under the ride's lock. An offer an automatic
+  // way sent is over for a blocked pair, with the everyday answer of an offer taken back; one staff sent is not touched.
+  if (offer.source === "system" && (await blockedDriversFor(trx, trip.rider_id, [driverId])).has(driverId)) {
+    throw new ApiError("conflict", "This offer is no longer open.", { reason: "offer_withdrawn", projection: offerView({ ...offer, status: "withdrawn" }, trip) });
   }
   // v0.18.154 P16c (contract.json#appUpdate.server): an Android / iOS driver app below the minimum of the trip's zone
   // takes no new trip (426, the offer stays open); a driver who is on a trip (a next or booked ride) is never refused.
