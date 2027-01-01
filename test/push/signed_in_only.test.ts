@@ -211,6 +211,33 @@ describe("the phone number or e-mail is changed (N5)", () => {
     });
   }
 
+  for (const [kind, change] of [["phone_changed", (w: Person) => changePhone(w, TEST_PHONES[5]!)], ["email_changed", changeEmail]] as const) {
+    it(`${kind}: a phone whose sign-in had already run out before the change gets nothing, and its address goes`, async () => {
+      const other = await sim.rider(0);
+      await register(other, "OTHER");
+      const { expires_at: end } = await sim.db.selectFrom("auth_sessions").select("expires_at").where("subject_id", "=", other.id).executeTakeFirstOrThrow();
+      sim.clock.now = new Date(end.getTime() - 60_000);
+      const me = await again(other);
+      await register(me, "MINE");
+      later(60); // OTHER's sign-in runs out this very moment
+      await change(me);
+      expect(await pushes()).toEqual([`MINE: ${kind}`]);
+      expect(await addresses(me)).toEqual(["MINE"]);
+    });
+  }
+
+  it("signed_in_elsewhere: a phone whose sign-in had already run out is not warned", async () => {
+    const old = await sim.driver(1, null);
+    await register(old, "OLD");
+    const { expires_at: end } = await sim.db.selectFrom("auth_sessions").select("expires_at").where("subject_id", "=", old.id).executeTakeFirstOrThrow();
+    sim.clock.now = end;
+    const next = await again(old);
+    await register(next, "NEW");
+    await pushes();
+    expect(sent.filter((m) => labels.get(m.token) === "OLD")).toEqual([]);
+    expect(await message(old)).toEqual(["NEW: movera_message"]);
+  });
+
   it("exactly these kinds reach a phone whose sign-in just ended; a new kind must be named here", async () => {
     const { WARNS_THE_SIGNED_OUT_PHONE } = await import("../../src/push/devices.js");
     expect(WARNS_THE_SIGNED_OUT_PHONE).toEqual({ signed_in_elsewhere: "signed_in_elsewhere", phone_changed: "account_changed", email_changed: "account_changed" });
