@@ -342,8 +342,8 @@ describe("the ride was his current trip when the time moved to later", () => {
 
 describe("a started booked ride loses its driver late", () => {
   /** `a` is on his way to the pickup, `late` minutes after the pickup time. */
-  async function started(late: number) {
-    const at = minutes(180);
+  async function started(late: number, ahead = 180) {
+    const at = minutes(ahead);
     const tripId = await book(at);
     await take(a, tripId);
     await passTo(at, -30);
@@ -465,10 +465,10 @@ describe("a started booked ride loses its driver late", () => {
     await isOver(tripId);
   });
 
-  it("two server copies and the drop at the same moment: ended once", async () => {
+  it.each([[14, "as the timer comes due"], [20, "after it"]])("two server copies and the drop at the same moment, twice (%i min, %s): ended once", async (late) => {
     const copy = new TimerWorker(sim.db, { handlers: { ...dispatchHandlers, ...rideHandlers, ...pricingHandlers }, logger: { warn: () => undefined, error: (data, message) => sim.timerErrors.push({ data, message }) }, clock: () => sim.clock.now });
-    for (const late of [14, 14, 20, 20]) {
-      const { tripId } = await started(late);
+    for (let i = 0; i < 2; i++) {
+      const { tripId } = await started(late, 45);
       if (late === 14) sim.clock.now = new Date(sim.clock.now.getTime() + 60_000);
       const [dropped] = await Promise.all([a.command(tripId, "cancel", { reasonCode: "scheduled_vehicle_issue" }), sim.worker.runDue(), copy.runDue()]);
       expect(dropped.status, JSON.stringify(dropped.body)).toBe(200);
