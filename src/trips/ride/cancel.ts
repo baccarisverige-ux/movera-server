@@ -100,6 +100,19 @@ export async function riderCancelFee(ex: Executor, trip: TripRow, now: Date): Pr
   return riderCancelFeeAt(trip, { rule: rules.cancelRule, cancelAfterArrivedIsNoShow: rules.cancelAfterArrivedIsNoShow, noShowFeeMinor: noShowFee, headingFree: (at) => settings !== null && settings.on && headingFreeCancel(state, settings, at) }, now);
 }
 
+/**
+ * v0.18.370 (contract.json#priceDisplay.cancelPreview.shownFee): the fee the rider was shown is only a ceiling. A higher fee
+ * of now, or one in another currency, refuses the cancel with the ride and that fee, so the app asks again. The preview is
+ * read from the trip alone and may be absent or older than the zone's settings: the answer always carries the fee charged.
+ */
+export function expectShownFee(trip: TripRow, charged: RiderFee, shown: Money, now: Date): void {
+  if (charged.fee.currency === shown.currency && charged.fee.amountMinor <= shown.amountMinor) return;
+  const projection = tripProjection(trip, "rider", { now });
+  const preview = projection["cancelPreview"] as { feeNow: Money; kind: string } | undefined;
+  if (preview?.feeNow.amountMinor !== charged.fee.amountMinor || preview.kind !== charged.kind) projection["cancelPreview"] = { feeNow: charged.fee, kind: charged.kind };
+  throw new ApiError("conflict", "The cancel fee changed since you looked at it.", { reason: "cancel_fee_changed", projection });
+}
+
 /** The driver's share of a rider fee: the cancel share, or the no-show share when the cancel counted as a no-show (v0.18.7). */
 export async function riderFeeSharePct(ex: Executor, trip: TripRow, kind: RiderFee["kind"]): Promise<number> {
   // v0.18.33 (owner Q5): with no driver Movera keeps the whole fee.
