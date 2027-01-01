@@ -179,7 +179,7 @@ registerApprovalHandler(PAYOUT_RUN_ACTION, async (trx, payload, _by, requestedBy
     if (error instanceof ApiError && error.options.reason === "run_changed") return reject("run_changed", "The run changed since it was asked. Ask again.");
     throw error;
   }
-});
+}, { everyZone: true });
 
 /* ---- (10) payout adjustments: |amount| both ways, per driver rolling 24 h; zone = the driver's zone */
 export async function payoutAdjustmentGated(trx: Trx, who: Principal, driverId: string, body: PayoutAdjustmentBody & Gate, now: Date) {

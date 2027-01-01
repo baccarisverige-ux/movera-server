@@ -38,10 +38,13 @@ export type RunOutcome<T> = { ran: true; result: T } | { ran: false; pending: Pe
 const handlers = new Map<string, ApprovalHandler>();
 /** Actions whose request belongs to a whole country (payload.country), not to a zone: seen and decided only by its admins. */
 const countryActions = new Set<string>();
+/** Actions that cover several zones (filed with no zone): only an admin of every zone sees and decides them. */
+const everyZoneActions = new Set<string>();
 
-export function registerApprovalHandler(action: string, handler: ApprovalHandler, options: { ofCountry?: boolean } = {}): void {
+export function registerApprovalHandler(action: string, handler: ApprovalHandler, options: { ofCountry?: boolean; everyZone?: boolean } = {}): void {
   handlers.set(action, handler);
   if (options.ofCountry === true) countryActions.add(action);
+  if (options.everyZone === true) everyZoneActions.add(action);
 }
 
 /** What a change reports for its audit line: the app documents a pricing publish rewrote, a restored version. */
@@ -175,6 +178,7 @@ export async function decideApproval(trx: Trx, who: Principal, approvalId: strin
     // First, so nothing about it is told; who asked hears the own-request answer below. Both ways, approve and reject. The
     // country is read from the stored request, so one filed earlier follows it too.
     if (countryActions.has(row.action) && row.requested_by !== who.subjectId) await requireCountry(trx, who, String((row.payload as { country?: unknown }).country ?? ""));
+    if (everyZoneActions.has(row.action) && !who.zones.includes("*") && row.requested_by !== who.subjectId) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
     const current = view(row, now);
     if (current.status !== "pending_approval") throw new ApiError("conflict", `This approval is already ${current.status}.`, { reason: `approval_${current.status}` });
     if (row.requested_by === who.subjectId) throw new ApiError("forbidden", "A second admin must decide your own request.", { reason: "own_request" });
@@ -222,6 +226,8 @@ export async function listApprovals(
   if (!who.zones.includes("*") && countryActions.size > 0) {
     query = query.where((eb) => eb.or([eb("action", "not in", [...countryActions]), eb("requested_by", "=", who.subjectId), inCountriesOf(who, sql`approvals.payload->>'country'`)]));
   }
+  // An action of several zones: the admins of every zone, and who asked for it.
+  if (!who.zones.includes("*") && everyZoneActions.size > 0) query = query.where((eb) => eb.or([eb("action", "not in", [...everyZoneActions]), eb("requested_by", "=", who.subjectId)]));
   if (input.targetType) query = query.where("target_type", "=", input.targetType as Selectable<ApprovalsTable>["target_type"]);
   if (statuses.length > 0) {
     const wantExpired = statuses.includes("expired");
