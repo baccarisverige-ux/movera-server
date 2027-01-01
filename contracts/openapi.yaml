@@ -1,11 +1,11 @@
-# Movera API v0.18.356 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.357 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.356
+  version: 0.18.357
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.356 in this folder; this file must agree with them.
+    v0.18.357 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.356
+  version: 0.18.357
   source: contract.json
 paths:
   /auth/otp/request:
@@ -52575,9 +52575,14 @@ components:
         pair answers the pair that exists). A blocked pair is never offered: no Exclusive, no Radar, no airport-queue offer,
         no admin money offer, no on-trip next trip, and the booked ride is not listed to that driver in Scheduled rides nor
         claimable by him. The search goes on with the other drivers exactly as if that driver were not there; with nobody
-        else it goes on as ''no driver'' (no special step, no message). The other side is never told (owner ''Never told''):
-        no event, push, notice, field or count shows a block to the rider or driver who was blocked; the trip, offer and profile
-        projections are unchanged. Only admins see pairs.'
+        else it goes on as ''no driver'' (no special step, no message). v0.18.357: an offer that is already open when the
+        pair is made: the driver''s open offers of this rider''s rides that an automatic way sent (Offer.source system) are
+        taken back in the same transaction like any offer taken back (offer_withdrawn, status withdrawn; never a missed offer)
+        and the search goes on with the others; the accept reads the pair again and answers 409 conflict, reason offer_withdrawn.
+        Decided exceptions: an offer staff sent by hand Assign or to chosen drivers by Radar is neither closed nor refused
+        (owner 2026-11-06 ''Leave as now''), and a booked ride he already holds stays his (owner 2026-12-29). The other side
+        is never told (owner ''Never told''): no event, push, notice, field or count shows a block to the rider or driver
+        who was blocked; the trip, offer and profile projections are unchanged. Only admins see pairs.'
       required:
       - pairId
       - riderId

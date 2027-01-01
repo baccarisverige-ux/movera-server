@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.356",
+  "version": "0.18.357",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -11175,7 +11175,7 @@
       "rider",
       "driver"
     ],
-    "dispatch": "A blocked pair is never offered: no Exclusive, no Radar, no airport-queue offer, no admin money offer, no on-trip next trip, and the booked ride is not listed to that driver in Scheduled rides nor claimable by him. The search goes on with the other drivers exactly as if that driver were not there; with nobody else it goes on as 'no driver' (no special step, no message).",
+    "dispatch": "A blocked pair is never offered: no Exclusive, no Radar, no airport-queue offer, no admin money offer, no on-trip next trip, and the booked ride is not listed to that driver in Scheduled rides nor claimable by him. The search goes on with the other drivers exactly as if that driver were not there; with nobody else it goes on as 'no driver' (no special step, no message). v0.18.357: an offer that is already open when the pair is made: the driver's open offers of this rider's rides that an automatic way sent (Offer.source system) are taken back in the same transaction like any offer taken back (offer_withdrawn, status withdrawn; never a missed offer) and the search goes on with the others; the accept reads the pair again and answers 409 conflict, reason offer_withdrawn. Decided exceptions: an offer staff sent by hand Assign or to chosen drivers by Radar is neither closed nor refused (owner 2026-11-06 'Leave as now'), and a booked ride he already holds stays his (owner 2026-12-29).",
     "rating": "POST /trips/{tripId}/rating may carry dontMatchAgain: true (rider and driver). Allowed only with stars ≤ CountryRules.dontMatchAgain.atStars (default 1) while dontMatchAgain.on (default true); otherwise 400 invalid_body, reason dont_match_not_allowed, and nothing is saved. With it the server writes the pair (by = the rater) in the same transaction as the rating. The answer is the same Rating as without it.",
     "neverTold": "The other side is never told (owner 'Never told'): no event, push, notice, field or count shows a block to the rider or driver who was blocked; the trip, offer and profile projections are unchanged. Only admins see pairs.",
     "undo": "Only Support undoes a pair (owner 'No, only Support'): DELETE /admin/blocked-pairs/{pairId} (riders.block, audit blocked_pair.remove). The apps have no undo and no list.",
