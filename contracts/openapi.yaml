@@ -5959,14 +5959,16 @@ paths:
         when no trip is left. v0.18.226 (contract.json#adminApproval.partB): POST /admin/payouts (money.payout_create): the
         payout(s) it would create, each currency against its own maximum, one approval; the payouts of one driver in the last
         24 hours add up; zone = the driver''s zone. The amounts asked are kept and computed again at approval: different =
-        the approval is rejected with payout_changed, never a different amount. Held (202) only for a panel that sends approvalAware:
-        true in the body of these routes and the three refund routes; an older panel is told to reload: over the maximum without
-        it = 409 conflict reason admin_update_required, nothing filed or moved; within the maximum everything runs as before.
-        (The flag is retired later, when the admin panel''s contract-version header exists; nothing to do now.) v0.18.245:
-        for a driver paused for left_company the payout ends at the moment the driver left and starts no earlier than the
-        moment the driver joined that company (when that time is known): 409 conflict, POST /admin/payouts, a driver paused
-        for left_company: v0.18.246: everything in the range was earned before the driver joined or after the driver left;
-        it is the driver''s own and is paid after the pause is released. v0.18.245'
+        the approval is rejected with payout_changed, never a different amount. v0.18.352 (job TEN OF TEN, owner 2027-01-01):
+        when the driver''s money changes twice in the instant a payout is made, the answer is 503 unavailable, reason server_busy,
+        and nothing is made. Held (202) only for a panel that sends approvalAware: true in the body of these routes and the
+        three refund routes; an older panel is told to reload: over the maximum without it = 409 conflict reason admin_update_required,
+        nothing filed or moved; within the maximum everything runs as before. (The flag is retired later, when the admin panel''s
+        contract-version header exists; nothing to do now.) v0.18.245: for a driver paused for left_company the payout ends
+        at the moment the driver left and starts no earlier than the moment the driver joined that company (when that time
+        is known): 409 conflict, POST /admin/payouts, a driver paused for left_company: v0.18.246: everything in the range
+        was earned before the driver joined or after the driver left; it is the driver''s own and is paid after the pause
+        is released. v0.18.245'
       tags:
       - Admin · Money
       x-actor:
@@ -40921,7 +40923,9 @@ components:
           - total
           description: 'v0.18.226 (contract.json#adminApproval.partB): GET /admin/approvals: a weekly payout run''s row carries
             run { count, total [Money] } (the count of payouts and the total per currency, never added); amount stays the
-            currency most over its maximum.'
+            currency most over its maximum. v0.18.352 (job TEN OF TEN, owner 2027-01-01): a payout by hand that makes more
+            than one payout (one per currency) carries run too: every amount its approval makes; one payout: no run, amount
+            says it.'
           properties:
             count:
               type: integer
