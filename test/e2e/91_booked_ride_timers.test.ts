@@ -5,7 +5,7 @@ import { dispatchHandlers } from "../../src/dispatch/runtime.js";
 import { TimerWorker } from "../../src/jobs/timers.js";
 import { OsrmRouter } from "../../src/maps/routing.js";
 import { pricingHandlers } from "../../src/pricing/surge.js";
-import { rideHandlers } from "../../src/trips/ride.js";
+import { rideHandlers, takeBackNotHeading } from "../../src/trips/ride.js";
 import { fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "./harness.js";
 
 /**
@@ -21,7 +21,7 @@ let owner: Admin;
 let open: string[] = [];
 const OVER = ["completed", "cancelled_by_rider", "cancelled_by_admin", "expired", "cancelled_by_system", "no_show", "failed", "cancelled_by_driver"] as const;
 const RIDER_TIMERS = ["resv_dispatch", "resv_no_driver", "resv_no_driver_stop", "resv_overdue", "resv_rider_reminder"];
-const STOP_AFTER = 15;
+let STOP_AFTER = 15;
 
 beforeAll(async () => {
   osrm = await fakeOsrm({ distance: 8000, duration: 1080 });
@@ -69,7 +69,7 @@ async function check() {
     const kinds = (await timers(tripId)).map((x) => x.kind);
     const why = `${tripId} ${t.status} ${JSON.stringify(kinds)}`;
     expect(kinds.some((k) => ["resv_dispatch", "resv_no_driver_stop", "dispatch_round"].includes(k)), `nothing will move it: ${why}`).toBe(true);
-    if (sim.clock.now.getTime() < t.scheduled_at!.getTime() + STOP_AFTER * 60_000) expect(kinds, `nothing will end it: ${why}`).toContain("resv_no_driver_stop");
+    expect(kinds, `nothing will end it: ${why}`).toContain("resv_no_driver_stop");
     expect((t.reservation as Json).changeAsk ?? null, `a question without a driver: ${why}`).toBeNull();
     expect(kinds).not.toContain("resv_change_ask");
   }
@@ -77,6 +77,10 @@ async function check() {
 async function tick() {
   await sim.tick();
   await check();
+  for (const tripId of open) {
+    const t = await row(tripId);
+    if (!t.driver_id && sim.clock.now.getTime() >= t.scheduled_at!.getTime() + STOP_AFTER * 60_000) expect([...OVER], `past its end and not over: ${tripId} ${t.status}`).toContain(t.status);
+  }
 }
 async function pass(min: number) {
   for (let i = 0; i < min; i++) {
@@ -333,5 +337,157 @@ describe("the ride was his current trip when the time moved to later", () => {
     await b.goOnline(PLACES.odenplan);
     await zone(30);
     await searchedAndEnds(tripId, at);
+  });
+});
+
+describe("a started booked ride loses its driver late", () => {
+  /** `a` is on his way to the pickup, `late` minutes after the pickup time. */
+  async function started(late: number) {
+    const at = minutes(180);
+    const tripId = await book(at);
+    await take(a, tripId);
+    await passTo(at, -30);
+    await ok(a.post(`/driver/reservations/${tripId}/start`, {}));
+    await passTo(at, late);
+    expect(await row(tripId)).toMatchObject({ status: "driver_to_pickup", driver_id: a.id });
+    return { tripId, at };
+  }
+  const drops = (tripId: string) => ok(a.command(tripId, "cancel", { reasonCode: "scheduled_vehicle_issue" }));
+  /** One timer round later: over, the rider told once, no fee, nobody asked for it any more. */
+  async function isOver(tripId: string) {
+    await tick();
+    const seen = await rider.trip(tripId);
+    expect({ status: seen.status, noDriverFound: seen.reservation?.noDriverFound, fee: seen.cancellation?.fee ?? null }).toEqual({ status: "expired", noDriverFound: true, fee: null });
+    expect(await told(rider.id, tripId, "reservation_no_driver_found")).toBe(1);
+    expect(await offers(tripId)).toBe(0);
+    expect(await online(a)).toBe("online");
+    await pass(5);
+    expect((await row(tripId)).status).toBe("expired");
+    expect(await told(rider.id, tripId, "reservation_no_driver_found")).toBe(1);
+  }
+
+  it("10 min after the pickup time: searched, over at 15", async () => {
+    const { tripId, at } = await started(10);
+    await drops(tripId);
+    expect((await row(tripId)).status).toBe("searching");
+    await passTo(at, 14);
+    expect(["searching", "offered"]).toContain((await row(tripId)).status);
+    await pass(1);
+    expect((await row(tripId)).status).toBe("expired");
+    expect(await told(rider.id, tripId, "reservation_no_driver_found")).toBe(1);
+  });
+
+  it("14 min after: searched one minute more, then over", async () => {
+    const { tripId } = await started(14);
+    await drops(tripId);
+    expect((await row(tripId)).status).toBe("searching");
+    await pass(1);
+    expect((await row(tripId)).status).toBe("expired");
+    expect(await told(rider.id, tripId, "reservation_no_driver_found")).toBe(1);
+  });
+
+  it("20 min after: over at once", async () => {
+    const { tripId } = await started(20);
+    await drops(tripId);
+    await isOver(tripId);
+  });
+
+  it("exactly at 15 min, dropped before the timer runs", async () => {
+    const { tripId } = await started(14);
+    sim.clock.now = new Date(sim.clock.now.getTime() + 60_000);
+    await drops(tripId);
+    await isOver(tripId);
+  });
+
+  it("exactly at 15 min, dropped after the timer ran", async () => {
+    const { tripId } = await started(15);
+    await drops(tripId);
+    await isOver(tripId);
+  });
+
+  it("taken back for not heading to the pickup, 20 min after", async () => {
+    const { tripId } = await started(20);
+    await sim.db.transaction().execute(async (trx) => takeBackNotHeading(trx, await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).forNoKeyUpdate().executeTakeFirstOrThrow(), sim.clock.now));
+    await check();
+    await isOver(tripId);
+  });
+
+  it("his phone is silent: before boarding the server leaves him the ride; over when he drops it", async () => {
+    const { tripId } = await started(5);
+    for (let i = 0; i < 60; i++) {
+      sim.clock.now = new Date(sim.clock.now.getTime() + 60_000);
+      await b.heartbeat();
+      await tick();
+    }
+    expect(await row(tripId)).toMatchObject({ status: "driver_to_pickup", driver_id: a.id });
+    await a.heartbeat();
+    await drops(tripId);
+    await isOver(tripId);
+  });
+
+  it("staff press Reassign 20 min after: it ends too, and staff see why", async () => {
+    const { tripId } = await started(20);
+    await reassign(tripId);
+    await isOver(tripId);
+    expect((await owner.get(`/admin/trips/${tripId}`)).body).toMatchObject({ status: "expired", reservation: { noDriverFound: true } });
+  });
+
+  it("the zone ends a ride after 240 min: dropped at 20 min, searched until then", async () => {
+    const zone = (min: number) => sim.publish(owner, "driver_app_config", "Z001", (doc) => ({ ...doc, reservations: { ...((doc.reservations as Json | undefined) ?? {}), noDriverStopAfterMin: min } }));
+    await zone(240);
+    STOP_AFTER = 240;
+    try {
+      const { tripId, at } = await started(20);
+      await drops(tripId);
+      expect((await row(tripId)).status).toBe("searching");
+      await passTo(at, 239);
+      expect(["searching", "offered"]).toContain((await row(tripId)).status);
+      await pass(1);
+      expect((await row(tripId)).status).toBe("expired");
+      expect(await told(rider.id, tripId, "reservation_no_driver_found")).toBe(1);
+    } finally {
+      owner = await sim.admin("super");
+      await zone(15);
+      STOP_AFTER = 15;
+    }
+  });
+
+  it("past its end time with a driver: the time cannot be changed, nothing is ended; taken off by staff it is over", async () => {
+    const at = minutes(180);
+    const tripId = await book(at);
+    await take(a, tripId);
+    await passTo(at, 20);
+    const res = await rider.post(`/trips/${tripId}/reschedule`, { quoteId: await quote(minutes(300)), expectedVersion: (await row(tripId)).version });
+    expect(res.body).toMatchObject({ code: "conflict", reason: "change_too_late" });
+    await tick();
+    expect(await row(tripId)).toMatchObject({ status: "accepted", driver_id: a.id });
+    await unassign(tripId);
+    await isOver(tripId);
+  });
+
+  it("two server copies and the drop at the same moment: ended once", async () => {
+    const copy = new TimerWorker(sim.db, { handlers: { ...dispatchHandlers, ...rideHandlers, ...pricingHandlers }, logger: { warn: () => undefined, error: (data, message) => sim.timerErrors.push({ data, message }) }, clock: () => sim.clock.now });
+    for (const late of [14, 14, 20, 20]) {
+      const { tripId } = await started(late);
+      if (late === 14) sim.clock.now = new Date(sim.clock.now.getTime() + 60_000);
+      const [dropped] = await Promise.all([a.command(tripId, "cancel", { reasonCode: "scheduled_vehicle_issue" }), sim.worker.runDue(), copy.runDue()]);
+      expect(dropped.status, JSON.stringify(dropped.body)).toBe(200);
+      await Promise.all([sim.worker.runDue(), copy.runDue()]);
+      await isOver(tripId);
+      const versions = (await sim.db.selectFrom("trip_events").select("version").where("trip_id", "=", tripId).where("kind", "=", "trip_projection").execute()).map((e) => Number(e.version));
+      expect(versions.filter((v) => v === Math.max(...versions)), "ended once").toHaveLength(1);
+      await fresh(60);
+    }
+    expect(sim.timerErrors).toEqual([]);
+  });
+
+  it("second lock: without its end timer, a search that ends after the end time ends the ride with the booked ending", async () => {
+    const { tripId } = await started(10);
+    await drops(tripId);
+    open = [];
+    await sim.db.deleteFrom("timers").where("kind", "=", "resv_no_driver_stop").where("ref_id", "=", tripId).execute();
+    await pass(120);
+    expect((await rider.trip(tripId))).toMatchObject({ status: "expired", reservation: { noDriverFound: true } });
+    expect(await told(rider.id, tripId, "reservation_no_driver_found")).toBe(1);
   });
 });
