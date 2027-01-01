@@ -1,9 +1,10 @@
 /**
  * The admin demo's publish checks for a zone's prices (Admin Pricing, zonePricing.ts validateZoneBook), on the
  * server's pricing document (contract v0.6.0 §6.2) where the contract's schema does not already say them. The
- * currency-based sanity maxima of the demo (PRICE_MAX_SEK and its conversion rates) are not in the contract and are
- * not checked here.
+ * highest prices of that page are PRICE_MAX_MINOR below (contract.json#pricing.priceMax).
  */
+
+import { exponentOf, type CurrencyCode } from "../rules/money.js";
 
 type Money = { amountMinor: number; currency: string };
 type Category = { base: Money; minimum: Money; maximum: Money | null } & Record<string, unknown>;
@@ -11,7 +12,7 @@ type Profile = { id: string; name: string; isDefault: boolean; days: number[]; w
 type Doc = {
   categories: Record<string, Category>;
   fees: Record<string, unknown>;
-  fixedRoutes: { id: string; from: string; to: string; price: Money; fromPlace?: unknown; toPlace?: unknown }[];
+  fixedRoutes: { id: string; from: string; to: string; categoryId: string; price: Money; fromPlace?: unknown; toPlace?: unknown }[];
   surge: { maxMultiplier: number; smart: { activeFrom?: string; activeTo?: string; profiles: Profile[] }; scheduled: { id: string; name?: string; multiplier: number; startsAt: string; endsAt: string }[] };
 };
 
@@ -44,6 +45,98 @@ export function cleaningFeeProblem(document: unknown): string | null {
 export function sameCleaningFee(a: unknown, b: unknown): boolean {
   const [x, y] = [a, b].map((document) => (document as { fees?: Record<string, unknown> }).fees?.["cleaningFee"]);
   return isMoney(x) && isMoney(y) && x.amountMinor === y.amountMinor && x.currency === y.currency;
+}
+
+/**
+ * The highest prices, in minor units per pricing currency (TEN OF TEN, point 5: the server is the judge, not the page).
+ * They are the numbers the admin's Pricing page refuses above, as its own functions return them for SE, FR and TN
+ * (webapp/src/pricing/zonePricing.ts: priceMax from PRICE_MAX_SEK, feeMax from FEE_MAX_SEK, routeMax from
+ * ROUTE_MAX_SEK). They are there against a typing mistake, 20 to 35 times Movera's own prices. Change both together.
+ */
+export const PRICE_MAX_MINOR: Readonly<Record<string, { category: Readonly<Record<string, number>>; fees: Readonly<Record<string, number>>; fixedRoute: number }>> = {
+  SEK: {
+    category: { base: 100_000, perKm: 10_000, perMin: 5_000, "waiting.perMin": 5_000, stopWaitPerMin: 5_000, "waiting.noShowFee": 100_000, extraStopFee: 50_000, childSeatFee: 50_000, minimum: 200_000, maximum: 5_000_000 },
+    fees: { airportPickup: 100_000, airportDropoff: 100_000, reservationFee: 100_000 },
+    fixedRoute: 2_000_000,
+  },
+  EUR: {
+    category: { base: 9_500, perKm: 950, perMin: 475, "waiting.perMin": 475, stopWaitPerMin: 475, "waiting.noShowFee": 9_500, extraStopFee: 4_750, childSeatFee: 4_750, minimum: 19_000, maximum: 475_000 },
+    fees: { airportPickup: 9_500, airportDropoff: 9_500, reservationFee: 9_500 },
+    fixedRoute: 190_000,
+  },
+  TND: {
+    category: { base: 300_000, perKm: 30_000, perMin: 15_000, "waiting.perMin": 15_000, stopWaitPerMin: 15_000, "waiting.noShowFee": 300_000, extraStopFee: 150_000, childSeatFee: 150_000, minimum: 600_000, maximum: 15_000_000 },
+    fees: { airportPickup: 300_000, airportDropoff: 300_000, reservationFee: 300_000 },
+    fixedRoute: 6_000_000,
+  },
+};
+
+type LimitedPrice = { path: string; amountMinor: number; max: number; key: string };
+type Place = { lat?: number; lng?: number; radiusMeters?: number } | null | undefined;
+
+/** What makes a fixed route the same route: its id, where it goes from and to, its places and its car type. */
+const routeKey = (route: Doc["fixedRoutes"][number]): string =>
+  JSON.stringify([route.id, route.from, route.to, route.categoryId, ...[route.fromPlace as Place, route.toPlace as Place].map((place) => [place?.lat, place?.lng, place?.radiusMeters])]);
+
+/**
+ * Every price of the document that has a highest value: where it is, the amount, that highest value, and what makes it the
+ * same price in another version. A price in another currency is left out: otherCurrencyProblems refuses it.
+ */
+function limitedPrices(document: unknown): LimitedPrice[] {
+  const doc = document as Partial<Doc> & { currency: string };
+  const limits = PRICE_MAX_MINOR[doc.currency];
+  if (limits === undefined) return [];
+  const prices: LimitedPrice[] = [];
+  const add = (path: string, value: unknown, max: number, same = path) => void (isMoney(value) && value.currency === doc.currency && prices.push({ path, amountMinor: value.amountMinor, max, key: `${same} ${value.amountMinor}` }));
+  for (const [id, category] of Object.entries(doc.categories ?? {})) {
+    const waiting = category["waiting"] as Record<string, unknown> | undefined;
+    for (const [field, max] of Object.entries(limits.category)) add(`categories.${id}.${field}`, field.startsWith("waiting.") ? waiting?.[field.slice("waiting.".length)] : category[field], max);
+  }
+  for (const [fee, max] of Object.entries(limits.fees)) add(`fees.${fee}`, doc.fees?.[fee], max);
+  for (const route of doc.fixedRoutes ?? []) add(`fixedRoutes.${route.id}`, route.price, limits.fixedRoute, routeKey(route));
+  return prices;
+}
+
+/**
+ * The prices of this document above their highest value, as "path: message". A price that `live` has at the same place
+ * with the same amount is left out: it was published before the limit and may stay, a fixed route only as the same route
+ * and as often as it is live. Kept out of pricingProblems for the
+ * reason cleaningFeeProblem gives: the server's own rewrites must not stop on such a price.
+ */
+export function highPriceProblems(document: unknown, live: unknown = null): string[] {
+  const { currency } = document as { currency: string };
+  const sameCurrency = live !== null && (live as { currency?: string }).currency === currency;
+  const published = (sameCurrency ? limitedPrices(live) : []).map((price) => price.key);
+  return limitedPrices(document)
+    .filter((price) => {
+      if (price.amountMinor <= price.max) return false;
+      const at = published.indexOf(price.key);
+      if (at >= 0) published.splice(at, 1);
+      return at < 0;
+    })
+    .map((price) => `${price.path}: can be at most ${price.max / 10 ** exponentOf(currency as CurrencyCode)} ${currency}`);
+}
+
+/**
+ * The prices that are not in the document's own currency, wherever they stand, as "path: message". No exception for one
+ * that is already live: the fare needs one currency. Kept out of pricingProblems for the reason cleaningFeeProblem gives.
+ */
+export function otherCurrencyProblems(document: unknown): string[] {
+  const { currency } = document as { currency: string };
+  const problems: string[] = [];
+  const walk = (value: unknown, path: string): void => {
+    if (value === null || typeof value !== "object") return;
+    if (isMoney(value) && value.currency !== undefined) {
+      if (value.currency !== currency) problems.push(`${path}: must be in ${currency}`);
+      return;
+    }
+    for (const [key, inner] of Object.entries(value)) {
+      const id = Array.isArray(value) ? (inner as { id?: unknown } | null)?.id : undefined;
+      walk(inner, `${path}${path ? "." : ""}${typeof id === "string" ? id : key}`);
+    }
+  };
+  walk(document, "");
+  return problems;
 }
 
 /** Every problem that stops the document from being saved or published, as "path: message". */
