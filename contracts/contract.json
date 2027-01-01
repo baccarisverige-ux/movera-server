@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.349",
+  "version": "0.18.350",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -7706,6 +7706,7 @@
         }
       }
     },
+    "closedOffer": "v0.18.350 (job TEN OF TEN, owner 2027-01-01): an offer carries the places and the measures of the ride (pickup, dropoff, stops, routePolyline, pickupEtaSeconds, pickupMeters, tripSeconds, tripMeters) to its driver only while the offer is open and its time is not over, and on a claimed offer while the trip is his and not ended. At every other moment they are left out, decided when it is read: GET /driver/offers, GET /driver/offers/{offerId}, the answers of accept and decline that carry the offer, and the offer feed (GET /driver/offers/stream and GET /driver/stream, also an older event read again: it keeps its sequence, kind and stored status). The feed's claimed event comes without them; the accept answer has the whole trip. offerId, tripId, kind, status, version, expiresAt, the money, categoryId and paymentMethod are always sent. Staff read offers whole.",
     "acceptCheck": {
       "note": "Decision 4 (owner 'Lock + Accepting… + check'). The app locks the Accept button at the first tap and shows texts.accepting. It sends POST /offers/{offerId}/accept with an Idempotency-Key. When the answer is lost (network error, no answer within answerTimeoutSeconds), it asks the server GET /driver/offers/{offerId} → OfferCheck { offer, trip? } (every checkEverySeconds, until checkForSeconds): offer.status claimed and trip present → open that trip (it is his); offer.status open and expiresAt not passed → send the SAME accept again with the SAME Idempotency-Key (the server answers the first result if it already ran); any other status (claimed_elsewhere, expired, withdrawn, declined) → texts.gone for 2 s on the island at the top of Home (decision 5; it is not a miss). Only the offer's own driver may read it (another driver's offer is 404 offer_not_found).",
       "route": "GET /driver/offers/{offerId}",
