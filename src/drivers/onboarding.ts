@@ -6,6 +6,7 @@ import type { Executor, Trx } from "../db/db.js";
 import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { scheduleTimer } from "../jobs/timers.js";
+import { lockQueuedTrips, stopNextTrips } from "../trips/ride/cancel.js";
 import { markSetOffline } from "./offlineReason.js";
 import { schemaProblem } from "../contract/schemas.js";
 import { DRIVER_ASSIGNED } from "../rules/transitions.js";
@@ -571,6 +572,8 @@ async function freshCode(trx: Trx): Promise<string> {
 
 /** POST /admin/fleets/{id}/review: approved makes the code; blocked takes every linked driver offline. */
 export async function reviewFleet(trx: Trx, who: Admin, fleetId: string, body: { expectedVersion: number; decision: "approved" | "rejected" | "blocked"; note?: string | undefined }, now: Date) {
+  // A fleet taken out of approval: its drivers' queued trips are locked before the drivers (trip, then driver).
+  if (body.decision !== "approved") await lockQueuedTrips(trx, (await trx.selectFrom("drivers").select("driver_id").where("fleet_id", "=", fleetId).execute()).map((d) => d.driver_id));
   const fleet = await loadFleet(trx, fleetId, true);
   coversFleet(who, fleet);
   if (fleet.version !== body.expectedVersion) throw new ApiError("version_mismatch", "The fleet changed since you last saw it.", { projection: maskFleetView(await fleetView(trx, fleet, "admin"), who) });
@@ -597,13 +600,14 @@ export async function reviewFleet(trx: Trx, who: Admin, fleetId: string, body: {
     .where("fleet_id", "=", fleetId)
     .execute();
   if (body.decision !== "approved") await cancelFleetInvitations(trx, fleetId, who.subjectId, now);
-  if (body.decision === "blocked") {
-    const members = await trx.selectFrom("drivers").selectAll().where("fleet_id", "=", fleetId).forUpdate().execute();
+  if (body.decision !== "approved") {
+    const members = await trx.selectFrom("drivers").selectAll().where("fleet_id", "=", fleetId).orderBy("driver_id").forNoKeyUpdate().execute();
     for (const member of members) {
       const row = member as unknown as DriverRow;
       const onTrip = await trx.selectFrom("trips").select("trip_id").where("driver_id", "=", row.driver_id).where("status", "in", [...DRIVER_ASSIGNED]).where(NOT_HELD).executeTakeFirst();
-      if (onTrip) continue; // keeps the trip to its end; the next online is refused by the blocked fleet
-      await unlinkFromFleet(trx, row, now, "fleet_blocked");
+      // He keeps the trip to its end; the next online is refused by the fleet's status.
+      if (onTrip) await stopNextTrips(trx, row.driver_id, now);
+      else if (body.decision === "blocked") await unlinkFromFleet(trx, row, now, "fleet_blocked");
     }
   }
   await audit(trx, { adminId: who.subjectId, action: "fleet.review", targetType: "fleet", targetId: fleetId, zoneId: fleet.zone_id, detail: { from: fleet.status, to: body.decision, note: body.note ?? null }, at: now });

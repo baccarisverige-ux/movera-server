@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.346",
+  "version": "0.18.347",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -681,7 +681,7 @@
       ],
       "to": "searching",
       "when": "live",
-      "note": "v0.18.50 §72 (L12): a live trip queued after the driver's current trip (next_after_trip_id) whose current trip failed for silence (driverSilence, 3 h) goes back to dispatch without him; the rider gets driver_changed."
+      "note": "v0.18.50 §72 (L12): a live trip queued after the driver's current trip (next_after_trip_id) whose current trip failed for silence (driverSilence, 3 h) goes back to dispatch without him; the rider gets driver_changed. v0.18.347: the same for a driver who may not drive (account not active, car or fleet not approved, or a required paper past its end date): at once when his account, car or fleet is blocked while he still drives, and checked again when his current trip ends."
     }
   ],
   "paymentTransitions": [
@@ -11335,7 +11335,7 @@
       "server": "No new field: the rider projection already carries fare, cashToCollect and endedEarly / endedBy."
     },
     "l11": "riderTripPush moments no_driver_found (expired) and trip_failed (failed) with their own words; trip_cancelled is only for a real cancel.",
-    "l12": "A live trip queued behind a trip that failed for silence goes back to dispatch without that driver (transitions: release, system, accepted → searching, live).",
+    "l12": "A live trip queued behind a trip that failed for silence goes back to dispatch without that driver (transitions: release, system, accepted → searching, live). v0.18.347: the same for a queued trip whose driver may not drive (account not active, car or fleet not approved, or a required paper past its end date): at once when his account, car or fleet is blocked while he still drives, and checked again when his current trip ends, not only when he accepted it. The trip he drives runs to its end.",
     "l5": "ratingAllowed: the driver rates a rider-ended-early trip (owner G8 Q1).",
     "l9": "headers.Date: exposed to browsers."
   },

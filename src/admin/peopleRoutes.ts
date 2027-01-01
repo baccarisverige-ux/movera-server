@@ -20,6 +20,7 @@ import { vehicleCountry } from "../drivers/readiness.js";
 import { noticeVehicleReview } from "../drivers/reviewNotices.js";
 import { sendFile } from "../drivers/routes.js";
 import { scheduleTimer } from "../jobs/timers.js";
+import { lockQueuedTrips, stopNextTrips } from "../trips/ride/cancel.js";
 import { audit } from "./audit.js";
 import { cursorOf, readCursor } from "./lists.js";
 import { firstPageTotal, TotalQuery, totalAfterPage, withTotal } from "./listTotal.js";
@@ -218,6 +219,12 @@ async function listVehicles(ex: Executor, who: Principal, input: { cursor?: stri
 
 /** POST /admin/vehicles/{id}/review: a car that is no longer approved takes its driver offline (not on a trip). */
 async function reviewVehicle(trx: Db extends never ? never : import("../db/db.js").Trx, who: Principal, vehicleId: string, body: { expectedVersion: number; decision: "approved" | "rejected" | "blocked"; note?: string | undefined; categoryIds?: string[] | undefined }, now: Date) {
+  // A car taken out of approval: its drivers' queued trips, then the drivers, are locked before the car (trip, driver, car).
+  if (body.decision !== "approved") {
+    const ids = (await trx.selectFrom("drivers").select("driver_id").where("vehicle_id", "=", vehicleId).orderBy("driver_id").execute()).map((d) => d.driver_id);
+    await lockQueuedTrips(trx, ids);
+    await trx.selectFrom("drivers").select("driver_id").where("vehicle_id", "=", vehicleId).orderBy("driver_id").forNoKeyUpdate().execute();
+  }
   const row = (await trx.selectFrom("vehicles").selectAll().where("vehicle_id", "=", vehicleId).forUpdate().executeTakeFirst()) as VehicleRow | undefined;
   if (row === undefined) throw notFound("No such vehicle.", "vehicle_not_found");
   const zone = await zoneOfVehicle(trx, row);
@@ -252,8 +259,12 @@ async function reviewVehicle(trx: Db extends never ? never : import("../db/db.js
     }
   }
   if (body.decision !== "approved") {
-    const drivers = await trx.selectFrom("drivers").select(["driver_id", "online_status", "version"]).where("vehicle_id", "=", vehicleId).where("online_status", "in", ["online", "going_online"]).execute();
+    const drivers = await trx.selectFrom("drivers").select(["driver_id", "online_status", "version"]).where("vehicle_id", "=", vehicleId).where("online_status", "in", ["online", "going_online", "on_trip"]).execute();
     for (const d of drivers) {
+      if (d.online_status === "on_trip") {
+        await stopNextTrips(trx, d.driver_id, now);
+        continue;
+      }
       await trx.updateTable("drivers").set({ online_status: "offline", online_since: null, version: d.version + 1, updated_at: now }).where("driver_id", "=", d.driver_id).execute();
       // v0.18.6 (owner "Send the real reason"): vehicle_blocked with the admin's note.
       await markSetOffline(trx, d.driver_id, "vehicle_blocked", { note: body.note ?? null }, now);
