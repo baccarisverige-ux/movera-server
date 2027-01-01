@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.360",
+  "version": "0.18.362",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -16257,7 +16257,7 @@
       "senior": "riders.promotions.start",
       "look": "riders.promotions.look"
     },
-    "rolesNote": "Marketing (riders.promotions) makes groups, drafts and vouchers; a senior admin (riders.promotions.start) starts, pauses, ends, changes the budget and may choose everyone; the category editor (riders.promotions.look) sets non-default colours. super has all. Every save, start, pause, end and budget change is audited (promotion.create, promotion.start, promotion.pause, promotion.end, promotion.budget, voucher.create; voucher.redeem by a rider, with no admin).",
+    "rolesNote": "Marketing (riders.promotions) makes groups, drafts and vouchers; a senior admin (riders.promotions.start) starts, pauses, ends, changes the budget and may choose everyone; the category editor (riders.promotions.look) sets non-default colours. super has all. Every save, start, pause, end and budget change is audited (promotion.create, promotion.start, promotion.pause, promotion.end, promotion.budget, voucher.create; voucher.redeem by a rider, with no admin). v0.18.362 (job TEN OF TEN, owner 2027-01-01): every admin call of a promotion follows the admin's countries exactly as vouchers do (vouchers.moneyRules.scope: all zones, or at least one of the admin's zones is in the country; single zones are not compared): create, edit, start, pause, end, budget, and the reads of one promotion (itself, results, held-riders) answer 403 zone_out_of_scope for a promotion of another country, nothing changed; an edit never moves a promotion to a country that is not the admin's. The two lists (GET /admin/promotions and GET /admin/vouchers) and GET /admin/promotions/cost leave the other countries out. The Home card pictures are one shared library without a country.",
     "admin": "Admin Riders › Promotions: form steps 1-8 (name and rider text, who, discount, limits, dates, look, code, Home) + Review with the worst-case cost (budget, and maxRiders × ridesPerRider × cap); start needs name and rider text in sv, en and fr (400 three_languages_required). Results per promotion: riders reached / waiting, rides, discount paid, held, budget left, card views / taps per design. Finance: \"Promotion cost\" per promotion (ride discounts) and voucher (wallet credits) (GET /admin/promotions/cost). The on/off setting is one switch for the country chosen in the top selector (\"Waits for the accountant\").",
     "rider": "GET /promotions/mine: only promotions the rider is enrolled in, running now, with rides left; home = the best one with Show on Home and its enabled designs (media ids), or null. Old app versions ignore the new quote fields.",
     "deletion": "A rider's enrolments and open holds are deleted with the account (an open hold is released first); a counted discount and a voucher redemption stay as money records with their amount and the rider id cleared.",

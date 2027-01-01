@@ -1,11 +1,11 @@
-# Movera API v0.18.360 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.362 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.360
+  version: 0.18.362
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.360 in this folder; this file must agree with them.
+    v0.18.362 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.360
+  version: 0.18.362
   source: contract.json
 paths:
   /auth/otp/request:
@@ -26871,7 +26871,13 @@ paths:
         groups, drafts and vouchers; a senior admin (riders.promotions.start) starts, pauses, ends, changes the budget and
         may choose everyone; the category editor (riders.promotions.look) sets non-default colours. super has all. Every save,
         start, pause, end and budget change is audited (promotion.create, promotion.start, promotion.pause, promotion.end,
-        promotion.budget, voucher.create; voucher.redeem by a rider, with no admin). v0.18.213 (contract.json#promotions.wiring):
+        promotion.budget, voucher.create; voucher.redeem by a rider, with no admin). v0.18.362 (job TEN OF TEN, owner 2027-01-01):
+        every admin call of a promotion follows the admin''s countries exactly as vouchers do (vouchers.moneyRules.scope:
+        all zones, or at least one of the admin''s zones is in the country; single zones are not compared): create, edit,
+        start, pause, end, budget, and the reads of one promotion (itself, results, held-riders) answer 403 zone_out_of_scope
+        for a promotion of another country, nothing changed; an edit never moves a promotion to a country that is not the
+        admin''s. The two lists (GET /admin/promotions and GET /admin/vouchers) and GET /admin/promotions/cost leave the other
+        countries out. The Home card pictures are one shared library without a country. v0.18.213 (contract.json#promotions.wiring):
         Owner 2026-12-11, FINAL form (replaces the earlier refuse versions; server movera-server#388 "one promotion per rider,
         final form", src/promotions/{slots,handover,overlap,routes}.ts, jobs/housekeeping.ts, migration 0167): (1) A rider
         is never in two promotions at once: one open slot per rider and country (server table promotion_rider_slots, database
@@ -27007,7 +27013,13 @@ paths:
         a senior admin (riders.promotions.start) starts, pauses, ends, changes the budget and may choose everyone; the category
         editor (riders.promotions.look) sets non-default colours. super has all. Every save, start, pause, end and budget
         change is audited (promotion.create, promotion.start, promotion.pause, promotion.end, promotion.budget, voucher.create;
-        voucher.redeem by a rider, with no admin). v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388,
+        voucher.redeem by a rider, with no admin). v0.18.362 (job TEN OF TEN, owner 2027-01-01): every admin call of a promotion
+        follows the admin''s countries exactly as vouchers do (vouchers.moneyRules.scope: all zones, or at least one of the
+        admin''s zones is in the country; single zones are not compared): create, edit, start, pause, end, budget, and the
+        reads of one promotion (itself, results, held-riders) answer 403 zone_out_of_scope for a promotion of another country,
+        nothing changed; an edit never moves a promotion to a country that is not the admin''s. The two lists (GET /admin/promotions
+        and GET /admin/vouchers) and GET /admin/promotions/cost leave the other countries out. The Home card pictures are
+        one shared library without a country. v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388,
         claude/promotions-wire-s, 2026-12-11): POST /admin/promotions/{promotionId}/start | pause | end { expectedVersion
         } and PUT .../budget { expectedVersion, budgetMinor > 0 }: no route permission; the senior permission riders.promotions.start
         is checked per action (403 forbidden reason promotion_role). start refusals: 409 promotions_off (country switch off),
@@ -27083,7 +27095,13 @@ paths:
         a senior admin (riders.promotions.start) starts, pauses, ends, changes the budget and may choose everyone; the category
         editor (riders.promotions.look) sets non-default colours. super has all. Every save, start, pause, end and budget
         change is audited (promotion.create, promotion.start, promotion.pause, promotion.end, promotion.budget, voucher.create;
-        voucher.redeem by a rider, with no admin). v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388,
+        voucher.redeem by a rider, with no admin). v0.18.362 (job TEN OF TEN, owner 2027-01-01): every admin call of a promotion
+        follows the admin''s countries exactly as vouchers do (vouchers.moneyRules.scope: all zones, or at least one of the
+        admin''s zones is in the country; single zones are not compared): create, edit, start, pause, end, budget, and the
+        reads of one promotion (itself, results, held-riders) answer 403 zone_out_of_scope for a promotion of another country,
+        nothing changed; an edit never moves a promotion to a country that is not the admin''s. The two lists (GET /admin/promotions
+        and GET /admin/vouchers) and GET /admin/promotions/cost leave the other countries out. The Home card pictures are
+        one shared library without a country. v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388,
         claude/promotions-wire-s, 2026-12-11): POST /admin/promotions/{promotionId}/start | pause | end { expectedVersion
         } and PUT .../budget { expectedVersion, budgetMinor > 0 }: no route permission; the senior permission riders.promotions.start
         is checked per action (403 forbidden reason promotion_role). start refusals: 409 promotions_off (country switch off),
@@ -27141,7 +27159,13 @@ paths:
         a senior admin (riders.promotions.start) starts, pauses, ends, changes the budget and may choose everyone; the category
         editor (riders.promotions.look) sets non-default colours. super has all. Every save, start, pause, end and budget
         change is audited (promotion.create, promotion.start, promotion.pause, promotion.end, promotion.budget, voucher.create;
-        voucher.redeem by a rider, with no admin). v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388,
+        voucher.redeem by a rider, with no admin). v0.18.362 (job TEN OF TEN, owner 2027-01-01): every admin call of a promotion
+        follows the admin''s countries exactly as vouchers do (vouchers.moneyRules.scope: all zones, or at least one of the
+        admin''s zones is in the country; single zones are not compared): create, edit, start, pause, end, budget, and the
+        reads of one promotion (itself, results, held-riders) answer 403 zone_out_of_scope for a promotion of another country,
+        nothing changed; an edit never moves a promotion to a country that is not the admin''s. The two lists (GET /admin/promotions
+        and GET /admin/vouchers) and GET /admin/promotions/cost leave the other countries out. The Home card pictures are
+        one shared library without a country. v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388,
         claude/promotions-wire-s, 2026-12-11): POST /admin/promotions/{promotionId}/start | pause | end { expectedVersion
         } and PUT .../budget { expectedVersion, budgetMinor > 0 }: no route permission; the senior permission riders.promotions.start
         is checked per action (403 forbidden reason promotion_role). start refusals: 409 promotions_off (country switch off),
@@ -63774,7 +63798,13 @@ components:
         starts, pauses, ends, changes the budget and may choose everyone; the category editor (riders.promotions.look) sets
         non-default colours. super has all. Every save, start, pause, end and budget change is audited (promotion.create,
         promotion.start, promotion.pause, promotion.end, promotion.budget, voucher.create; voucher.redeem by a rider, with
-        no admin). v0.18.213 (contract.json#promotions.wiring): PromotionInput in the server write-up is this schema.'
+        no admin). v0.18.362 (job TEN OF TEN, owner 2027-01-01): every admin call of a promotion follows the admin''s countries
+        exactly as vouchers do (vouchers.moneyRules.scope: all zones, or at least one of the admin''s zones is in the country;
+        single zones are not compared): create, edit, start, pause, end, budget, and the reads of one promotion (itself, results,
+        held-riders) answer 403 zone_out_of_scope for a promotion of another country, nothing changed; an edit never moves
+        a promotion to a country that is not the admin''s. The two lists (GET /admin/promotions and GET /admin/vouchers) and
+        GET /admin/promotions/cost leave the other countries out. The Home card pictures are one shared library without a
+        country. v0.18.213 (contract.json#promotions.wiring): PromotionInput in the server write-up is this schema.'
       required:
       - country
       - currency
