@@ -311,6 +311,101 @@ describe("a held share whose first release failed", () => {
   });
 });
 
+describe("two release runs that overlap, and what the payout shows", () => {
+  /** Run B stops right after it read the stored plan, before it may send; `go` lets it go on. */
+  function stopsAfterRead() {
+    let reads = 0;
+    let paused!: () => void, go!: () => void;
+    const atPause = new Promise<void>((r) => (paused = r));
+    const gate = new Promise<void>((r) => (go = r));
+    const marked = new WeakSet<object>();
+    const slow = db().withPlugin({
+      transformQuery: ({ node, queryId }) => {
+        const text = JSON.stringify(node);
+        if (node.kind === "SelectQueryNode" && text.includes('"card_ops"') && text.includes('"created_at"')) marked.add(queryId);
+        return node;
+      },
+      transformResult: async ({ result, queryId }) => {
+        // The 1st read compares the amounts, the 2nd is the one of the send itself (cardOps.ts stripeOnce).
+        if (marked.has(queryId) && ++reads === 2) {
+          paused();
+          await gate;
+        }
+        return result;
+      },
+    });
+    return { slow, atPause, go };
+  }
+
+  it("F1: a run that read the plan before another run changed it sends the plan of now, under its own key", async () => {
+    const h = await heldShare();
+    fake.state.transferOutages = 1;
+    await release();
+    const { slow, atPause, go } = stopsAfterRead();
+    const late = releaseHeldShares(slow as typeof sim.database.db, card, new Date(sim.clock.now.getTime() + MIN));
+    await atPause;
+    await loses(h, 2000);
+    fake.state.transferOutages = 1;
+    await release(2);
+    go();
+    await late;
+    await release(20);
+    expect(atStripe.filter((t) => t.group === h.key).map((t) => [t.amountMinor, t.key])).toEqual([[1500, `${h.key}:a1500`]]);
+    expect(await books(h)).toEqual(keptHalf);
+  });
+
+  it("F1: a refusal counted by another run since the read: the next key, never the refused one again", async () => {
+    const h = await heldShare();
+    fake.state.transferOutages = 1;
+    await release();
+    const { slow, atPause, go } = stopsAfterRead();
+    const late = releaseHeldShares(slow as typeof sim.database.db, card, new Date(sim.clock.now.getTime() + MIN));
+    await atPause;
+    fake.state.transferRefusals = 1;
+    await release(2);
+    go();
+    await late;
+    expect(atStripe.filter((t) => t.group === h.key).map((t) => [t.amountMinor, t.key])).toEqual([[3000, `${h.key}:r1`]]);
+  });
+
+  it("F1: a send that outlived its lease while the plan changed: what was really sent is recorded, the rest is one line", async () => {
+    const h = await heldShare();
+    let onItsWay!: () => void, arrive!: () => void;
+    const started = new Promise<void>((r) => (onItsWay = r));
+    const gate = new Promise<void>((r) => (arrive = r));
+    const slowCard: StripeCardApi = { ...card, async transfer(input) { onItsWay(); await gate; return card.transfer(input); } };
+    const slow = releaseHeldShares(db(), slowCard, sim.clock.now);
+    await started;
+    await loses(h, 2000);
+    fake.state.transferOutages = 1;
+    await release(6);
+    arrive();
+    await slow;
+    await release(20);
+    expect(reached(h)).toEqual([3000]);
+    expect(await books(h)).toEqual({ kept: 0, outcome: "released", lines: [-1500], onRide: -1500, disputes: [[0, 1500]] });
+  });
+
+  for (const viewer of ["driver", "admin"] as const) {
+    it(`F2: a dispute that had its own line already: the second line shows as the dispute too, never as rides (${viewer})`, async () => {
+      const h = await heldShare();
+      await db().updateTable("trips").set({ driver_earnings_minor: 3500 }).where("trip_id", "=", h.tripId).execute();
+      stripe.loseAnswers = 1;
+      await release();
+      await loses(h, 4000);
+      await release(1);
+      await release(2);
+      expect((await books(h)).lines).toEqual([-3000, -500]);
+      await db().updateTable("earnings_entries").set({ payout_id: h.payoutId }).where("trip_id", "=", h.tripId).where("kind", "=", "adjustment").execute();
+      const row = await db().selectFrom("payouts").selectAll().where("payout_id", "=", h.payoutId).executeTakeFirstOrThrow();
+      const shown = (await payoutDetails(db(), [row as never], viewer, () => undefined)).get(h.payoutId)!;
+      expect([shown.breakdown.rides.amountMinor, shown.breakdown.other?.amountMinor]).toEqual([0, -3500]);
+      expect(shown.adjustments.map((a) => [a.type, a.tripId, a.amount.amountMinor]).sort()).toEqual([["dispute", h.tripId, -3000], ["dispute", h.tripId, -500]]);
+      expect(new Set(shown.adjustments.map((a) => a.label)).size, "both lines carry the same text").toBe(1);
+    });
+  }
+});
+
 describe("N12: the books are the same whenever the dispute was lost", () => {
   async function figures(h: Held) {
     const row = await db().selectFrom("payouts").selectAll().where("payout_id", "=", h.payoutId).executeTakeFirstOrThrow();
