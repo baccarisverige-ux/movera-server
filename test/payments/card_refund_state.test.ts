@@ -351,6 +351,7 @@ describe("Stripe could not give it back: she gets it another way", () => {
     await sweep();
     expect(fake.refunds.map((r) => r.amountMinor).sort()).toEqual([20_000, 5_000].sort());
     const extra = await sim.db.selectFrom("card_ops").select(["stripe_id", "op_key"]).where("kind", "=", "refund").where("ref_id", "=", id).where("op_key", "like", "%pi_extra%").executeTakeFirstOrThrow();
+    fake.refundStatuses.set(extra.stripe_id!, "failed"); // what Stripe holds
     const { raw, header } = fake.signed({ id: `evt_part_${id}`, type: "refund.failed", data: { object: { id: extra.stripe_id, payment_intent: `pi_extra_${id}`, status: "failed", metadata: { op: extra.op_key } } } }, sim.clock.now);
     expect((await sim.app.inject({ method: "POST", url: "/api/v1/webhooks/stripe", headers: { "stripe-signature": header, "content-type": "application/json" }, payload: raw })).statusCode).toBe(200);
     const rows = (await mine(id)).map((r) => [r["amount"]["amountMinor"], r["destination"], r["cardRefund"]?.["state"]]).sort();
