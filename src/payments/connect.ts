@@ -398,7 +398,7 @@ export async function transferRun(db: Db, now: Date, limit = 50): Promise<number
  * over every payout is estimated so high that the database compiles it at run time (seconds to minutes) before it reads a
  * row. By batch the estimate stays the same however many payouts wait (test/payments/payout_job_many.test.ts).
  */
-export const STOP_BATCH = 100;
+const STOP_BATCH = 100;
 
 /** Of these payouts the ones sendStopSql does NOT stop; any other, also one that is not there, is stopped. */
 async function notStopped(db: Db, payoutIds: readonly string[]): Promise<Set<string>> {
@@ -418,7 +418,7 @@ type PayablePayout = { payout_id: string; driver_id: string; account_id: string;
  * manual hold and no bank change pause (driverPayable's rule); each driver's in the order the run sends them
  * (pendingPayouts). The cheap conditions are asked first, in one question; the stop rule only for what is left.
  */
-export async function payablePayouts(db: Db, now: Date): Promise<PayablePayout[]> {
+async function payablePayouts(db: Db, now: Date): Promise<PayablePayout[]> {
   const rows = await db
     .selectFrom("driver_payout_accounts as a")
     .innerJoin("payouts as p", "p.driver_id", "a.driver_id")
