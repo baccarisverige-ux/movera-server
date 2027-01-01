@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.355",
+  "version": "0.18.357",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -984,7 +984,7 @@
       "code": "1234"
     },
     "devices": {
-      "note": "POST /push/devices { token, provider, platform, appVersion?, locale? } registers the device for push, keyed by token and actor; POST /push/devices/unregister { token } on sign-out. The same for rider and driver.",
+      "note": "POST /push/devices { token, provider, platform, appVersion?, locale? } registers the device for push, keyed by token and actor; POST /push/devices/unregister { token } on sign-out. The same for rider and driver. v0.18.354: a push goes only to a phone whose sign-in is alive when it is sent; a sign-in ended by the server loses its push address. One exception: a phone whose sign-in was just ended by a sign-in on another phone or by a change of the phone number or e-mail still gets the notice about that one event (signed_in_elsewhere, phone_changed, email_changed), once, and nothing else.",
       "providers": [
         "fcm",
         "apns"
@@ -1491,6 +1491,93 @@
       "maxMinor": {
         "SEK": 200000,
         "EUR": 15000
+      }
+    },
+    "priceMax": {
+      "note": "v0.18.355 (job TEN OF TEN, owner 2027-01-01, point 5: the server is the only judge): the highest prices of a zone's or a country standard's pricing document, by its currency, in minor units. They are the admin Pricing page's own numbers, there against a typing mistake, and not new ones. An admin's save, publish or restore with a higher price: 400 invalid_request, reason invalid_document, the message names each field, nothing saved. A higher price that is already live in the zone (or in the standard the zone uses) may stay as it is, so its other prices can still be changed; only a new or changed price above the highest is refused; a fixed route counts as live only as the same route (id, from, to, places, car type, price), and as often as it is live. Every price of the document is in the document's own currency, also one that is already live: else the same 400 invalid_document. The server's own rewrites (a car type archived in every zone) never stop on it. The cleaning fee has its own maximum, cleaningFeeMax.",
+      "maxMinor": {
+        "SEK": {
+          "categories": {
+            "base": 100000,
+            "perKm": 10000,
+            "perMin": 5000,
+            "stopWaitPerMin": 5000,
+            "extraStopFee": 50000,
+            "childSeatFee": 50000,
+            "minimum": 200000,
+            "maximum": 5000000,
+            "waiting": {
+              "perMin": 5000,
+              "noShowFee": 100000
+            }
+          },
+          "fees": {
+            "airportPickup": 100000,
+            "airportDropoff": 100000,
+            "reservationFee": 100000
+          },
+          "fixedRoute": 2000000
+        },
+        "EUR": {
+          "categories": {
+            "base": 9500,
+            "perKm": 950,
+            "perMin": 475,
+            "stopWaitPerMin": 475,
+            "extraStopFee": 4750,
+            "childSeatFee": 4750,
+            "minimum": 19000,
+            "maximum": 475000,
+            "waiting": {
+              "perMin": 475,
+              "noShowFee": 9500
+            }
+          },
+          "fees": {
+            "airportPickup": 9500,
+            "airportDropoff": 9500,
+            "reservationFee": 9500
+          },
+          "fixedRoute": 190000
+        },
+        "TND": {
+          "categories": {
+            "base": 300000,
+            "perKm": 30000,
+            "perMin": 15000,
+            "stopWaitPerMin": 15000,
+            "extraStopFee": 150000,
+            "childSeatFee": 150000,
+            "minimum": 600000,
+            "maximum": 15000000,
+            "waiting": {
+              "perMin": 15000,
+              "noShowFee": 300000
+            }
+          },
+          "fees": {
+            "airportPickup": 300000,
+            "airportDropoff": 300000,
+            "reservationFee": 300000
+          },
+          "fixedRoute": 6000000
+        }
+      }
+    },
+    "tipAndRaiseMax": {
+      "note": "v0.18.356 (job TEN OF TEN, owner 2027-01-01, point 5: the server is the only judge): the limits of the tip buttons and the raise-offer steps, in the country rules and in the rider app document, as the admin's Tips & limits page has them: at most maxAmounts amounts in a list, each above 0 and at most the highest of its currency (minor units), no two active ones the same. An admin's save, publish or restore outside them: 400 invalid_request, reason invalid_document, the message names the field, nothing saved. An amount that is already live in the zone (or in the standard the zone uses), and a live list that is not changed, may stay; only what is new or changed is refused. The server's own rewrites (publishing country rules into the app documents, back to the standard) never stop on it. What a rider pays is unchanged: a button that is live is charged as it is.",
+      "maxAmounts": 8,
+      "maxMinor": {
+        "tips": {
+          "SEK": 100000,
+          "EUR": 9500,
+          "TND": 300000
+        },
+        "raiseSteps": {
+          "SEK": 50000,
+          "EUR": 4750,
+          "TND": 150000
+        }
       }
     },
     "fixedRoutePlaces": "v0.18.343 (money check of 2026-12-29; additive; X-Api-Version stays 0.5): a fixed route is the server's own choice: it applies when the ride's pickup lies inside the route's fromPlace and its drop-off inside its toPlace (each a point lat, lng with radiusMeters 50 to 5000; distance on the earth's surface). The rider no longer chooses it: an id the app sends (fixedRouteId) is ignored for the price. A route without both places is never applied. The admin names the places on a map (a design job; the owner sees the picture first)."
@@ -8125,6 +8212,29 @@
       },
       "stops": "Free wait at each stop (owner re-check 2026-11-01): DriverAppConfig.waiting.stopFreeWaitMin (default 0 = no free minutes, as v0.7.1). stop_waiting charges, per stop, only the seconds after the first stopFreeWaitMin minutes of that stop (Σ max(0, (leftAt − arrivedAt) − stopFreeWaitMin × 60) / 60 × stopWaitPerMin). v0.18.108 (job C9b, contract.json#stopWaits.charge): per stop, (leftAt − arrivedAt) becomes (min(until, away.since while away) − arrivedAt) − pausedSeconds (time away from the stop is never charged; until = leftAt, else now / complete); the free minutes are taken off after that, as before.",
       "stopsBefore0_18_108": "Free wait at each stop (owner re-check 2026-11-01): DriverAppConfig.waiting.stopFreeWaitMin (default 0 = no free minutes, as v0.7.1). stop_waiting charges, per stop, only the seconds after the first stopFreeWaitMin minutes of that stop (Σ max(0, (leftAt − arrivedAt) − stopFreeWaitMin × 60) / 60 × stopWaitPerMin).",
+      "limits": {
+        "note": "v0.18.356 (job TEN OF TEN, owner 2027-01-01, point 5): the ranges of the extra waiting rules (far pickup, booked, airport, event) in the driver app document, as the admin's Waiting at pickup page has them: the lowest and the highest value, both allowed; money in whole units of the zone's own currency, the same number in every currency. A new or changed price in another currency is refused the same way. noShowAfterMin may not be before freeWaitMin, except for rideTypes.scheduled, whose free wait is the reservation policy's (the later of the two counts). Only a rule that is on is checked. An admin's save, publish or restore outside them: 400 invalid_request, reason invalid_document, the message names the field, nothing saved. A value that is already live in a rule that is on may stay; only a new or changed one is refused. A ride uses the live rule as it is.",
+        "freeWaitMin": [
+          0,
+          60
+        ],
+        "perMin": [
+          0,
+          1000
+        ],
+        "noShowAfterMin": [
+          1,
+          60
+        ],
+        "noShowFee": [
+          0,
+          1000
+        ],
+        "farPickupKm": [
+          0.5,
+          50
+        ]
+      },
       "defaults": {
         "note": "Used when the driver document lacks the field: the admin panel's own defaults (Dispatch › Waiting at pickup). Money defaults per currency; another currency: the category's fee.",
         "farPickup": {
@@ -9505,7 +9615,7 @@
       "release": "POST /driver/reservations/{tripId}/release { reasonCode } (a scheduled cancel reason code) → 204: the ride goes back to the list (transition cancel driver accepted → requested, scheduled), the driver's reminders are taken back; it counts in his cancel rate; with less than driverLateCancelHours to pickup it is a late cancel. After dispatchAt it goes straight back to dispatch.",
       "start": "POST /driver/reservations/{tripId}/start → TripProjection (head_to_pickup, accepted → driver_to_pickup), from scheduledAt − onlineBeforeMin of the ride type; earlier → 409 conflict, reason reservation_too_early. v0.18.286 (W1-14; only added): the generic step POST /trips/{tripId}/head-to-pickup of a booked ride kept for later (kind scheduled, status accepted, reservation.held true) follows this same rule: before scheduledAt − onlineBeforeMin it answers 409 conflict, reason reservation_too_early, with the driver's projection; from then on it is this start. A live ride and a booked ride not kept for later: unchanged.",
       "towardPickup": "v0.18.289 (W1-12; DriverAppConfig.reservations.towardPickup and towardPickupBeforeMin, defaults on and 60, 15 to 240; the server now reads them too): close to the pickup of a booked ride he holds, a driver gets only rides that lead toward that pickup. A dispatch round (Exclusive and Radar) leaves out a driver who holds a booked ride (kind scheduled, status accepted) when towardPickup is on, now is later than scheduledAt − towardPickupBeforeMin of his next booked ride, and the offered ride's drop-off does not lead toward that booked pickup. The formula, the same in the driver app and on the server: from = the driver's last position, target = the booked pickup, drop = the offered ride's drop-off; k = cos(from.lat in radians); t = ((target.lng − from.lng) × k, target.lat − from.lat); o = ((drop.lng − from.lng) × k, drop.lat − from.lat); it leads toward the pickup when (t · o) / (|t| × |o|) ≥ 0.45, and also when |t| or |o| is 0. It comes on top of dispatchRuntime heldBookingClash and like it needs no query of its own. Not for an offer an admin sends to one driver by hand, and an accept of an offer the driver already has is not refused for it. The driver app answers an Exclusive offer it does not show for this rule or the smart gap with the existing POST /offers/{offerId}/decline at once, once per offer; a Radar offer is only not shown.",
-      "reminders": "Q5: after accept the driver gets push kind reservation_reminder at scheduledAt − each rideTypes.<type>.reminderMin (default 120 minutes only, owner M6-a; a time already passed is skipped) and kind reservation_go_online at scheduledAt − onlineBeforeMin (default 60, the zone may set 30). Still offline offlineBackupAfterMin minutes after that: the driver loses the ride (it goes back to the list, or to dispatch after dispatchAt), push kind reservation_lost. v0.18.70 (B1.23): after a server outage the offline check waits noFixMinutes (zone) after the end of the outage, never past the ride's dispatchAt (driverHome.setOffline.outageGrace); a driver still offline then loses the ride (reservation_lost) as before. v0.18.355 (job TEN OF TEN, owner 2027-01-01): the same holds when he goes offline later, before he starts the ride: still offline offlineBackupAfterMin minutes after going offline, he loses the ride; a driver whose account is not active loses it at once. Same number, same push kind reservation_lost.",
+      "reminders": "Q5: after accept the driver gets push kind reservation_reminder at scheduledAt − each rideTypes.<type>.reminderMin (default 120 minutes only, owner M6-a; a time already passed is skipped) and kind reservation_go_online at scheduledAt − onlineBeforeMin (default 60, the zone may set 30). Still offline offlineBackupAfterMin minutes after that: the driver loses the ride (it goes back to the list, or to dispatch after dispatchAt), push kind reservation_lost. v0.18.70 (B1.23): after a server outage the offline check waits noFixMinutes (zone) after the end of the outage, never past the ride's dispatchAt (driverHome.setOffline.outageGrace); a driver still offline then loses the ride (reservation_lost) as before. v0.18.357 (job TEN OF TEN, owner 2027-01-01): the same holds when he goes offline later, before he starts the ride: still offline offlineBackupAfterMin minutes after going offline, he loses the ride; a driver whose account is not active loses it at once. Same number, same push kind reservation_lost.",
       "rideType": "airport when the pickup or drop-off is in an airport zone; longTrip when the route is longer than longTripKm; comfortPremium for the comfort and premium categories; else normal (event: not detected by the server yet, acts as normal).",
       "keep": "POST /driver/reservations/{tripId}/keep { keep: boolean } → TripProjection: the driver's answer to the rider's change (owner BL-Q6). No open question → 409 invalid_transition.",
       "homeArea": "PUT /driver/home-area { lat, lng, label? } (label at most 120 chars) or DELETE → the Driver profile with homeArea { lat, lng, label? } (owner BL-Q4: set in the driver app; admins see it on GET /admin/drivers/{driverId}).",
@@ -13498,7 +13608,7 @@
       "note": "Owner answers 2026-12-17 (via the orchestrator): Q-A Tunisia maximum 600 TND; Q-B1 for payouts the second approval sits on the two DECISIONS (approving the weekly payout run: ONE approval when the run total is over the maximum; creating a payout by hand over the maximum), mark as paid needs none; Q-B2 YES, all: rider wallet credit, payout adjustments, changing a trip's driver pay, driver bonus on a trip, a no-show reversal (taking back a share), card debt write-off (there is no write-off route: a debt is only lowered by a trip refund, which counts with its whole amount).",
       "actions": {
         "walletCredit": "POST /admin/riders/{riderId}/wallet-credit (approval action money.wallet_credit): the credited amount; the credits to one rider in the last 24 hours add up (done + waiting + this); zone = the rider's place (last trip, else home zone).",
-        "payoutByHand": "POST /admin/payouts (money.payout_create): the payout(s) it would create, each currency against its own maximum, one approval; the payouts of one driver in the last 24 hours add up; zone = the driver's zone. The amounts asked are kept and computed again at approval: different = the approval is rejected with payout_changed, never a different amount.",
+        "payoutByHand": "POST /admin/payouts (money.payout_create): the payout(s) it would create, each currency against its own maximum, one approval; the payouts of one driver in the last 24 hours add up; zone = the driver's zone. The amounts asked are kept and computed again at approval: different = the approval is rejected with payout_changed, never a different amount. v0.18.352 (job TEN OF TEN, owner 2027-01-01): when the driver's money changes twice in the instant a payout is made, the answer is 503 unavailable, reason server_busy, and nothing is made.",
         "payoutRun": "POST /admin/payouts/runs/approve (money.payout_run): the run's total per currency, one approval for the run when any currency is over its maximum; the queue row shows the count and the total per currency; no window (one run is one decision); no zone (several zones): only admins of every zone can approve. A run that changed before approval is rejected with run_changed.",
         "payoutAdjustment": "POST /admin/drivers/{driverId}/payout-adjustments (money.payout_adjustment): the absolute amount (adding or taking money); the adjustments to one driver in the last 24 hours add up; zone = the driver's zone.",
         "driverPay": "POST /admin/trips/{tripId}/driver-pay (money.driver_pay) and the driver pay of POST /admin/trips/{tripId}/adjust (trip.adjust): the absolute change (both ways); all pay changes of one trip add up; zone = the trip's zone.",
@@ -13510,7 +13620,7 @@
       "approve": "The approval is the request; the approver's transaction runs it once, checking the target again (a second admin's later approval reads the target's current version; a run at once or a self-approval keeps the version the admin saw, so a second click is still refused).",
       "notCounted": "Not counted: mark a payout as paid, the driver's \"paid Movera\" (money in), a rider fee marked paid (money in), creating a bonus campaign, a fee waiver of trip.adjust.",
       "releaseNote": "Deploy list: between the server deploy and the admin merge, amounts over the limit on these actions (and refunds) are refused with \"reload the panel\"; nothing is shown as done.",
-      "queueRun": "GET /admin/approvals: a weekly payout run's row carries run { count, total [Money] } (the count of payouts and the total per currency, never added); amount stays the currency most over its maximum."
+      "queueRun": "GET /admin/approvals: a weekly payout run's row carries run { count, total [Money] } (the count of payouts and the total per currency, never added); amount stays the currency most over its maximum. v0.18.352 (job TEN OF TEN, owner 2027-01-01): a payout by hand that makes more than one payout (one per currency) carries run too: every amount its approval makes; one payout: no run, amount says it."
     }
   },
   "driverOneStreamFallback": {
