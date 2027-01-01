@@ -559,6 +559,7 @@ export async function acceptReservation(trx: Trx, driverId: string, tripId: stri
 
 /** The driver leaves the ride (release, offline, admin unassign, rider change): back to the list, or to dispatch after dispatchAt. */
 async function backToList(trx: Trx, trip: TripRow, input: { command: "cancel" | "release" | "unassign" | "reschedule"; actor: "driver" | "system" | "admin" | "rider"; now: Date; set?: Record<string, unknown> }): Promise<TripRow> {
+  trip = await closeChangeAsk(trx, trip);
   const back = await applyCommand(trx, trip, {
     command: input.command,
     actor: input.actor,
@@ -577,8 +578,15 @@ async function backToList(trx: Trx, trip: TripRow, input: { command: "cancel" | 
   // W1-14: a ride that was his current trip (not kept for later) leaves him free, as in trips/ride/cancel.ts backToDispatch.
   if (stateOf(trip)?.held !== true) await releaseDriver(trx, trip.driver_id, input.now);
   const fresh = await trx.selectFrom("trips").selectAll().where("trip_id", "=", trip.trip_id).executeTakeFirstOrThrow();
-  if (state && Date.parse(state.dispatchAt) <= input.now.getTime()) return startSearchNow(trx, fresh, input.now);
-  return fresh;
+  return searchOrWait(trx, fresh, input.now);
+}
+
+/** A booked ride without its driver: searched now when its search time has come, and with every timer it still needs. */
+async function searchOrWait(trx: Trx, trip: TripRow, now: Date): Promise<TripRow> {
+  const state = stateOf(trip);
+  const next = state && Date.parse(state.dispatchAt) <= now.getTime() ? await startSearchNow(trx, trip, now) : trip;
+  await planRiderTimers(trx, trip.trip_id, now);
+  return next;
 }
 
 /** POST /driver/reservations/{tripId}/release: the driver gives the ride back (contract.json#bookLater.driver.release). */
@@ -695,6 +703,8 @@ export async function rescheduleTrip(trx: Trx, riderId: string, tripId: string, 
     changed = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
     // v0.18.51 §73: a held ride rescheduled is a list change (the driver's row shows "Keep it at the new time?").
     await appendTripEvent(trx, { tripId, kind: "trip_projection", version: changed.version, occurredAt: now, projection: tripProjection(changed, "admin", { forEvent: true, sequence: Number(changed.sequence) + 1 }), reservations: true });
+    // The rider's timers of the new time stand from now on, whatever the driver does with the question.
+    await planRiderTimers(trx, tripId, now);
     await scheduleTimer(trx, { kind: TIMER.changeAsk, refId: tripId, dueAt: until, payload: { driverId: trip.driver_id } });
     await push(trx, changed, { audience: "driver", id: trip.driver_id }, "reservation_change_ask", now);
     if (keptAgain) {
@@ -712,7 +722,6 @@ export async function rescheduleTrip(trx: Trx, riderId: string, tripId: string, 
 /** The driver's No (or no answer): back to the list, planned again for the new time. */
 async function changeRefused(trx: Trx, trip: TripRow, now: Date): Promise<TripRow> {
   const driverId = trip.driver_id;
-  await saveState(trx, trip.trip_id, { ...stateOf(trip)!, changeAsk: null });
   const back = await backToList(trx, await lockTrip(trx, trip.trip_id), { command: "release", actor: "system", now });
   if (driverId) await push(trx, back, { audience: "driver", id: driverId }, "reservation_changed", now);
   return back.status === "requested" ? planBookedRide(trx, back, now) : back;
@@ -728,7 +737,7 @@ export async function keepReservation(trx: Trx, driverId: string, tripId: string
   if (!keep) return changeRefused(trx, trip, now);
   await saveState(trx, tripId, { ...state, changeAsk: null });
   const kept = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
-  await planTimersOnly(trx, kept, now);
+  await planRiderTimers(trx, tripId, now);
   await afterHeldAccept(trx, kept, now);
   await tellDriverFound(trx, kept, now);
   return trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
@@ -737,16 +746,37 @@ export async function keepReservation(trx: Trx, driverId: string, tripId: string
 /** v0.18.39 §63 (P17): when a booked ride with no driver is ended. */
 const stopAt = (scheduledAt: Date, s: ReservationSettings) => new Date(scheduledAt.getTime() + s.noDriverStopAfterMin * 60_000);
 
-/** The rider's timers of a held ride at its (new) time. */
-async function planTimersOnly(trx: Trx, trip: TripRow, now: Date): Promise<void> {
+/**
+ * The rider's timers a booked ride must have now, from its present state alone, so no way a ride changes hands can leave
+ * it without its warning, its search and its end (contract.json#bookLater.plan, .noDriver, P17). Called again it gives the
+ * same timers. A time that has passed is due now and its handler decides; a mark that is already set is not set again.
+ */
+async function planRiderTimers(trx: Trx, tripId: string, now: Date): Promise<void> {
+  const trip = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+  const state = stateOf(trip);
+  if (!state || !trip.scheduled_at || !(NO_DRIVER.has(trip.status) || trip.status === "accepted")) return;
   const s = await settingsFor(trx, trip.zone_id);
-  const plan = planOf(now, trip.scheduled_at!, s);
-  await scheduleTimer(trx, { kind: TIMER.noDriver, refId: trip.trip_id, dueAt: plan.noDriverAt });
-  await scheduleTimer(trx, { kind: TIMER.overdue, refId: trip.trip_id, dueAt: trip.scheduled_at! });
-  await scheduleTimer(trx, { kind: TIMER.noDriverStop, refId: trip.trip_id, dueAt: stopAt(trip.scheduled_at!, s) });
-  if (plan.riderReminderAt) await scheduleTimer(trx, { kind: TIMER.riderReminder, refId: trip.trip_id, dueAt: plan.riderReminderAt });
+  const plan = planOf(now, trip.scheduled_at, s);
+  const end = stopAt(trip.scheduled_at, s);
+  await scheduleTimer(trx, { kind: TIMER.noDriverStop, refId: tripId, dueAt: end });
+  // Past its end the ride is only ended: no warning a moment before "no driver found".
+  if (end.getTime() <= now.getTime()) return;
+  if (!state.noDriver) await scheduleTimer(trx, { kind: TIMER.noDriver, refId: tripId, dueAt: plan.noDriverAt });
+  if (!state.overdue && !state.notStarted) await scheduleTimer(trx, { kind: TIMER.overdue, refId: tripId, dueAt: trip.scheduled_at });
+  if (plan.riderReminderAt) await scheduleTimer(trx, { kind: TIMER.riderReminder, refId: tripId, dueAt: plan.riderReminderAt });
   // As at booking: given back before then, the ride is still searched on time; a rider who is blocked then, see blockedRider.ts.
-  if (plan.mode === "list") await scheduleTimer(trx, { kind: TIMER.dispatch, refId: trip.trip_id, dueAt: plan.dispatchAt });
+  const searchAt = Date.parse(state.dispatchAt);
+  if (state.mode === "list" && (trip.status === "requested" || trip.status === "accepted")) await scheduleTimer(trx, { kind: TIMER.dispatch, refId: tripId, dueAt: new Date(Math.max(searchAt, now.getTime())) });
+}
+
+/** BL-Q6: the ride leaves its driver, so "Keep it at the new time?" is over. */
+export async function closeChangeAsk(trx: Trx, trip: TripRow): Promise<TripRow> {
+  const state = trip.kind === "scheduled" ? stateOf(trip) : null;
+  if (!state?.changeAsk) return trip;
+  const closed = { ...state, changeAsk: null };
+  await cancelTimer(trx, TIMER.changeAsk, trip.trip_id);
+  await saveState(trx, trip.trip_id, closed);
+  return { ...trip, reservation: closed };
 }
 
 /* ---------------------------------------------------------------- admin */
@@ -912,9 +942,7 @@ export async function afterBackToRequested(trx: Trx, trip: TripRow, now: Date): 
   if (trip.kind !== "scheduled" || trip.status !== "requested") return trip;
   await clearDriverTimers(trx, trip.trip_id);
   await forgetDriverState(trx, trip.trip_id);
-  const state = stateOf(trip);
-  if (state && Date.parse(state.dispatchAt) <= now.getTime()) return startSearchNow(trx, trip, now);
-  return trip;
+  return searchOrWait(trx, trip, now);
 }
 
 /** An admin-assigned offer of a booked ride taken before its dispatchAt: held for later, not the driver's current trip. */
