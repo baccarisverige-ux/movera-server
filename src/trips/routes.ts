@@ -10,7 +10,6 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { authenticate, type Principal } from "../auth/guard.js";
 import type { Db } from "../db/db.js";
-import { tripEventsAfter } from "../db/tripLog.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { hasStoredAnswer, readIdempotencyKey, runIdempotent } from "../http/idempotency.js";
@@ -30,7 +29,7 @@ import { EstimateRouter, type Router } from "../maps/routing.js";
 import { assertAdminTripScope, listMessages, sendMessage } from "./messages.js";
 import { callTripPeer } from "./call.js";
 import { disabledTelephony, type TelephonyProvider } from "../telephony/provider.js";
-import { eventEnvelope } from "../realtime/events.js";
+import { readTripEvents } from "../realtime/tripReads.js";
 import { TERMINAL, type TripStatus } from "../rules/transitions.js";
 import type { NotificationHub } from "../realtime/hub.js";
 import { wantsEventStream } from "../realtime/sse.js";
@@ -280,9 +279,8 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
       await streamTrip(request, reply, { db: deps.db, hub: deps.hub, ...(deps.clock ? { clock: deps.clock } : {}) }, tripId, who, after, query.live === "true");
       return reply;
     }
-    const rows = await tripEventsAfter(deps.db, tripId, after, query.limit + 1);
-    const serverTime = now();
-    const items = rows.slice(0, query.limit).map((row) => eventEnvelope(row, viewer, serverTime, { hideMessage }));
+    const rows = await readTripEvents(deps.db, { trip_id: tripId }, who, after, query.limit + 1, { now: now(), hideMessage });
+    const items = rows.slice(0, query.limit).map((row) => row.event);
     const last = items[items.length - 1];
     return { items, nextCursor: rows.length > query.limit && last ? String(last["sequence"]) : null };
   });
