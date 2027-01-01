@@ -38,10 +38,13 @@ const handlers = new Map<string, ApprovalHandler>();
 
 /** Actions that cover several zones (filed with no zone): only an admin of every zone sees and decides them. */
 const everyZoneActions = new Set<string>();
+/** Money of one driver or rider: filed without a zone it belongs to the all-zones admins, until the driver has his zone. */
+const personActions = new Set<string>();
 
-export function registerApprovalHandler(action: string, handler: ApprovalHandler, options: { everyZone?: boolean } = {}): void {
+export function registerApprovalHandler(action: string, handler: ApprovalHandler, options: { everyZone?: boolean; ofPerson?: boolean } = {}): void {
   handlers.set(action, handler);
   if (options.everyZone === true) everyZoneActions.add(action);
+  if (options.ofPerson === true) personActions.add(action);
 }
 
 /** What a change reports for its audit line: the app documents a pricing publish rewrote, a restored version. */
@@ -174,6 +177,9 @@ export async function decideApproval(trx: Trx, who: Principal, approvalId: strin
     if (row === undefined) throw new ApiError("not_found", "No such approval.", { reason: "approval_not_found" });
     // First, so nothing about it is told; who asked hears the own-request answer below.
     if (everyZoneActions.has(row.action) && !who.zones.includes("*") && row.requested_by !== who.subjectId) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
+    const noZone = personActions.has(row.action) && row.zone_id === null;
+    const driverZone = noZone && row.target_type === "driver" ? (await trx.selectFrom("drivers").select("zone_ids").where("driver_id", "=", row.target_id).executeTakeFirst())?.zone_ids[0] : undefined;
+    if (noZone && row.requested_by !== who.subjectId && !(driverZone ? adminCoversZone(who, driverZone) : who.zones.includes("*"))) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
     const current = view(row, now);
     if (current.status !== "pending_approval") throw new ApiError("conflict", `This approval is already ${current.status}.`, { reason: `approval_${current.status}` });
     if (row.requested_by === who.subjectId) throw new ApiError("forbidden", "A second admin must decide your own request.", { reason: "own_request" });
@@ -186,7 +192,11 @@ export async function decideApproval(trx: Trx, who: Principal, approvalId: strin
     if (decision === "approve") {
       const handler = handlers.get(row.action);
       if (handler === undefined) throw new Error(`No approval handler for ${row.action}`);
-      approvedResult = await handler(trx, row.payload as Record<string, unknown>, who.subjectId, row.requested_by, now);
+      const payload = row.payload as Record<string, unknown>;
+      // A driver who (still) has no zone: only an all-zones admin came this far, and the change runs with that reach, also
+      // when an admin of one country asked for it earlier. Any other request runs with the asker's zones.
+      const reach = noZone && row.target_type === "driver" && !driverZone ? { ...payload, _requester: { ...(payload["_requester"] as object | undefined), zones: who.zones } } : payload;
+      approvedResult = await handler(trx, reach, who.subjectId, row.requested_by, now);
     }
     // v0.18.226 Part B: a handler that finds the request no longer true (a payout run / payout that changed) rejects it
     // with the reason as the note (nothing was written); both the approver and the requester see it.
@@ -219,6 +229,15 @@ export async function listApprovals(
   if (!who.zones.includes("*")) query = query.where((eb) => eb.or([eb("zone_id", "is", null), eb("zone_id", "in", who.zones.length ? who.zones : ["-"])]));
   // An action of several zones: the admins of every zone, and who asked for it.
   if (!who.zones.includes("*") && everyZoneActions.size > 0) query = query.where((eb) => eb.or([eb("action", "not in", [...everyZoneActions]), eb("requested_by", "=", who.subjectId)]));
+  // Money of a driver or rider filed without a zone: the admins of the zone the driver has now, and who asked for it.
+  if (!who.zones.includes("*") && personActions.size > 0) {
+    query = query.where((eb) => eb.or([
+      eb("action", "not in", [...personActions]),
+      eb("zone_id", "is not", null),
+      eb("requested_by", "=", who.subjectId),
+      sql<boolean>`(target_type = 'driver' AND EXISTS (SELECT 1 FROM drivers d WHERE d.driver_id = approvals.target_id AND d.zone_ids[1] = ANY(${sql.val(who.zones)}::text[])))`,
+    ]));
+  }
   if (input.targetType) query = query.where("target_type", "=", input.targetType as Selectable<ApprovalsTable>["target_type"]);
   if (statuses.length > 0) {
     const wantExpired = statuses.includes("expired");

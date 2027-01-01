@@ -94,12 +94,17 @@ async function owingDriver(ex: Executor, driverId: string, currency: string) {
   return owingView(ex, { ...d, currency, owed: String(owed) } as OwingRow, new Map());
 }
 
-/** 404 driver_not_found / 403 zone_out_of_scope for a driver whose first zone is outside the admin's zones. */
+/** 403 zone_out_of_scope unless the admin covers the driver's first zone; a driver without a zone belongs to the all-zones admins. */
+export function assertCoversDriver(who: Principal, zone: string | null | undefined): void {
+  if (zone ? !adminCoversZone(who, zone) : !who.zones.includes("*")) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
+}
+
+/** 404 driver_not_found / 403 zone_out_of_scope for a driver outside the admin's zones (assertCoversDriver). */
 export async function driverInScope(ex: Executor, who: Principal, driverId: string): Promise<void> {
   const driver = await ex.selectFrom("drivers").select("zone_ids").where("driver_id", "=", driverId).executeTakeFirst();
   if (!driver) throw notFound("No such driver.", "driver_not_found");
   const zone = driver.zone_ids[0];
-  if (zone && !adminCoversZone(who, zone)) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
+  assertCoversDriver(who, zone);
 }
 
 /**
@@ -115,7 +120,7 @@ export async function driverPaidMovera(trx: Trx, who: Principal, driverId: strin
   const driver = await trx.selectFrom("drivers").select(["driver_id", "zone_ids"]).where("driver_id", "=", driverId).forUpdate().executeTakeFirst();
   if (!driver) throw notFound("No such driver.", "driver_not_found");
   const zone = driver.zone_ids[0] ?? null;
-  if (zone && !adminCoversZone(who, zone)) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
+  assertCoversDriver(who, zone);
   const currency = body.expectedOwed.currency;
   const owedBefore = (await owedByDriver(trx, [driverId], currency)).get(driverId) ?? 0;
   if (owedBefore !== body.expectedOwed.amountMinor) {
