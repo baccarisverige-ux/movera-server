@@ -748,17 +748,23 @@ const stopAt = (scheduledAt: Date, s: ReservationSettings) => new Date(scheduled
 
 /**
  * P17 (contract.json#bookLater: 15 min after pickup, no driver) is a state, not a moment: a booked ride without a driver
- * at or after this time is over, also when its driver left it later than that. No new search is started for it.
+ * at or after this time is over, also when its driver left it later than that. No new search is started for it. It needs the
+ * pickup time and the zone's number only, never the stored plan.
  */
-export async function bookedEndPassed(ex: Executor, trip: Pick<TripRow, "kind" | "scheduled_at" | "zone_id" | "reservation">, now: Date): Promise<boolean> {
-  if (trip.kind !== "scheduled" || !trip.scheduled_at || !stateOf(trip)) return false; // no plan kept: no end of its own
+export async function bookedEndPassed(ex: Executor, trip: Pick<TripRow, "kind" | "scheduled_at" | "zone_id">, now: Date): Promise<boolean> {
+  if (trip.kind !== "scheduled" || !trip.scheduled_at) return false;
   return stopAt(trip.scheduled_at, await settingsFor(ex, trip.zone_id)).getTime() <= now.getTime();
+}
+
+/** What a booked ride whose stored plan is missing would keep: the apps always get a whole reservation (ReservationInfo). */
+async function planAgain(ex: Executor, trip: TripRow): Promise<ReservationState> {
+  const plan = planOf(trip.created_at, trip.scheduled_at!, await settingsFor(ex, trip.zone_id));
+  return { mode: plan.mode, dispatchAt: plan.dispatchAt.toISOString(), freeChangeUntil: plan.freeChangeUntil.toISOString(), noDriver: false, popupAt: null, openAllAt: null, popup: false, openAll: false, picked: null, notified: [] };
 }
 
 /** P17: the booked ride ends with no driver found: no fee, the rider told, the admin alerted. The trip row is locked. */
 export async function endBookedNoDriver(trx: Trx, trip: TripRow, now: Date): Promise<void> {
-  const state = stateOf(trip);
-  if (!state) return;
+  const state = { ...(await planAgain(trx, trip)), ...stateOf(trip) };
   await clearTimers(trx, trip.trip_id);
   const ended = await stopBookedNoDriver(trx, trip, now, () => saveState(trx, trip.trip_id, { ...state, overdue: true, noDriver: true, noDriverFound: true }));
   await push(trx, ended, { audience: "rider", id: ended.rider_id }, "reservation_no_driver_found", now);
@@ -773,13 +779,13 @@ export async function endBookedNoDriver(trx: Trx, trip: TripRow, now: Date): Pro
 export async function planRiderTimers(trx: Trx, tripId: string, now: Date): Promise<void> {
   const trip = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
   const state = stateOf(trip);
-  if (!state || !trip.scheduled_at || !(NO_DRIVER.has(trip.status) || trip.status === "accepted")) return;
+  if (trip.kind !== "scheduled" || !trip.scheduled_at || !(NO_DRIVER.has(trip.status) || trip.status === "accepted")) return;
   const s = await settingsFor(trx, trip.zone_id);
   const plan = planOf(now, trip.scheduled_at, s);
   const end = stopAt(trip.scheduled_at, s);
   await scheduleTimer(trx, { kind: TIMER.noDriverStop, refId: tripId, dueAt: end });
   // Past its end the ride is only ended: no warning a moment before "no driver found".
-  if (end.getTime() <= now.getTime()) return;
+  if (!state || end.getTime() <= now.getTime()) return;
   if (!state.noDriver) await scheduleTimer(trx, { kind: TIMER.noDriver, refId: tripId, dueAt: plan.noDriverAt });
   if (!state.overdue && !state.notStarted) await scheduleTimer(trx, { kind: TIMER.overdue, refId: tripId, dueAt: trip.scheduled_at });
   if (plan.riderReminderAt) await scheduleTimer(trx, { kind: TIMER.riderReminder, refId: tripId, dueAt: plan.riderReminderAt });
@@ -842,6 +848,11 @@ export async function reservationTimer(trx: Trx, timer: Timer): Promise<void> {
   // S5: FOR NO KEY UPDATE, as lockTrip (db/tripLog.ts); a future trip DELETE must take FOR UPDATE itself.
   const trip = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).forNoKeyUpdate().executeTakeFirst();
   if (!trip || trip.kind !== "scheduled" || !trip.scheduled_at) return;
+  if (timer.kind === TIMER.noDriverStop) {
+    // v0.18.39 §63 (P17): still no driver at pickup + noDriverStopAfterMin: the ride ends, no fee, rider told, admin alert.
+    if (NO_DRIVER.has(trip.status)) await endBookedNoDriver(trx, trip, now);
+    return;
+  }
   const state = stateOf(trip);
   if (!state) return;
   const payload = (timer.payload ?? {}) as { driverId?: string; level?: string };
@@ -915,12 +926,6 @@ export async function reservationTimer(trx: Trx, timer: Timer): Promise<void> {
       await startSearchNow(trx, marked, now);
       return;
     }
-    case TIMER.noDriverStop: {
-      // v0.18.39 §63 (P17): still no driver at pickup + noDriverStopAfterMin: the ride ends, no fee, rider told, admin alert.
-      if (!NO_DRIVER.has(trip.status)) return;
-      await endBookedNoDriver(trx, trip, now);
-      return;
-    }
     case TIMER.offlineCheck: {
       if (trip.driver_id !== payload.driverId || trip.status !== "accepted") return;
       const driver = await trx.selectFrom("drivers").select("online_status").where("driver_id", "=", trip.driver_id!).executeTakeFirst();
@@ -945,7 +950,7 @@ export async function reservationTimer(trx: Trx, timer: Timer): Promise<void> {
 }
 
 /** Kept for the search restart: a booked ride whose search ends searches again (Q3), until its own end (P17). */
-export const searchesAgain = async (ex: Executor, trip: Pick<TripRow, "kind" | "scheduled_at" | "zone_id" | "reservation">, now: Date): Promise<boolean> =>
+export const searchesAgain = async (ex: Executor, trip: Pick<TripRow, "kind" | "scheduled_at" | "zone_id">, now: Date): Promise<boolean> =>
   trip.kind === "scheduled" && trip.scheduled_at !== null && !(await bookedEndPassed(ex, trip, now));
 
 /** BL-Q7: after its pickup time a booked ride goes out as Exclusive offers only. */
