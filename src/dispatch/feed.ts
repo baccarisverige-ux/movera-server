@@ -34,7 +34,7 @@ export async function dispatchEventOf(ex: Executor, row: DispatchEventRow, serve
     kind: row.kind,
     tripId: row.trip_id,
     ...(row.group_id ? { groupId: row.group_id } : {}),
-    ...(offer && trip ? { offer: { ...offerView(offer, trip), driverId: offer.driver_id } } : {}),
+    ...(offer && trip ? { offer: { ...offerView(offer, trip, "admin"), driverId: offer.driver_id } } : {}),
     ...(trip ? { projection: tripProjection(trip, "admin") } : {}),
     occurredAt: row.occurred_at.toISOString(),
     serverTime: serverTime.toISOString(),

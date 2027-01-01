@@ -1,4 +1,4 @@
-import { afterBackToRequested, afterStartedTakeBack, lateStartedBooked } from "../../reservations/service.js";
+import { afterBackToRequested, afterStartedTakeBack, bookedEndPassed, closeChangeAsk, lateStartedBooked, planRiderTimers } from "../../reservations/service.js";
 import { BOOKED_LATE_REASON } from "../../reservations/takeBack.js";
 import { commissionOf } from "../../rules/commission.js";
 import { askUnexpectedEnd } from "../../safety/rideCheckServer.js";
@@ -18,6 +18,7 @@ import { rulesOf, waitingOf, bookedNoShowFee, raisedMinor } from "./settings.js"
 import { noticeTexts } from "../../notifications/noticeTexts.js";
 import { notify } from "../../notifications/service.js";
 import { contract } from "../../contract/contract.js";
+import { scheduleTimer } from "../../jobs/timers.js";
 import { releaseDriver, credit, chargeRiderFee, feeSplit, feeColumns, FREE_END_COLUMNS, spendWallet, priceWithDebt, settleDebt, cashPart } from "./money.js";
 import { newPin } from "./steps.js";
 import { creditTrip, earlyEndPrice, keptChange, withDiscount, type FrozenMoney } from "./finish.js";
@@ -202,6 +203,7 @@ export async function driverCancel(trx: Trx, driverId: string, tripId: string, b
  */
 export async function backToDispatch(trx: Trx, trip: TripRow, input: { command: "cancel" | "reassign" | "release"; actor: "driver" | "admin" | "system"; now: Date; exclude?: string }): Promise<TripRow> {
   const now = input.now;
+  trip = await closeChangeAsk(trx, trip);
   const quote = trip.quote_id ? await trx.selectFrom("quotes").select("driver_earnings_minor").where("quote_id", "=", trip.quote_id).executeTakeFirst() : undefined;
   const booked = Number(trip.booked_fare_minor);
   // The rider's raises are whole the driver's (contract.json#dispatch.raisePrice), also the next one's: left out of the share.
@@ -251,10 +253,40 @@ export async function backToDispatch(trx: Trx, trip: TripRow, input: { command: 
   });
   await stopSearch(trx, back, now);
   await releaseDriver(trx, trip.driver_id, now);
-  if (back.status === "searching") await startSearch(trx, back, now);
+  // P17: a booked ride that loses its driver after its end time is not searched again; its own timer ends it now.
+  if (back.status === "searching" && !(await bookedEndPassed(trx, back, now))) await startSearch(trx, back, now);
+  if (back.status === "searching" && back.kind === "scheduled") await planRiderTimers(trx, back.trip_id, now);
   // v0.18.17 (contract.json#bookLater.driver.release): a booked ride back on the list; after its dispatch time, searched now.
   if (back.status === "requested") return afterBackToRequested(trx, back, now);
   return back;
+}
+
+const queuedTrips = (trx: Trx, driverIds: string[]) =>
+  trx.selectFrom("trips").selectAll().where("driver_id", "in", driverIds).where("status", "=", "accepted").where("next_after_trip_id", "is not", null).orderBy("accepted_at").orderBy("trip_id").forNoKeyUpdate();
+
+/** Before a block locks a driver's row: his queued trips first, in the lock order of every ride command (trip, driver). */
+export async function lockQueuedTrips(trx: Trx, driverIds: string[]): Promise<void> {
+  if (driverIds.length > 0) await queuedTrips(trx, driverIds).execute();
+}
+
+/**
+ * Every next trip queued behind this driver's current one goes back to dispatch without him (rule l12,
+ * contract.json#lifecycle0_18_50.l12): his car is lost, or he may not drive. Called at the moment of the block, and once
+ * more when his current trip ends (money.ts releaseDriver). His current trip is not touched. Asked again after each one:
+ * sending one back also releases him, and that can send the next one back, so a row read earlier may already be gone.
+ */
+export async function sendQueuedBack(trx: Trx, driverId: string, now: Date): Promise<void> {
+  for (;;) {
+    const next = await queuedTrips(trx, [driverId]).limit(1).executeTakeFirst();
+    if (!next) return;
+    await backToDispatch(trx, next, { command: "release", actor: "system", now, exclude: driverId });
+  }
+}
+
+/** His car or fleet was blocked while he drives: that trip runs to its end, the queued ones and the open offers go. */
+export async function stopNextTrips(trx: Trx, driverId: string, now: Date): Promise<void> {
+  await sendQueuedBack(trx, driverId, now);
+  await scheduleTimer(trx, { kind: "withdraw_driver_offers", refId: driverId, dueAt: now, payload: {} });
 }
 
 /**

@@ -39,7 +39,7 @@ export async function translateMessage(ex: Executor, translator: Translator | un
   if (b.auto === true && !settings.autoTranslate) throw new ApiError("forbidden", "Automatic translation is switched off.", { reason: "auto_translate_off" });
   const own = await languageOf(ex, who, trip.zone_id);
   if (b.to !== own) throw badRequest("Messages are translated to your own app language only.", "translate_target_not_allowed");
-  const message = await messageOfTrip(ex, tripId, b.messageId);
+  const message = await messageOfTrip(ex, who, tripId, b.messageId);
   const answer = (text: string): TranslatedMessage => ({ messageId: message.messageId, to: own, text });
   // chat.autoTranslate.sameLanguage (v0.18.71): already in the reader's language. Only a chip or an automatic message is known to
   // be (its lang is exact); typed text's lang is the sender's app language, a hint only (sourceLanguage): a person may
