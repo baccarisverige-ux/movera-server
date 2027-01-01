@@ -209,14 +209,15 @@ export async function payoutRunGated(trx: Trx, who: Principal, body: RunBody & G
   const over = await mostOver(trx, preview.total);
   return gated(trx, who, { action: PAYOUT_RUN_ACTION, targetType: "payout", targetId: `${rest.country}:${new Date(rest.periodEnd).toISOString()}`, zoneId: null, permission: "finance.edit", amountMinor: over.amountMinor, currency: over.currency, window: { kind: "none" }, payload: { ...rest, count: preview.approved, total: preview.total } }, { aware, secondFactor }, now);
 }
-registerApprovalHandler(PAYOUT_RUN_ACTION, async (trx, payload, _by, requestedBy, now) => {
+registerApprovalHandler(PAYOUT_RUN_ACTION, async (trx, payload, approvedBy, requestedBy, now) => {
   const { _requester, gateMinor, gateCurrency, count, total, ...body } = payload as Record<string, unknown>;
   void _requester; void gateMinor; void gateCurrency; void count; void total;
   try {
     return await approvePayoutRun(trx, requester(payload, requestedBy), body as unknown as RunBody, now);
   } catch (error) {
-    // BQ-V38: the run as it is now must be the run that was asked (checked before anything is written).
-    if (error instanceof ApiError && error.options.reason === "run_changed") return reject("run_changed", "The run changed since it was asked. Ask again.");
+    // BQ-V38: the run as it is now must be the run that was asked (checked before anything is written). Approved at once: the
+    // admin gets the refusal itself, 409 run_changed with the new numbers; only a request that waited is rejected.
+    if (laterApproval(approvedBy, requestedBy) && error instanceof ApiError && error.options.reason === "run_changed") return reject("run_changed", "The run changed since it was asked. Ask again.");
     throw error;
   }
 }, { everyZone: true });
