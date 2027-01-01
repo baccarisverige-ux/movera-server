@@ -114,6 +114,13 @@ async function book(at: string): Promise<string> {
 async function reschedule(tripId: string, at: string) {
   await ok(rider.post(`/trips/${tripId}/reschedule`, { quoteId: await quote(at), expectedVersion: (await row(tripId)).version }));
 }
+/** When a button and a timer stop each other the button may get 503 server_busy, with nothing done: sent once more, as it asks. */
+async function onceMore(send: () => Promise<{ status: number; body: Json }>) {
+  const first = await send();
+  if (first.status !== 503) return first;
+  expect(first.body).toMatchObject({ reason: "server_busy", retryable: true });
+  return send();
+}
 const take = (d: Driver, tripId: string) => ok(d.post(`/driver/reservations/${tripId}/accept`, {}));
 const answer = (d: Driver, tripId: string, yes: boolean) => ok(d.post(`/driver/reservations/${tripId}/keep`, { keep: yes }));
 const release = (d: Driver, tripId: string) => ok(d.post(`/driver/reservations/${tripId}/release`, { reasonCode: "scheduled_other" }));
@@ -309,7 +316,7 @@ describe("the question is answered with No, or not answered", () => {
     for (let i = 0; i < 4; i++) {
       const { tripId } = await asked(240, 300);
       sim.clock.now = new Date(Date.parse((await state(tripId)).changeAsk.until) + 1000);
-      const [no] = await Promise.all([a.post(`/driver/reservations/${tripId}/keep`, { keep: false }), sim.tick()]);
+      const [no] = await Promise.all([onceMore(() => a.post(`/driver/reservations/${tripId}/keep`, { keep: false })), sim.tick()]);
       expect([200, 404], JSON.stringify(no.body)).toContain(no.status);
       await tick();
       expect(await row(tripId)).toMatchObject({ status: "requested", driver_id: null });
