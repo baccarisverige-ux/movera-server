@@ -4,7 +4,7 @@ import { liveDocument } from "../config/service.js";
 import { archivedTypes } from "../pricing/archivedTypes.js";
 import type { Executor, Trx } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
-import { positionCounts } from "../drivers/fixAge.js";
+import { offerCounts, offerPlace } from "../drivers/fixAge.js";
 
 import { dispatchKm } from "../dispatch/engine.js";
 import { startSearch, stopSearch } from "../dispatch/runtime.js";
@@ -140,17 +140,20 @@ export type FreeDriverRow = { lat: number; lng: number; measured_at: Date; categ
  * no assigned trip); with `categoryId` only those approved for it (the quote's read), without it all categories in one read.
  */
 export async function freeDriverRows(ex: Executor, zoneId: string, now: Date, categoryId?: string): Promise<FreeDriverRow[]> {
+  // Owner 26 Dec ("Newest rough place, as today"; Fable round 10, O1): the good place while it counts, else the newest
+  // rough place heard in the last 300 s (fixAge.ts offerPlace), the same place the offers use.
+  const from = offerPlace(now);
   let query = ex
     .selectFrom("drivers")
     .innerJoin("driver_locations", "driver_locations.driver_id", "drivers.driver_id")
     .leftJoin("vehicles", "vehicles.vehicle_id", "drivers.vehicle_id")
-    .select(["driver_locations.lat", "driver_locations.lng", "driver_locations.measured_at", "drivers.category_ids as categories", "vehicles.category_ids as car", "vehicles.status as car_status"])
+    .select([from.lat.as("lat"), from.lng.as("lng"), from.measuredAt.as("measured_at"), "drivers.category_ids as categories", "vehicles.category_ids as car", "vehicles.status as car_status"])
     .where("drivers.account_status", "=", "active")
     .where("drivers.online_status", "=", "online");
   if (categoryId !== undefined) query = query.where(sql<boolean>`${categoryId} = ANY(drivers.category_ids)`);
   return (await query
     .where(sql<boolean>`${zoneId} = ANY(drivers.zone_ids)`)
-    .where(positionCounts(now))
+    .where(offerCounts(now))
     .where(({ not, exists, selectFrom }) => not(exists(selectFrom("trips").select(sql`1`.as("one")).whereRef("trips.driver_id", "=", "drivers.driver_id").where("trips.status", "in", [...DRIVER_ASSIGNED]).where(NOT_HELD))))
     .execute()) as unknown as FreeDriverRow[];
 }

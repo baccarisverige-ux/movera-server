@@ -92,6 +92,19 @@ export interface DriverLocationsTable {
   silent_after: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** v0.18.220: when the one "still online" push of this silence is due. */
   silent_push_due: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** LOC-9 (contract.json#sendAge, migration 0261): the newest position heard, wide or not, on the server's clock (received - ageAtSendMs); NULL = no age sent. Never the age of the place. */
+  heard_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** LOC-9: the newest position heard is wide: accuracy over WIDE_METERS (100 m), or 0 (unknown) from an app that sends its age. */
+  wide: Generated<boolean>;
+  /** LOC-5: when the last good place (lat, lng, measured_at, ...) was the car's, on the server's clock; NULL = none yet or a row from before 0261. */
+  good_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** LOC-5: the last good place's own width (accuracy is the newest heard one's). */
+  good_accuracy: ColumnType<number | null, number | null | undefined, number | null>;
+  /** Owner 26 Dec (migration 0261): the newest position heard, wide or not: its place, its measured time (the phone's date) and its zone. Read to make offers (fixAge.ts offerPlace) and to price a ride that ends early with only rough places since boarding (trips/ride/settings.ts roughSinceBoarding). */
+  heard_lat: ColumnType<number | null, number | null | undefined, number | null>;
+  heard_lng: ColumnType<number | null, number | null | undefined, number | null>;
+  heard_measured_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  heard_zone_id: ColumnType<string | null, string | null | undefined, string | null>;
   /** v0.18.220: when that push was sent (before received_at = an earlier silence). */
   silent_push_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }

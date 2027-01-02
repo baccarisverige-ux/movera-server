@@ -1,3 +1,4 @@
+import { hasGoodPlace, isWide, placeReceivedAt } from "../../drivers/sendAge.js";
 import { extrasOf } from "../../rules/priceExtras.js";
 import { commissionOf } from "../../rules/commission.js";
 import { contract } from "../../contract/contract.js";
@@ -349,18 +350,57 @@ export async function fareWithWaiting(ex: Executor, trip: TripRow, chargedSecond
 
 /** Km of the trip's stored trace since `since`; null when fewer than two good positions are kept. */
 export async function traceKm(ex: Executor, tripId: string, since: Date): Promise<number | null> {
-  const fixes = await ex.selectFrom("trip_locations").select(["lat", "lng", "accuracy", "measured_at", "speed_mps"]).where("trip_id", "=", tripId).where("measured_at", ">=", since).where("accuracy", "<=", PAID_KM_RULES.maxAccuracyM).orderBy("measured_at").execute();
+  const fixes = await ex.selectFrom("trip_locations").select(["lat", "lng", "accuracy", "measured_at", "speed_mps"]).where("trip_id", "=", tripId).where("measured_at", ">=", since).where("accuracy", "<=", PAID_KM_RULES.maxAccuracyM).where("no_width", "is not", true).orderBy("measured_at").execute();
   // Owner decision 2026-11-10: the trace is filtered and smoothed before the km are summed (paidKm.ts); gaps take the cached road
   // distance (road snapping, table trip_gap_roads via gapRoads.ts), else the straight line.
   return fixes.length >= 2 ? paidKm(fixes, PAID_KM_RULES, await gapRoadsOf(ex, tripId)) : null;
 }
 
+/** The stored position as the end of a ride reads it. */
+const END_PLACE_COLUMNS = ["lat", "lng", "received_at", "accuracy", "wide", "good_at", "heard_at", "heard_lat", "heard_lng"] as const;
+type EndPlaceRow = { lat: number; lng: number; received_at: Date; accuracy: number; wide: boolean; good_at: Date | null; heard_at: Date | null; heard_lat: number | null; heard_lng: number | null };
+
+/**
+ * Owner 2026-12-27 / 28 (contract.json#sendAge.widePlace, v0.18.370): the newest rough place, when the phone gave ONLY rough
+ * ones since the rider came on board; null when one good place came since then (the good place wins), or none at all.
+ * `at` is when it was heard on the server's clock: by its age at sending (`aged`), else when the server received it, as
+ * before. A row from before step 0261 has no heard place: its lat / lng are the newest position.
+ */
+function roughSinceBoarding(row: EndPlaceRow, trip: TripRow): { lat: number; lng: number; at: Date; aged: boolean } | null {
+  const since = trip.boarded_at;
+  if (!since || !(row.wide || isWide(row)) || (row.good_at !== null && row.good_at >= since)) return null;
+  const at = row.heard_at ?? row.received_at;
+  return at >= since ? { lat: row.heard_lat ?? row.lat, lng: row.heard_lng ?? row.lng, at, aged: row.heard_at !== null } : null;
+}
+
+/** The trip's counts-as-arrived limit: the airport one when the drop-off lies in a zone of kind airport. */
+async function arrivedLimitOf(ex: Executor, trip: TripRow): Promise<number> {
+  const limits = await earlyEndOf(ex, trip);
+  const inAirport = (await zoneAt(ex, trip.dropoff as Place, { kind: "airport" })) !== null;
+  return inAirport ? limits.airportArrivedWithinMeters : limits.arrivedWithinMeters;
+}
+
+/** How far a place is from the drop-off, and whether it is old: see endedBeforeDropoff. */
+function placeAge(place: { lat: number; lng: number; at: Date }, trip: TripRow, arrivedLimitMeters: number, now: Date): { old: boolean; ageSeconds: number; distanceMeters: number } {
+  const distanceMeters = Math.round(haversineKm(place, trip.dropoff as Place) * 1000);
+  const ageSeconds = Math.max(0, Math.round((now.getTime() - place.at.getTime()) / 1000));
+  const reachableMeters = arrivedLimitMeters + (ageSeconds / 60) * OLD_POSITION_KM_PER_MINUTE * 1000;
+  return { old: ageSeconds > STALE_AFTER_SECONDS && distanceMeters <= reachableMeters, ageSeconds, distanceMeters };
+}
+
 /** Km driven on board: the driver's trace since boarding, else the straight line from the pickup × 1.25. */
-async function kmOnBoard(ex: Executor, trip: TripRow, since: Date): Promise<number> {
+async function kmOnBoard(ex: Executor, trip: TripRow, since: Date, now: Date): Promise<number> {
   const traced = await traceKm(ex, trip.trip_id, since);
   if (traced !== null) return traced;
-  const last = trip.driver_id ? await ex.selectFrom("driver_locations").select(["lat", "lng"]).where("driver_id", "=", trip.driver_id).executeTakeFirst() : undefined;
-  return last ? haversineKm(trip.pickup as Place, last) * 1.25 : 0;
+  if (!trip.driver_id) return 0;
+  const last = await ex.selectFrom("driver_locations").select(END_PLACE_COLUMNS).where("driver_id", "=", trip.driver_id).executeTakeFirst();
+  if (!last) return 0;
+  // Owner 2026-12-27 (contract.json#sendAge.widePlace): only rough places since boarding = the newest rough one, as before
+  // LOC-5; one that carries its age never when it is old by the rule of the drop-off (placeAge).
+  const rough = roughSinceBoarding(last, trip);
+  if (rough && !(rough.aged && placeAge(rough, trip, await arrivedLimitOf(ex, trip), now).old)) return haversineKm(trip.pickup as Place, rough) * 1.25;
+  // LOC-5: the last GOOD place, never a wide one; only wide ones ever heard = no position.
+  return hasGoodPlace(last) ? haversineKm(trip.pickup as Place, last) * 1.25 : 0;
 }
 
 /** What was driven (owner decisions 8, 19): the rider ends early, or the driver ends the trip on board. */
@@ -372,7 +412,7 @@ export async function drivenFare(ex: Executor, trip: TripRow, now: Date): Promis
 export async function driven(ex: Executor, trip: TripRow, now: Date): Promise<{ fare: Fare; km: number; minutes: number }> {
   const doc = await pricingOf(ex, trip);
   const since = trip.boarded_at ?? now;
-  const km = Math.round((await kmOnBoard(ex, trip, since)) * 1000) / 1000;
+  const km = Math.round((await kmOnBoard(ex, trip, since, now)) * 1000) / 1000;
   const minutes = Math.round(Math.max(0, now.getTime() - since.getTime()) / 600) / 100;
   const owed = outstandingLine(trip);
   // Deep fix 2026-11-02 (g7-g9 H1): the cap is the booked fare moved by every accepted route change.
@@ -423,21 +463,24 @@ export async function endedBeforeDropoff(
   trip: TripRow,
   now: Date,
 ): Promise<{ early: boolean; arrivedLimitMeters: number; distanceToDropoffMeters?: number; positionOld?: { ageSeconds: number; distanceMeters: number } }> {
-  const limits = await earlyEndOf(ex, trip);
-  const inAirport = (await zoneAt(ex, trip.dropoff as Place, { kind: "airport" })) !== null;
-  const arrivedLimitMeters = inAirport ? limits.airportArrivedWithinMeters : limits.arrivedWithinMeters;
+  const arrivedLimitMeters = await arrivedLimitOf(ex, trip);
   if (!trip.driver_id) return { early: false, arrivedLimitMeters };
-  const fix = await ex.selectFrom("driver_locations").select(["lat", "lng", "received_at"]).where("driver_id", "=", trip.driver_id).executeTakeFirst();
+  const fix = await ex.selectFrom("driver_locations").select(END_PLACE_COLUMNS).where("driver_id", "=", trip.driver_id).executeTakeFirst();
   if (!fix) return { early: false, arrivedLimitMeters };
-  const distanceToDropoffMeters = Math.round(haversineKm(fix, trip.dropoff as Place) * 1000);
+  // LOC-5 (BOSS-READING 1; contract.json#sendAge): the newest position heard is wide (over WIDE_METERS, or accuracy 0 =
+  // unknown from an app that sends its age): no position; in doubt, not early and the booked price stays. Owner 2026-12-27:
+  // but with ONLY rough places since boarding the newest rough one counts, as before LOC-5 (roughSinceBoarding).
+  const rough = roughSinceBoarding(fix, trip);
+  if ((fix.wide || isWide(fix)) && !rough) return { early: false, arrivedLimitMeters };
   // K's money fault (early-end proof b5879661; K 22:31): a position older than STALE_AFTER_SECONDS (age from the server's
   // received_at, never the phone's clock) counts as no position (not early, the booked price stays) ONLY when the car
   // could have reached the drop-off since then: distance <= the arrived limit + age x OLD_POSITION_KM_PER_MINUTE. A far
   // one no car could have left behind in that time still counts. Age and distance are kept for the admin.
-  const ageSeconds = Math.max(0, Math.round((now.getTime() - fix.received_at.getTime()) / 1000));
-  const reachableMeters = arrivedLimitMeters + (ageSeconds / 60) * OLD_POSITION_KM_PER_MINUTE * 1000;
-  if (ageSeconds > STALE_AFTER_SECONDS && distanceToDropoffMeters <= reachableMeters) return { early: false, arrivedLimitMeters, positionOld: { ageSeconds, distanceMeters: distanceToDropoffMeters } };
-  return { early: distanceToDropoffMeters > arrivedLimitMeters, arrivedLimitMeters, distanceToDropoffMeters };
+  // LOC-5: the PLACE's own age (good_at): received - ageAtSendMs when the app sent its age; a place sent again by an older
+  // app keeps its first time; else received_at as before.
+  const { old, ageSeconds, distanceMeters } = placeAge(rough ?? { lat: fix.lat, lng: fix.lng, at: placeReceivedAt(fix) }, trip, arrivedLimitMeters, now);
+  if (old) return { early: false, arrivedLimitMeters, positionOld: { ageSeconds, distanceMeters } };
+  return { early: distanceMeters > arrivedLimitMeters, arrivedLimitMeters, distanceToDropoffMeters: distanceMeters };
 }
 
 /** An admin sets the fare by hand: the driver's part keeps its share of the fare. */
