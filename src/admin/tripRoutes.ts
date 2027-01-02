@@ -4,7 +4,7 @@ import { needStripe, serverStripeStatus, type StripeApi } from "../payments/stri
 import { cardAdminRoutes, cardPaymentOf } from "./cardAdmin.js";
 import { checkCardRefundNotSent, failedCardRefunds, givenBackCheck, letRiderChoose } from "../payments/cardRefundOutcome.js";
 import { cardServer } from "../payments/rideCard.js";
-import { listFeePayments, refundFeePayment, startFeePayment, StripeRefundBody } from "../riders/feeStripe.js";
+import { feeRefundChoice, listFeePayments, refundFeePayment, startFeePayment, StripeRefundBody } from "../riders/feeStripe.js";
 import { adminReceipt, resendReceipt } from "../trips/finish.js";
 import { ModerationBody } from "../riders/moderation.js";
 import { WalletCreditBody } from "../riders/walletCredit.js";
@@ -341,9 +341,11 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
     // v0.18.226 adminApproval: over the maximum the fee refund waits for a second admin (sent later through the outbox).
     const result = await withSecondFactorFailures(deps.db, who.subjectId, request.ip, now(), () =>
       runIdempotent(deps.db, idem(request, who), async (trx) => {
-        const held = await feeRefundGate(trx, who, riderId, tripId, body, now());
+        // v0.18.362 (stripeFees.refund): the payment that was named; chosen once, for the limit and the refund.
+        const choice = await feeRefundChoice(trx, riderId, tripId, body.paymentIntentId);
+        const held = await feeRefundGate(trx, who, riderId, tripId, body, choice, now());
         if (held) return held;
-        return { status: 200, body: await refundFeePayment(trx, deps.stripe, who, riderId, tripId, body, now()) };
+        return { status: 200, body: await refundFeePayment(trx, deps.stripe, who, riderId, tripId, body, choice, now()) };
       }),
     );
     return reply.status(result.status).send(result.body);

@@ -431,11 +431,11 @@ describe("money review of 05bb3ac (NO-GO fixes)", () => {
     expect(byId[pi2]!["paidTwice"]).toBeUndefined();
     expect(await walletSum()).toBe(0);
     const h = await finance();
-    expect((await call(app, "POST", `/admin/riders/${sara.id}/fees/${tripId}/stripe-refund`, h, { reason: "Paid twice" })).json()).toMatchObject({ paymentIntentId: pi1, status: "refund_pending" });
+    expect((await call(app, "POST", `/admin/riders/${sara.id}/fees/${tripId}/stripe-refund`, h, { reason: "Paid twice", paymentIntentId: pi1 })).json()).toMatchObject({ paymentIntentId: pi1, status: "refund_pending" });
     await hook("charge.refunded", { id: "ch_r", object: "charge", payment_intent: pi1, amount_refunded: 6500, currency: "sek" });
     expect(await feeStatus(tripId)).toBe("paid");
     // (8) a repeated admin refund takes the other payment, never the same one twice.
-    expect((await call(app, "POST", `/admin/riders/${sara.id}/fees/${tripId}/stripe-refund`, h, { reason: "Wrong fee" })).json()).toMatchObject({ paymentIntentId: pi2 });
+    expect((await call(app, "POST", `/admin/riders/${sara.id}/fees/${tripId}/stripe-refund`, h, { reason: "Wrong fee", paymentIntentId: pi2 })).json()).toMatchObject({ paymentIntentId: pi2 });
     expect((await call(app, "POST", `/admin/riders/${sara.id}/fees/${tripId}/stripe-refund`, h, { reason: "again" })).json()).toMatchObject({ reason: "no_stripe_payment" });
     expect(refunds).toEqual([pi1, pi2]);
   });
@@ -557,8 +557,8 @@ describe("money review of 05bb3ac (NO-GO fixes)", () => {
     await hook("payment_intent.succeeded", succeeded(pi1));
     expect(await walletSum()).toBe(0);
     const h = await finance();
-    await call(app, "POST", `/admin/riders/${sara.id}/fees/${tripId}/stripe-refund`, h, { reason: "Paid twice" });
-    await call(app, "POST", `/admin/riders/${sara.id}/fees/${tripId}/stripe-refund`, h, { reason: "Wrong" });
+    await call(app, "POST", `/admin/riders/${sara.id}/fees/${tripId}/stripe-refund`, h, { reason: "Paid twice", paymentIntentId: pi1 });
+    await call(app, "POST", `/admin/riders/${sara.id}/fees/${tripId}/stripe-refund`, h, { reason: "Wrong", paymentIntentId: pi2 });
     const again = await call(app, "POST", `/admin/riders/${sara.id}/fees/${tripId}/stripe-refund`, h, { reason: "again" });
     expect(again.statusCode).toBe(409);
     expect(again.json()).toMatchObject({ reason: "no_stripe_payment" });
