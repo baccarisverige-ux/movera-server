@@ -1,6 +1,8 @@
 import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.js";
+import { forgetLiveDocuments } from "../../src/config/service.js";
+import { PLACEHOLDER_CARD_ID } from "../../src/promotions/cards.js";
 import { cardFake } from "../payments/cardFake.js";
 import { drive, fakeOsrm, newKey, PLACES, Sim, type Driver, type Json, type Res, type Rider } from "./harness.js";
 
@@ -87,6 +89,15 @@ const refused = (r: Res) => {
   expect(requestId).toBeTruthy();
   expect([r.status, body]).toEqual([409, { code: "conflict", message: "You already have a ride going.", reason: "active_trip_exists", retryable: false }]);
 };
+/** n requests wait for a row somebody else has. */
+async function waitingForLock(n: number) {
+  for (let i = 0; i < 400; i += 1) {
+    const r = await sql<{ n: string }>`select count(*) as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`.execute(sim.db);
+    if (Number(r.rows[0]!.n) >= n) return;
+    await new Promise((ok) => setTimeout(ok, 10));
+  }
+  throw new Error(`not ${n} waiting for a row`);
+}
 /** THE RULE: GET active names the booked ride if and only if a ride now is refused; a refusal writes nothing. */
 async function check(booked: string, going: boolean, status: string) {
   expect((await row(booked)).status).toBe(status);
@@ -317,6 +328,33 @@ describe("a card: nothing is held for a ride that is refused", () => {
     expect(ok.status, JSON.stringify(ok.body)).toBe(201);
     expect(fake.calls.filter((c) => c.op === "hold")).toHaveLength(1);
   });
+  it("the booked ride ends between the card step and the booking: the card company is asked inside the booking, and the rider's row is free meanwhile", async () => {
+    const pm = `pm_card__${rider.id}`;
+    const { id } = await bookLater(180);
+    await online(false);
+    await searchStart(id);
+    const quote = await quoteId();
+    let free: string | undefined;
+    fake.state.probe = async (op) => {
+      if (op !== "hold") return;
+      free = await sql`SELECT 1 FROM riders WHERE rider_id = ${rider.id} FOR NO KEY UPDATE NOWAIT`.execute(sim.db).then(() => "free", (e: Error) => e.message);
+    };
+    fake.calls.length = 0;
+    try {
+      let answer: Promise<Res> | undefined;
+      await sim.db.transaction().execute(async (trx) => {
+        await sql`SELECT 1 FROM quotes WHERE quote_id = ${quote} FOR UPDATE`.execute(trx); // the card step is over, the booking waits here
+        answer = rider.post("/trips", trip(quote, { paymentMethod: "card", paymentMethodId: pm }));
+        await waitingForLock(1);
+        await sim.db.updateTable("trips").set({ status: "cancelled_by_rider", ended_at: sim.clock.now }).where("trip_id", "=", id).execute();
+      });
+      expect((await answer!).status).toBe(201);
+      expect(fake.calls.filter((c) => c.op === "hold")).toHaveLength(1);
+      expect(free).toBe("free");
+    } finally {
+      fake.state.probe = null;
+    }
+  });
 });
 
 describe("at the same moment", () => {
@@ -331,21 +369,13 @@ describe("at the same moment", () => {
   });
   /** Both requests wait for the rider's row; the one sent first goes first. */
   const inOrder = async (first: () => Promise<number>, second: () => Promise<number>): Promise<[number, number]> => {
-    const waiting = async (n: number) => {
-      for (let i = 0; i < 400; i += 1) {
-        const r = await sql<{ n: string }>`select count(*) as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`.execute(sim.db);
-        if (Number(r.rows[0]!.n) >= n) return;
-        await new Promise((ok) => setTimeout(ok, 10));
-      }
-      throw new Error(`not ${n} waiting for the rider's row`);
-    };
     let both: [Promise<number>, Promise<number>] | undefined;
     await sim.db.transaction().execute(async (trx) => {
       await trx.selectFrom("riders").select("rider_id").where("rider_id", "=", rider.id).forUpdate().execute();
       const one = first();
-      await waiting(1);
+      await waitingForLock(1);
       both = [one, second()];
-      await waiting(2);
+      await waitingForLock(2);
     });
     return Promise.all(both!);
   };
@@ -386,5 +416,58 @@ describe("at the same moment", () => {
     } finally {
       await server2.close();
     }
+  });
+});
+
+describe("with a promotion on every price (Movera credit on)", () => {
+  let promotionId: string;
+  beforeAll(async () => {
+    const owner = await sim.admin("super");
+    const document = JSON.stringify({ promotions: { enabled: true }, moveraCredit: { enabled: true } });
+    await sql`INSERT INTO config_live (doc, zone_id, version, document, published_at, published_by) VALUES ('country_rules', 'standard-SE', 1, ${document}, now(), NULL)
+      ON CONFLICT (doc, zone_id) DO UPDATE SET document = config_live.document || ${document}::jsonb`.execute(sim.db);
+    forgetLiveDocuments();
+    await owner.get("/admin/promotions/cards");
+    const names = { sv: "Test", en: "Test", fr: "Test" };
+    const made = await owner.post("/admin/promotions", { country: "SE", currency: "SEK", timeZone: "Europe/Stockholm", names, texts: names, audience: "everyone", percentOff: 10, capMinor: 5000, ridesPerRider: 20, budgetMinor: 1_000_000, startsLocal: "2026-10-01T00:00", endsLocal: "2026-12-30T00:00", cardId: PLACEHOLDER_CARD_ID });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    promotionId = made.body["promotionId"] as string;
+    expect((await owner.post(`/admin/promotions/${promotionId}/start`, { expectedVersion: made.body["version"] })).status).toBe(200);
+  });
+  const discounted = async () => {
+    const q = await rider.quote({ categoryIds: ["economy"] });
+    expect(q.body["quotes"][0].appliedDiscount, JSON.stringify(q.body)).toBeTruthy();
+    return q.body["quotes"][0].quoteId as string;
+  };
+  const holds = () => sim.db.selectFrom("promotion_holds" as never).select(sql<string>`count(*)`.as("n")).executeTakeFirstOrThrow().then((r) => Number((r as { n: string }).n));
+
+  it("a refused ride now holds no discount and no credit: nothing is written", async () => {
+    const { id } = await bookLater(180);
+    await online(false);
+    await searchStart(id);
+    const quote = await discounted();
+    const [before, held] = [await everything(), await holds()];
+    refused(await rider.post("/trips", trip(quote)));
+    expect(await everything()).toEqual(before);
+    expect(await holds()).toBe(held);
+    // The same price books, with its discount, once the booked ride is over.
+    expect((await rider.command(id, "cancel", { reasonCode: "plans_changed" })).status).toBe(200);
+    expect((await rider.post("/trips", trip(quote))).status).toBe(201);
+    expect(await holds()).toBe(held + 1);
+  });
+
+  it("a ride that ends takes the promotion first and the rider's row after it: a ride now at that moment never stops it", async () => {
+    await online(false);
+    await bookLater(3 * 1440);
+    const quote = await discounted();
+    let answer: Promise<Res> | undefined;
+    await sim.db.transaction().execute(async (trx) => {
+      await sql`SELECT 1 FROM promotions WHERE promotion_id = ${promotionId} FOR UPDATE`.execute(trx);
+      answer = rider.post("/trips", trip(quote));
+      await waitingForLock(1);
+      await sql`SET LOCAL lock_timeout = '500ms'`.execute(trx);
+      await trx.selectFrom("riders").select("rider_id").where("rider_id", "=", rider.id).forUpdate().execute();
+    });
+    expect((await answer!).status).toBe(201);
   });
 });
