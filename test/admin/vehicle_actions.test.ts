@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { documentKeyFrom, sealFile } from "../../src/documents/files.js";
 import { newId } from "../../src/ids.js";
 import { bankApproved } from "../bank/bankReviewHelp.js";
@@ -43,12 +43,15 @@ const audits = async (action: string, targetId: string) => database.db.selectFro
 let away: { headers: Record<string, string> };
 
 beforeAll(async () => {
+  // A country's highest car age counts from this year: the year is the test's own, so the 2021 car never grows too old.
+  vi.useFakeTimers({ toFake: ["Date"], now: clock.now });
   database = await freshDatabase();
   app = await testWorld(database.db, database.url, clock);
 });
 afterAll(async () => {
   await app.close();
   await database.drop();
+  vi.useRealTimers();
 });
 
 for (const c of COUNTRIES) {

@@ -67,7 +67,11 @@ if (env.DATABASE_URL !== undefined) {
   // Rule 28 (Render 2026-11-05: 57P03 while the database restarted): wait up to ~2 min for it, then migrate.
   await waitForDatabase(pool, { log: (data, message) => console.warn(message, JSON.stringify(data)) });
   // B1.4: the migration connection drops the statement limit and uses DATABASE_MIGRATION_LOCK_TIMEOUT_MS instead.
-  if (env.MIGRATE_ON_START) await migrate(pool, undefined, { lockTimeoutMs: env.DATABASE_MIGRATION_LOCK_TIMEOUT_MS });
+  if (env.MIGRATE_ON_START) {
+    const applied = await migrate(pool, undefined, { lockTimeoutMs: env.DATABASE_MIGRATION_LOCK_TIMEOUT_MS });
+    // The same words as npm run migrate (db/migrateCli.ts): a release reads in the log that its step ran.
+    console.warn(applied.length > 0 ? `applied: ${applied.join(", ")}` : "nothing to apply");
+  }
   db = createDb(pool);
   // v0.18.172 (contract.json#preferredAreas.seed): the area rows in the image, right after migrate, same gate. A wrong
   // checksum or row count throws here and the server does not start.
