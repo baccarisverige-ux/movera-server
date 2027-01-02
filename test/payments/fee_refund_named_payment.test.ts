@@ -394,6 +394,21 @@ describe("T7: twice at once", () => {
     }
   }, 60_000);
 
+  for (const named of [true, false]) it(`${named ? "named" : "not named"}: what goes back of the payment changes while the press waits for its turn: refused, nothing sent`, async () => {
+    const { real } = await fee([{ id: "real", amount: 40000, over: 20000 }]);
+    let asked!: ReturnType<typeof press>;
+    // Another change of this rider holds the lock; the press has chosen (200.00) and waits for it.
+    await db().transaction().execute(async (trx) => {
+      await trx.selectFrom("riders").select("rider_id").where("rider_id", "=", rider.id).forUpdate().execute();
+      await trx.updateTable("stripe_payments").set({ overpaid_minor: 40000 }).where("payment_intent_id", "=", real!).execute();
+      asked = press(finance, named ? { paymentIntentId: real } : {});
+      await expect.poll(async () => (await sql<{ n: number }>`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`.execute(db())).rows[0]!.n, { timeout: 5000, interval: 20 }).toBeGreaterThan(0);
+    });
+    expect(answer(await asked)).toEqual([409, ...CHANGED]);
+    expect(sent).toEqual([]);
+    expect(await statusOf(real!)).toBe("succeeded");
+  });
+
   it("two admins name the two different payments: both go back, each once", async () => {
     const { real, twice: over } = await twice();
     const both = await Promise.all([press(finance, { paymentIntentId: over }), press(second, { paymentIntentId: real })]);
