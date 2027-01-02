@@ -86,6 +86,15 @@ export function pickupPayMinor(
 }
 
 /**
+ * The rate a ride in `currency` uses: none (no pickup pay) when an amount the driver's pay is made of is in another
+ * currency, in a settings document from before the server refused that. Never the same number in the ride's currency.
+ */
+export function rateIn(rate: PickupPayRate | undefined, currency: string): PickupPayRate | undefined {
+  const amounts = rate ? [rate.maxPerRide, ...rate.ranges.flatMap((range) => [range.perKm, range.perMin])] : [];
+  return amounts.every((amount) => !amount || amount.currency === currency) ? rate : undefined;
+}
+
+/**
  * The rider's fixed pickup fee, CONTRACT.md §3.2 "Rider side" and contract.json#pickupPay.riderFee:
  * `riderFee.reservation` for a reservation, `riderFee.live` for a live ride (Radar and Exclusive); null = off,
  * so no `pickup_fee` fare line. It never depends on the driver, the distance or the rate's `enabled` switch,
