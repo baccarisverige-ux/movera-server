@@ -157,6 +157,46 @@ describe("a ride under settings in another currency", () => {
     expect(inside.status, JSON.stringify(inside.body)).toBe(200);
   });
 
+  it("the limit of what a driver may owe, in another currency: the country's default counts, so a driver over it gets no pay-in-car offer", async () => {
+    await fresh();
+    const tnd = (amountMinor: number) => ({ amountMinor, currency: "TND" });
+    const driverId = String((await driver.get("/driver/profile")).body["driverId"]);
+    const limit = async (max: Json) => {
+      const document = JSON.stringify({ country: "TN", currency: "TND", driverOwesLimit: { enabled: true, max } });
+      await sim.db.insertInto("config_live").values({ doc: "country_rules", zone_id: "standard-TN", version: 1, document, published_at: sim.clock.now, published_by: null })
+        .onConflict((oc) => oc.columns(["doc", "zone_id"]).doUpdateSet({ document })).execute();
+    };
+    const owes = async (amountMinor: number) => {
+      await sim.db.deleteFrom("earnings_entries").where("entry_id", "=", "ern_owes_currency").execute();
+      await sim.db.insertInto("earnings_entries").values({ entry_id: "ern_owes_currency", driver_id: driverId, trip_id: null, kind: "adjustment", currency: "TND", amount_minor: -amountMinor, at: sim.clock.now }).execute();
+    };
+    const offered = async () => {
+      await fresh();
+      const { tripId } = await rider.book();
+      // From here the zone follows Tunisia's rules; the contract's default there is 150 DT.
+      await sim.db.updateTable("zones").set({ country: "TN" }).where("zone_id", "=", Z).execute();
+      await sim.tick();
+      const offer = await driver.offerFor(tripId);
+      await sim.db.updateTable("zones").set({ country: "SE" }).where("zone_id", "=", Z).execute();
+      return offer != null;
+    };
+    try {
+      const seen: Record<string, boolean> = {};
+      await limit(eur(10_000));
+      await owes(500_000);
+      seen["500 DT owed, limit in another currency"] = await offered();
+      await owes(149_999);
+      seen["below the default, limit in another currency"] = await offered();
+      await limit(tnd(100_000));
+      seen["over the country's own limit"] = await offered();
+      expect(seen).toEqual({ "500 DT owed, limit in another currency": false, "below the default, limit in another currency": true, "over the country's own limit": false });
+    } finally {
+      await sim.db.updateTable("zones").set({ country: "SE" }).where("zone_id", "=", Z).execute();
+      await sim.db.deleteFrom("earnings_entries").where("entry_id", "=", "ern_owes_currency").execute();
+      await sim.db.deleteFrom("config_live").where("zone_id", "=", "standard-TN").execute();
+    }
+  });
+
   it("a far pickup fee, tip buttons and raise steps in another currency cannot be set up any more", async () => {
     await fresh();
     const stored = async () => JSON.stringify(await sim.db.selectFrom("config_live").select("version").where("zone_id", "=", Z).orderBy("doc").execute());
