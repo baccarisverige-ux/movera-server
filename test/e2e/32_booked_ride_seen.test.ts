@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { fakeOsrm, PLACES, Sim, type Driver, type Json, type Rider } from "./harness.js";
+import { fakeOsrm, PLACES, Sim, type Driver, type Json, type Res, type Rider } from "./harness.js";
 
 /**
  * v0.18.32 fix job 2 "Rider sees booked ride" + P21 / B-n (contract.json#bookedRideSeen; owner fix-plan Q5,
@@ -42,10 +42,11 @@ async function book(at: string) {
   expect(res.status, JSON.stringify(res.body)).toBe(201);
   return res.body as Json;
 }
-async function started() {
+async function started(beforeStart?: () => Promise<void>) {
   const trip = await book(minutes(120));
   expect((await a.post(`/driver/reservations/${trip.tripId}/accept`, {})).status).toBe(200);
   await until(new Date(Date.parse(trip.scheduledAt) - 60 * 60_000).toISOString(), 1);
+  await beforeStart?.();
   const start = await a.post(`/driver/reservations/${trip.tripId}/start`, {});
   expect(start.status, JSON.stringify(start.body)).toBe(200);
   return trip;
@@ -68,10 +69,13 @@ describe("rider sees the booked ride (job 2)", () => {
   });
 
   it("owner Q1 'Live ride + banner': a live ride and a started booked ride → the live ride is returned; the booked one is listed for the banner", async () => {
-    const booked = await started();
-    const quote = (await rider.quote({ categoryIds: ["economy"] })).body.quotes[0];
-    const live = await rider.post("/trips", { quoteId: quote.quoteId, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: "cash" });
-    expect(live.status, JSON.stringify(live.body)).toBe(201);
+    // One ride at a time (v0.18.364): the ride now comes first, then the booked ride's driver starts.
+    let live!: Res;
+    const booked = await started(async () => {
+      const quote = (await rider.quote({ categoryIds: ["economy"] })).body.quotes[0];
+      live = await rider.post("/trips", { quoteId: quote.quoteId, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: "cash" });
+      expect(live.status, JSON.stringify(live.body)).toBe(201);
+    });
     const res = await active();
     expect(res.body).toMatchObject({ tripId: live.body.tripId, kind: "live" });
     const banner = await rider.get("/rider/trips?kind=scheduled&status=driver_to_pickup&status=arrived");
