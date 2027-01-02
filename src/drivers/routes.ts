@@ -29,6 +29,7 @@ import { countryLimitsFor, countryOfPhone } from "../config/countryLimits.js";
 import { publicProfileRoutes } from "./publicProfileRoutes.js";
 import { sellerRoutes } from "./sellerRoutes.js";
 import { phoneDataRoutes } from "../accounts/phoneDataRoutes.js";
+import { freeIfOnNoTrip, setCurrentTripRight } from "../reservations/currentTrip.js";
 import { snapDriverGaps } from "../trips/ride/gapRoads.js";
 import type { Router } from "../maps/routing.js";
 import { driverPayMovera } from "./payRequest.js";
@@ -70,7 +71,18 @@ export async function driverRoutes(app: FastifyInstance, deps: DriverDeps): Prom
   await sellerRoutes(app, { db: deps.db, jwtSecret: deps.jwtSecret, ...(deps.clock ? { clock: deps.clock } : {}) });
 
   // v0.18.4 (G3-D2): his own acceptance %, cancellation % and rating.
-  const profileOf = async (driverId: string) => ({ ...(await getDriverProfile(deps.db, driverId, now())), performance: await driverPerformance(deps.db, driverId, now()) });
+  const profileOf = async (driverId: string) => {
+    let profile = await getDriverProfile(deps.db, driverId, now());
+    // On a trip and no trip: an older version left him so. Set right before he reads it.
+    if (profile.onlineStatus === "on_trip" && !("activeTripId" in profile && profile.activeTripId)) {
+      await deps.db.transaction().execute(async (trx) => {
+        await setCurrentTripRight(trx, driverId);
+        await freeIfOnNoTrip(trx, driverId, now());
+      });
+      profile = await getDriverProfile(deps.db, driverId, now());
+    }
+    return { ...profile, performance: await driverPerformance(deps.db, driverId, now()) };
+  };
   // v0.18.0 (owner item 14): every type of the lists with its texts, so the app renders types it does not know.
   const settingsOf = async (country: string) => {
     const settings = driverReadSettings(await onboardingSettings(deps.db, country), now());

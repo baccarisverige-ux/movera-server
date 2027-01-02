@@ -19,6 +19,7 @@ import { HOUSEKEEPING_KINDS } from "./jobs/housekeeping.js";
 import { PAYOUT_CLOSE, PAYOUT_DRIVER } from "./jobs/payouts.js";
 import { PAY_REQUEST_SCAN } from "./drivers/payRequest.js";
 import { endEndlessSearches } from "./dispatch/runtime/endlessSearches.js";
+import { lookAtKeptRides } from "./reservations/startLook.js";
 import { freezePaidPayoutSummaries } from "./admin/payoutSummary.js";
 import { NO_FIX_OFFLINE, NO_FIX_SWEEP } from "./drivers/presence.js";
 import { TIMER_DUE_CHANNEL, TimerWorker, rearmParkedRecurringTimers, restartParkedOnce, wakeTimersOn } from "./jobs/timers.js";
@@ -140,6 +141,10 @@ if (db !== undefined) {
   void endEndlessSearches(db, new Date())
     .then((given) => (given > 0 ? app.log.info({ given }, "searches without an end got one") : undefined))
     .catch((err: unknown) => app.log.error({ err }, "giving old searches an end failed (each one's next round ends it, and the next start tries again)"));
+  // Booked rides kept for later: one look at each. In the background, safe on several copies.
+  void lookAtKeptRides(db, new Date())
+    .then((looked) => (looked > 0 ? app.log.info({ looked }, "booked rides kept for later looked at") : undefined))
+    .catch((err: unknown) => app.log.error({ err }, "the look at booked rides kept for later failed (the next start tries again)"));
   await ensureMaintenanceTimers(db);
   // v0.18.223 (contract.json#cardPayments): the card job, only while this server has Stripe card flows.
   await ensureCardSweepTimer(db);

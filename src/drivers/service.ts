@@ -4,6 +4,7 @@ import { adminBankHoldView, adminBankHoldViews } from "../payments/bankChange.js
 import { resolveCarNames } from "../carCatalogue/service.js";
 import { refuseOldApp, type AppClient } from "../config/appUpdate.js";
 import { NOT_HELD } from "../reservations/view.js";
+import { freeIfOnNoTrip, setCurrentTripRight } from "../reservations/currentTrip.js";
 import { drivingTimeOf, resetOnOnline } from "./drivingTime.js";
 import { ONBOARD, sameFixKey, scheduleRideCheckScan } from "../safety/rideCheckServer.js";
 import { TERMS_REASON, termsAccepted } from "../content/routes.js";
@@ -384,9 +385,12 @@ export async function setAvailability(trx: Trx, driverId: string, body: { expect
     const facts = await locationFacts(trx, driverId);
     if (facts) await storeFixes(trx, driverId, [body.location], undefined, now, facts);
   }
-  const row = await loadDriver(trx, driverId, true);
+  await setCurrentTripRight(trx, driverId);
+  let row = await loadDriver(trx, driverId, true);
   const refuse = async (message: string, reason: string) => new ApiError("invalid_transition", message, { reason, projection: await stale(row, trx)() });
   if (row.version !== body.expectedVersion) throw new ApiError("version_mismatch", "Your status changed since you last saw it.", { projection: await stale(row, trx)() });
+  // On a trip that is not there: free first, then what he asks.
+  if (row.online_status === "on_trip" && (await freeIfOnNoTrip(trx, driverId, now))) row = await loadDriver(trx, driverId, true);
   // v0.18.37 §61: on a trip, offline = after all his trips, online = undo (presence.ts).
   if (await availabilityOnTrip(trx, row, body.onlineStatus, now)) return driverView(trx, await loadDriver(trx, driverId), "driver", now);
   // On a trip the driver already counts as online; "online" must not turn on_trip into free.
