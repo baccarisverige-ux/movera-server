@@ -692,12 +692,12 @@ async function refundRoom(ex: Executor, trip: TripRow, amount: Money, now: Date)
   return { paid, left, inquiryOpen };
 }
 
-async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: Date, approved = false): Promise<Record<string, unknown>> {
+async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: Date, approvedLater: boolean): Promise<Record<string, unknown>> {
   await lockRiderOfTrip(trx, p.tripId); // v0.18.136 lock order: the rider before the trip (a credit part moves her balance)
   const trip = await lockTrip(trx, p.tripId);
   // Deep fix 2026-11-02 (g7-g9 M4): an approved refund reads the trip as it is at approval (a note or pay change since
   // the request moved the version); the money rules (refundRoom) are checked again on that row.
-  if (!approved) expectVersion(trip, p.expectedVersion, "admin");
+  if (!approvedLater) expectVersion(trip, p.expectedVersion, "admin");
   const { paid, left } = await refundRoom(trx, trip, p.amount, now);
   // Fable security C1 (contract.json#cardPayments.refundDestinationCard): the card part is settled FIRST, in this
   // transaction, and its row is written with destination card (no rider choice), so the same money can never also go to
@@ -773,7 +773,9 @@ async function noticeRefund(trx: Trx, trip: TripRow, amount: Money, now: Date) {
   await notify(trx, { audience: "rider", subjectId: trip.rider_id, kind: "refund", ...text, deepLink: `movera://trips/${trip.trip_id}/receipt`, tripId: trip.trip_id, data: { tripId: trip.trip_id, amount, texts } }, now);
 }
 
-registerApprovalHandler(REFUND_ACTION, async (trx, payload, _approvedBy, requestedBy, now) => createRefund(trx, payload as RefundPayload, requestedBy, now, true));
+// Run at once (approvedBy null) or self-approved (the admin himself): the version is compared again under the lock, as
+// laterApproval in moneyApprovals.ts. Only a request a SECOND admin approves later reads the trip as it is then.
+registerApprovalHandler(REFUND_ACTION, async (trx, payload, approvedBy, requestedBy, now) => createRefund(trx, payload as RefundPayload, requestedBy, now, approvedBy !== null && approvedBy !== requestedBy));
 
 /**
  * v0.18.226 (contract.json#adminApproval, Fable A1): the money of a trip's refunds that counts against the maximum —
