@@ -9,6 +9,7 @@ import { MAX_ATTEMPTS, TimerWorker, scheduleTimer } from "../../src/jobs/timers.
 import { NotificationHub } from "../../src/realtime/hub.js";
 import { openEventStream } from "../../src/realtime/sse.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
+import { openTestRoad } from "../support/testRoad.js";
 
 /** Global plan step 63 (T6 Server-Timing, T6b load counters). */
 let database: TestDatabase;
@@ -51,6 +52,7 @@ const waitFor = async (check: () => Promise<boolean>) => {
 
 describe("Server-Timing (T6)", () => {
   it("is on every answer, with total ≥ app ≥ db and the db time of the statements", async () => {
+    openTestRoad(`GET ${API_PREFIX}/__test/db`);
     const res = await app.inject({ method: "GET", url: `${API_PREFIX}/__test/db` });
     const t = timing(res.headers["server-timing"]);
     expect(t.db.desc).toBe("1");
@@ -103,6 +105,7 @@ describe("load counters (T6b)", () => {
 
   it("open streams count up while a stream is open and down when it closes", async () => {
     const before = (await load()).streams.open;
+    openTestRoad(`GET ${API_PREFIX}/__test/stream`);
     const req = http.get(`${base}${API_PREFIX}/__test/stream`, { headers: { accept: "text/event-stream" } });
     await new Promise<void>((resolve) => req.on("response", () => resolve()));
     await waitFor(async () => (await load()).streams.open === before + 1);
