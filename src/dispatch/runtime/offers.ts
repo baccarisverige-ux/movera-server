@@ -9,6 +9,7 @@ import { queueOfferPush } from "../offerPush.js";
 import { appPaymentMethodField, viewerPaymentMethod } from "../../payments/appMethods.js";
 import { TERMINAL, type TripStatus } from "../../rules/transitions.js";
 import { moveraDiscountOf } from "../../finance/moveraCredit.js";
+import { lockPlaces, toTheBack } from "../../airportQueue/service.js";
 
 /* ---------------------------------------------------------------- offers */
 
@@ -118,6 +119,10 @@ export class FeedQueue {
   async flush(trx: Trx, now: Date, alsoLock: string[] = []): Promise<void> {
     const ids = [...new Set([...this.drivers(), ...alsoLock])].sort();
     if (ids.length === 0) return;
+    // contract.json#airportQueue.decline: every declined and every missed offer passes here once, in the transaction that
+    // closed it. A driver's place in an airport line is locked before his driver row, for an accept (alsoLock) too.
+    await toTheBack(trx, this.events.filter((e) => ["declined", "expired"].includes(String(e.offer["status"]))).map((e) => String(e.offer["offerId"])));
+    if (alsoLock.length > 0) await lockPlaces(trx, alsoLock);
     await trx.selectFrom("drivers").select("driver_id").where("driver_id", "in", ids).orderBy("driver_id").forUpdate().execute();
     // v0.8.0 (contract.json#autoOffline): an expired Exclusive offer may end a run that sets the driver offline;
     // v0.18.6 (owner G4-E3 "Count them"): a hand-sent (assigned) one too. v0.18.120 (owner 2026-11-16 "It count when

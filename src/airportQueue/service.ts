@@ -161,6 +161,36 @@ export async function leaveOnAccept(trx: Trx, driverId: string, reasonCode: stri
   for (const row of gone) await tell(trx, row.area_id, [driverId], true);
 }
 
+/**
+ * contract.json#airportQueue.decline with keepPlaceAfterDecline false: a driver who declined or missed a queue offer goes
+ * to the back (joined_at = when he answered). Called for the offers one transaction just closed (FeedQueue.flush), so it
+ * holds for every offer of a ride, also the last one, and whatever happens to the ride afterwards. The area is read here,
+ * so its setting at that moment counts. Only a place that still counts is moved (as lineOf reads it): a lost one never
+ * comes back. Lock order: his place first, then his driver row, as a position post and a round take them.
+ */
+export async function toTheBack(trx: Trx, offerIds: readonly string[]): Promise<void> {
+  if (offerIds.length === 0) return;
+  const missed = await trx.selectFrom("offers as o").innerJoin("trips as t", "t.trip_id", "o.trip_id").select(["o.driver_id", "o.answered_at", "t.pickup"])
+    .where("o.offer_id", "in", [...offerIds]).where("o.reason_code", "=", QUEUE_REASON).where("o.status", "in", ["declined", "expired"]).orderBy("o.driver_id").execute();
+  for (const o of missed) {
+    const airport = await zoneAt(trx, o.pickup as { lat: number; lng: number }, { kind: "airport" });
+    if (!airport || !o.answered_at) continue;
+    const moved = await sql<{ area_id: string }>`UPDATE airport_queue_entries e SET joined_at = ${o.answered_at}
+      FROM drivers d, airport_queue_areas a
+      WHERE e.driver_id = ${o.driver_id} AND e.left_at IS NULL AND e.joined_at < ${o.answered_at} AND d.driver_id = e.driver_id AND ${VALID}
+        AND a.area_id = e.area_id AND a.airport_zone_id = ${airport.zoneId} AND a.is_on AND NOT a.keep_place_after_decline
+        AND (e.outside_since IS NULL OR e.outside_since >= ${o.answered_at}::timestamptz - make_interval(mins => a.leave_grace_min))
+      RETURNING e.area_id`.execute(trx);
+    // v0.18.145: he went to the back, so everyone behind him moved up.
+    for (const row of moved.rows) await tell(trx, row.area_id, [o.driver_id], true);
+  }
+}
+
+/** Locks the open places of these drivers before their driver rows are locked (an accept closes his place, leaveOnAccept). */
+export async function lockPlaces(trx: Trx, driverIds: readonly string[]): Promise<void> {
+  await trx.selectFrom("airport_queue_entries").select("entry_id").where("driver_id", "in", [...driverIds]).where("left_at", "is", null).orderBy("entry_id").forUpdate().execute();
+}
+
 /** Turning an area off (or redrawing it off) empties its queue. */
 export async function emptyArea(trx: Trx, areaId: string, now: Date): Promise<void> {
   const gone = await trx.updateTable("airport_queue_entries").set({ left_at: now, left_reason: "area_off" }).where("area_id", "=", areaId).where("left_at", "is", null)
@@ -222,20 +252,12 @@ export async function queuePick(trx: Trx, trip: Pick<TripRow, "trip_id" | "picku
   if (poolIds.length === 0) return null;
   const airport = await zoneAt(trx, trip.pickup as { lat: number; lng: number }, { kind: "airport" });
   if (!airport) return null;
-  const area = (await trx.selectFrom("airport_queue_areas").selectAll().where("airport_zone_id", "=", airport.zoneId).where("is_on", "=", true).executeTakeFirst()) as AreaRow | undefined;
+  // FOR SHARE: an admin save of the area (which empties the line when it turns it off) and this round go one after the
+  // other, so a round that closed places (prune) and then moves one to the back never waits for a save that waits for it.
+  const area = (await trx.selectFrom("airport_queue_areas").selectAll().where("airport_zone_id", "=", airport.zoneId).where("is_on", "=", true).forShare().executeTakeFirst()) as AreaRow | undefined;
   if (!area) return null;
-  const asked = await trx.selectFrom("offers").select(["driver_id", "reason_code", "status", "answered_at"]).where("trip_id", "=", trip.trip_id).execute();
+  const asked = await trx.selectFrom("offers").select(["driver_id", "reason_code"]).where("trip_id", "=", trip.trip_id).execute();
   if (asked.filter((o) => o.reason_code === QUEUE_REASON).length >= area.max_queue_offers) return null;
-  if (!area.keep_place_after_decline) {
-    // keepPlaceAfterDecline false: a declined or missed queue offer sends him to the back (joined_at = when he answered).
-    for (const o of asked) {
-      if (o.reason_code !== QUEUE_REASON || !["declined", "expired"].includes(o.status) || !o.answered_at) continue;
-      const moved = await trx.updateTable("airport_queue_entries").set({ joined_at: o.answered_at }).where("driver_id", "=", o.driver_id).where("area_id", "=", area.area_id)
-        .where("left_at", "is", null).where("joined_at", "<", o.answered_at).returning("entry_id").execute();
-      // v0.18.145: he went to the back, so everyone behind him moved up.
-      if (moved.length > 0) await tell(trx, area.area_id, [o.driver_id], true);
-    }
-  }
   await prune(trx, area, now);
   const pool = new Set(poolIds);
   const gone = new Set(asked.map((o) => o.driver_id));
