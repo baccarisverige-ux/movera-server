@@ -658,7 +658,7 @@ S["LateEta"] = obj({
 S["DriverReservations"] = obj(OrderedDict([
     ("on", dflt(b("Reservations for every driver in this zone (same value as features.scheduledRides). Off: no new reservations; accepted ones still run."), RD["on"])),
     ("lateWarn", dflt(b("Island warning \"Head to your 07:40 pickup\" when Leave now cannot start the trip (driver offline, or busy with another screen). Leave now itself always opens the trip; there is no switch for it (v0.4.2)."), RD["lateWarn"])),
-    ("offlineBackupAfterMin", dflt(i("Only an OFFLINE driver loses the ride, this many minutes after Leave now; an online driver keeps it.", minimum=1, maximum=60), RD["offlineBackupAfterMin"])),
+    ("offlineBackupAfterMin", dflt(i("A ride kept for later is lost by a driver who is offline this many minutes after Leave now, or after he goes offline later; a suspended driver loses it at once, also while he is on another trip. A current or started trip is never taken by this timer.", minimum=1, maximum=60), RD["offlineBackupAfterMin"])),
     ("homePopupAfterMin", dflt(i("Untaken: the Home popup this many minutes after booking.", minimum=1, maximum=1440), RD["homePopupAfterMin"])),
     ("exclusiveBeforeMin", dflt(i("Untaken: Exclusive from this many minutes before pickup.", minimum=1, maximum=180), RD["exclusiveBeforeMin"])),
     ("radarBeforeMin", dflt(i("Untaken: Radar trips from this many minutes before pickup.", minimum=1, maximum=180), RD["radarBeforeMin"])),

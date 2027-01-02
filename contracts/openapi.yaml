@@ -1,11 +1,11 @@
-# Movera API v0.18.360 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.361 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.360
+  version: 0.18.361
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.360 in this folder; this file must agree with them.
+    v0.18.361 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.360
+  version: 0.18.361
   source: contract.json
 paths:
   /auth/otp/request:
@@ -18514,7 +18514,8 @@ paths:
       operationId: keepReservation
       summary: Answer the rider's change of a booked ride
       description: 'v0.18.17. POST /driver/reservations/{tripId}/keep { keep: boolean } → TripProjection: the driver''s answer
-        to the rider''s change (owner BL-Q6). No open question → 409 invalid_transition.'
+        to the rider''s change (owner BL-Q6). No open question → 409 invalid_transition. v0.18.361: keep true on a ride that
+        is his current trip (taken in its search, not kept for later) leaves it his current trip, and he starts it as one.'
       tags:
       - Driver · Offers
       x-actor:
@@ -42543,7 +42544,9 @@ components:
           type: integer
           minimum: 1
           maximum: 60
-          description: Only an OFFLINE driver loses the ride, this many minutes after Leave now; an online driver keeps it.
+          description: A ride kept for later is lost by a driver who is offline this many minutes after Leave now, or after
+            he goes offline later; a suspended driver loses it at once, also while he is on another trip. A current or started
+            trip is never taken by this timer.
           default: 5
         homePopupAfterMin:
           type: integer
@@ -56126,7 +56129,8 @@ components:
     ReservationKeepCommand:
       type: object
       description: 'v0.18.17: POST /driver/reservations/{tripId}/keep { keep: boolean } → TripProjection: the driver''s answer
-        to the rider''s change (owner BL-Q6). No open question → 409 invalid_transition.'
+        to the rider''s change (owner BL-Q6). No open question → 409 invalid_transition. v0.18.361: keep true on a ride that
+        is his current trip (taken in its search, not kept for later) leaves it his current trip, and he starts it as one.'
       required:
       - keep
       properties:

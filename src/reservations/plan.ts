@@ -192,6 +192,12 @@ export function planOf(bookedAt: Date, scheduledAt: Date, s: ReservationSettings
   };
 }
 
+/** W1-14: a ride with a driver whose pickup time is still before its search is kept for later; from its search on it is his current trip. */
+export function keptForLater(now: Date, scheduledAt: Date, s: ReservationSettings): boolean {
+  const plan = planOf(now, scheduledAt, s);
+  return plan.mode === "list" && plan.dispatchAt > now;
+}
+
 /**
  * Q6: a booking may be changed (reschedule) more than freeChangeBeforeMin minutes before pickup. v0.18.49 §71 (owner
  * Q10): this no longer makes a cancel free; a booked cancel follows the category's cancel fee rule only.
