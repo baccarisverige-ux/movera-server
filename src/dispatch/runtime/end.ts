@@ -1,5 +1,5 @@
 import { leaveIfGone } from "../../airportQueue/service.js";
-import { endBookedNoDriver, searchesAgain } from "../../reservations/service.js";
+import { endBookedNoDriver, planHolderCheck, searchesAgain } from "../../reservations/service.js";
 import type { Trx } from "../../db/db.js";
 import { appendTripEvent, lockTrip, type TripRow } from "../../db/tripLog.js";
 import { ApiError } from "../../http/errors.js";
@@ -182,12 +182,20 @@ export const withdrawCashHandler: TimerHandler = async (trx, timer) => {
   await queue.flush(trx, now);
 };
 
-/** Closes a driver's open offers on other trips, one trip at a time (trip → offer → driver). */
+/**
+ * Every way a driver goes offline or is blocked plans this job: his open offers on other trips are closed, one trip at a
+ * time (trip → offer → driver), and each booked ride he holds is looked at again (reservations/service.ts planHolderCheck).
+ */
 export const withdrawHandler: TimerHandler = async (trx, timer) => {
   const driverId = timer.refId;
   const now = timer.firedAt;
   // v0.18.145: a driver who went offline leaves the airport line now (the line is told).
   await leaveIfGone(trx, driverId, now);
+  const held = await trx.selectFrom("trips").select("trip_id").where("driver_id", "=", driverId).where("kind", "=", "scheduled").where("status", "=", "accepted").orderBy("trip_id").execute();
+  for (const { trip_id } of held) {
+    const trip = await lockTripNow(trx, trip_id);
+    if (trip?.driver_id === driverId) await planHolderCheck(trx, trip, now);
+  }
   const open = await trx.selectFrom("offers").select(["offer_id", "trip_id"]).where("driver_id", "=", driverId).where("status", "=", "open").orderBy("trip_id").execute();
   const queue = new FeedQueue();
   for (const { trip_id } of open) {

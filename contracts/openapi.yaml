@@ -1,11 +1,11 @@
-# Movera API v0.18.357 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.359 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.357
+  version: 0.18.359
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.357 in this folder; this file must agree with them.
+    v0.18.359 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.357
+  version: 0.18.359
   source: contract.json
 paths:
   /auth/otp/request:
@@ -1395,7 +1395,9 @@ paths:
         / terms.noShowFee; a rule the admin sets for the category (Admin › Cancel fees › Reservation) is used instead; (Q3)
         no special rule for a driver who arrives very early: the reservation rule''s free minutes and booking grace stay as
         they are (a driver cannot see the booked trip that early). Live rides keep their rules. v0.18.246: also open for a
-        blocked rider''s own booked ride that has not started (contract.json#riderModeration.limitedSession.bookedRide).'
+        blocked rider''s own booked ride that has not started (contract.json#riderModeration.limitedSession.bookedRide). v0.18.359
+        (priceDisplay.cancelPreview.shownFee): with shownFee a rider''s cancel whose fee of now is higher is refused with
+        409 conflict, reason cancel_fee_changed; nothing is cancelled or charged.'
       tags:
       - Trips
       x-actor:
@@ -13216,7 +13218,9 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
       x-limited-session: running-ride
-      description: 'v0.18.246: also open for a blocked rider''s own booked ride that has not started (contract.json#riderModeration.limitedSession.bookedRide).'
+      description: 'v0.18.246: also open for a blocked rider''s own booked ride that has not started (contract.json#riderModeration.limitedSession.bookedRide).
+        v0.18.359 (priceDisplay.cancelPreview.shownFee): with shownFee a rider''s cancel whose fee of now is higher is refused
+        with 409 conflict, reason cancel_fee_changed; nothing is cancelled or charged.'
   /admin/drivers/{driverId}/documents/{type}/check:
     post:
       operationId: adminCheckDocument
@@ -47601,11 +47605,12 @@ components:
             a pickup or drop-off names an airportPointId that is not a point of an enabled airport or the place is more than
             30 m from that point. v0.18.228 reasons (contract.json#debtWallet.errors): card_debt_not_found (404 not_found),
             card_debt_not_open, card_debt_disputed, card_debt_card_stopped (409 conflict), invalid_card_debt_retry (400 invalid_request).
-            card_debt_too_many_tries (429 rate_limited, debtWallet.payNow). v0.18.109 reason: fleet_other_country (409 conflict,
-            the driver''s country is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry). v0.18.174
-            (contract.json#priceChangeAsk): price_changed_ask (409 conflict, POST /trips and POST /trips/{tripId}/reschedule
-            with agreedQuoteId): 409 conflict: the fresh price is higher than the agreed one and the rider has not accepted
-            it; ask with the fresh quote''s price, then send again with priceAccepted true.'
+            card_debt_too_many_tries (429 rate_limited, debtWallet.payNow). v0.18.359 reason: cancel_fee_changed (409 conflict,
+            contract.json#priceDisplay.cancelPreview.shownFee). v0.18.109 reason: fleet_other_country (409 conflict, the driver''s
+            country is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry). v0.18.174 (contract.json#priceChangeAsk):
+            price_changed_ask (409 conflict, POST /trips and POST /trips/{tripId}/reschedule with agreedQuoteId): 409 conflict:
+            the fresh price is higher than the agreed one and the rider has not accepted it; ask with the fresh quote''s price,
+            then send again with priceAccepted true.'
         details:
           type: array
           items:
@@ -48191,6 +48196,25 @@ components:
           maxLength: 1000
         location:
           $ref: '#/components/schemas/GeoFix'
+        shownFee:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          - type: object
+            properties:
+              amountMinor:
+                type: integer
+                minimum: 0
+          description: 'Rider only. v0.18.359 (job TEN OF TEN, owner 2027-01-01 "ask again"): POST /trips/{tripId}/cancel
+            and POST /rides/{rideId}/cancel of the rider take the optional shownFee (Money, amountMinor 0 or more): the fee
+            the rider was shown, cancelPreview.feeNow, or 0 when the app showed that the cancel is free. The server still
+            works out the fee itself; shownFee is only the most it may be. Fee of now higher than shownFee, or a fee in another
+            currency: 409 conflict, reason cancel_fee_changed, with the rider''s projection. In this refusal only, cancelPreview.feeNow
+            and kind are always sent: the number the charge rule itself worked out for this cancel, not a guess, also on a
+            ride whose projection has no cancelPreview; every other projection keeps its rule (absent when a fact is not kept,
+            never a guess). Nothing is cancelled and nothing is charged; the app shows its cancel question again with that
+            fee and the rider decides. The same or a lower fee, or a cancel that is free: cancelled, with the fee of now,
+            never the one shown. Without shownFee (older apps) the cancel works as before. No tolerance. The driver''s and
+            the admin''s cancel have no shownFee.'
     EndEarlyCommand:
       type: object
       required:

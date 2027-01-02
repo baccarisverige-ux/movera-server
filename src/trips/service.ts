@@ -37,8 +37,9 @@ import { movedLine, type MovedLine } from "./movedLine.js";
 import { estimateEta, etaForRead } from "./eta.js";
 import { walletCovers } from "./ride/money.js";
 import { withRiderPin } from "./pinSource.js";
-import { afterRiderCancel, bookingRulesFor, newPin, feeSplit, riderCancelFee, riderFeeColumns, riderFeeSharePct, pickupMoveLimitOf } from "./ride.js";
+import { afterRiderCancel, bookingRulesFor, newPin, feeSplit, riderCancelFee, riderFeeColumns, riderFeeSharePct, pickupMoveLimitOf, type RiderFee } from "./ride.js";
 import { FREE_END_COLUMNS } from "./ride/money.js";
+import { expectShownFee } from "./ride/cancel.js";
 import type { PricingDocument } from "../rules/fare.js";
 import { checkMaxStops } from "./onTripSettings.js";
 import { checkMinTripLive } from "../quotes/minTrip.js";
@@ -581,7 +582,7 @@ export async function riderCancel(
   trx: Trx,
   riderId: string,
   tripId: string,
-  body: { expectedVersion: number; reasonCode: string; note?: string },
+  body: { expectedVersion: number; reasonCode: string; note?: string; shownFee?: RiderFee["fee"] },
   now: Date,
 ): Promise<TripRow> {
   if (!RIDER_REASONS.includes(body.reasonCode)) throw badRequest(`${body.reasonCode} is not a rider cancel reason.`, "invalid_reason_code");
@@ -589,6 +590,8 @@ export async function riderCancel(
   expectVersion(trip, body.expectedVersion, "rider");
   // Only a row of the transition table may charge; anything else is refused by applyCommand below.
   const charged = nextStatus(trip.status as never, "cancel", "rider", trip.kind) === null ? null : await riderCancelFee(trx, trip, now);
+  // v0.18.359 (contract.json#priceDisplay.cancelPreview.shownFee): never more than the fee the rider was shown.
+  if (charged && body.shownFee) expectShownFee(trip, charged, body.shownFee, now);
   // v0.18.7 (Q2, Q6): feeKind says which rule charged (a cancel after the driver arrived may count as a no-show) and
   // driverShare is the driver's part, so both apps show the amount at once.
   const cancellation = {

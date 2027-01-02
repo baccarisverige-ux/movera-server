@@ -462,8 +462,10 @@ export async function startOwnCompany(trx: Trx, driverId: string, body: unknown,
     .set({ account_type: "fleet", account_status: row.account_status === "suspended" ? "suspended" : "on_hold", fleet_id: fleetId, fleet_linked_at: now, vehicle_id: null, ...(online ? { online_status: "offline", online_since: null } : {}), version: row.version + 1, updated_at: now })
     .where("driver_id", "=", driverId)
     .execute();
-  // v0.18.145: set offline here without the withdraw job: he leaves the airport line now (the line is told).
+  // v0.18.145: he leaves the airport line now (the line is told).
   if (online) await leaveIfGone(trx, driverId, now);
+  // His account waits for Movera now: his open offers are closed and the booked rides he holds are looked at.
+  await scheduleTimer(trx, { kind: "withdraw_driver_offers", refId: driverId, dueAt: now, payload: {} });
   // Requests to join other fleets are his no more; other owners' invitations run out unseen.
   await closeOtherInvitations(trx, driverId, fleetId, now);
   return driverView(trx, await loadDriver(trx, driverId), "driver", now);

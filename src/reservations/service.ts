@@ -557,6 +557,34 @@ export async function acceptReservation(trx: Trx, driverId: string, tripId: stri
   return accepted;
 }
 
+/**
+ * When the driver who holds a booked ride and has not started it loses it (contract.json#bookLater.driver.reminders), from
+ * his present state: at once when his account is not active, offlineBackupAfterMin after he went offline (counted from
+ * mustBeOnlineAt when he went offline before it), null while he may keep it. On another trip (on_trip) he is not offline.
+ */
+async function holderLostAt(trx: Trx, trip: TripRow, s: ReservationSettings, now: Date): Promise<{ at: Date; blocked: boolean } | null> {
+  const state = stateOf(trip);
+  const driver = await trx.selectFrom("drivers").select(["online_status", "account_status", "went_offline_at"]).where("driver_id", "=", trip.driver_id!).executeTakeFirst();
+  if (state?.held === true && driver && driver.account_status !== "active") return { at: now, blocked: true };
+  if (driver && driver.online_status !== "offline" && driver.online_status !== "suspended") return null;
+  const since = Math.max(state?.mustBeOnlineAt ? Date.parse(state.mustBeOnlineAt) : 0, driver?.went_offline_at?.getTime() ?? 0);
+  return { at: new Date(since + s.offlineBackupAfterMin * 60_000), blocked: false };
+}
+
+/**
+ * The driver who holds this booked ride went offline or was blocked after its go-online time: the "is he online?" check is
+ * planned again, never later than one already planned. Before that time the first check does the work. The trip row is locked.
+ */
+export async function planHolderCheck(trx: Trx, trip: TripRow, now: Date): Promise<void> {
+  const state = stateOf(trip);
+  if (trip.status !== "accepted" || state?.held !== true || !state.mustBeOnlineAt || Date.parse(state.mustBeOnlineAt) > now.getTime()) return;
+  const lost = await holderLostAt(trx, trip, await settingsFor(trx, trip.zone_id), now);
+  if (lost === null) return;
+  const dueAt = lost.at.getTime() > now.getTime() ? lost.at : now;
+  const planned = await trx.selectFrom("timers").select("timer_id").where("kind", "=", TIMER.offlineCheck).where("ref_id", "=", trip.trip_id).where("due_at", "<=", dueAt).executeTakeFirst();
+  if (!planned) await scheduleTimer(trx, { kind: TIMER.offlineCheck, refId: trip.trip_id, dueAt, payload: { driverId: trip.driver_id } });
+}
+
 /** The driver leaves the ride (release, offline, admin unassign, rider change): back to the list, or to dispatch after dispatchAt. */
 async function backToList(trx: Trx, trip: TripRow, input: { command: "cancel" | "release" | "unassign" | "reschedule"; actor: "driver" | "system" | "admin" | "rider"; now: Date; set?: Record<string, unknown> }): Promise<TripRow> {
   trip = await closeChangeAsk(trx, trip);
@@ -928,12 +956,17 @@ export async function reservationTimer(trx: Trx, timer: Timer): Promise<void> {
     }
     case TIMER.offlineCheck: {
       if (trip.driver_id !== payload.driverId || trip.status !== "accepted") return;
-      const driver = await trx.selectFrom("drivers").select("online_status").where("driver_id", "=", trip.driver_id!).executeTakeFirst();
-      if (driver && driver.online_status !== "offline" && driver.online_status !== "suspended") return;
+      const lost = await holderLostAt(trx, trip, s, now);
+      if (lost === null) return;
+      // He went offline later than this check was planned for: looked at again when his own minutes are over.
+      if (lost.at.getTime() > now.getTime()) {
+        await scheduleTimer(trx, { kind: TIMER.offlineCheck, refId: tripId, dueAt: lost.at, payload: { driverId: payload.driverId } });
+        return;
+      }
       // S4 B1.23: after an outage the driver could not go online; he gets noFixMinutes from the moment the server could
       // hear again, then the check runs once more; never past the ride's search start (dispatchAt), so another driver
       // can still be found.
-      const heardAgain = await heardAgainAt(trx, now);
+      const heardAgain = lost.blocked ? null : await heardAgainAt(trx, now);
       if (heardAgain !== null) {
         const grace = heardAgain.getTime() + (await outageGraceMinutes(trx, trip.driver_id!, trip.zone_id)) * 60_000;
         const until = Math.min(grace, Date.parse(state.dispatchAt));
