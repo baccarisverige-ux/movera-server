@@ -98,11 +98,17 @@ export type FeeRefundPayload = { riderId: string; tripId: string; reason: string
 /** A waiting fee refund that can no longer run as it was asked; after the reason only a marker, never a sentence. */
 export const REFUND_CHANGED = "refund_changed";
 /** The payment and the amount a waiting request was asked for, or what changed since. Filed before 0.18.362 neither is
- * known: with one payment ever paid that one is meant, with more nobody can say which, so none is taken. */
+ * in it: with one payment ever paid that one is meant, with more nobody can say which, so none is taken; the amount asked
+ * for stands in the request's own row (what the second admin saw). */
 async function askedFeeRefund(trx: Trx, p: FeeRefundPayload): Promise<{ choice: FeeRefundChoice; changed: "payment" | "amount" | null }> {
   const choice = await feeRefundChoice(trx, p.riderId, p.tripId, p.paymentIntentId);
   if ("refuse" in choice || (p.paymentIntentId === undefined && choice.everPaid > 1)) return { choice, changed: "payment" };
-  return { choice, changed: p.amountMinor !== undefined && p.amountMinor !== choice.pay.amountMinor ? "amount" : null };
+  const asked = p.amountMinor ?? (await askedAmountOf(trx, p));
+  return { choice, changed: asked === choice.pay.amountMinor ? null : "amount" };
+}
+async function askedAmountOf(trx: Trx, p: FeeRefundPayload): Promise<number | null> {
+  const row = await trx.selectFrom("approvals").select("amount_minor").where("action", "=", FEE_REFUND_ACTION).where("target_id", "=", p.tripId).where(sql<string>`payload->>'approvalId'`, "=", p.approvalId ?? "").executeTakeFirst();
+  return row?.amount_minor == null ? null : Number(row.amount_minor);
 }
 
 /**
