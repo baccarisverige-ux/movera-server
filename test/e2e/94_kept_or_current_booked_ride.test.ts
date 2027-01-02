@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "./harness.js";
+import { PLACES, Sim, drive, type Admin, type Driver, type Json, type Rider } from "./harness.js";
 
 /**
  * A booked ride is either kept for later by its driver or his current trip (contract.json#bookLater.driver). What he may
@@ -7,6 +7,7 @@ import { PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "./h
  */
 let sim: Sim;
 let rider: Rider;
+let other: Rider;
 let a: Driver;
 let b: Driver;
 let owner: Admin;
@@ -16,6 +17,7 @@ const DAY = 24 * 60;
 beforeAll(async () => {
   sim = await Sim.start({ now: new Date("2026-11-05T05:00:00Z") });
   rider = await sim.rider(0);
+  other = await sim.rider(1);
   a = await sim.driver(1, PLACES.nearSergels);
   b = await sim.driver(2, PLACES.odenplan);
 });
@@ -29,7 +31,7 @@ beforeEach(async () => {
   await a.moveTo(PLACES.nearSergels);
   await b.moveTo(PLACES.odenplan);
   await sim.tick();
-  await rider.get("/rider/profile");
+  for (const r of [rider, other]) await r.get("/rider/profile");
   owner = await sim.admin("super");
   await zone(30);
 });
@@ -106,6 +108,18 @@ async function currentAndAsked(): Promise<string> {
   const tripId = await current();
   await reschedule(tripId, minutes(85));
   expect((await state(tripId)).changeAsk).toBeTruthy();
+  return tripId;
+}
+
+/** His current trip as an older version wrote it after his Yes: marked as kept, with the timers of a kept ride. */
+async function markedWrongly(): Promise<string> {
+  const tripId = await currentAndAsked();
+  const t = await row(tripId);
+  const at = t.scheduled_at!.getTime();
+  await sim.db.updateTable("trips").set({ reservation: JSON.stringify({ ...(t.reservation as Json), changeAsk: null, held: true, rideType: "normal", mustBeOnlineAt: new Date(at - 60 * 60_000).toISOString() }) }).where("trip_id", "=", tripId).execute();
+  await sim.db.deleteFrom("timers").where("ref_id", "=", tripId).where("kind", "=", "resv_change_ask").execute();
+  const due = { resv_go_online: at - 60 * 60_000, resv_offline_check: at - 55 * 60_000, resv_leave_check: sim.clock.now.getTime() };
+  for (const [kind, when] of Object.entries(due)) await sim.db.insertInto("timers").values({ kind, ref_id: tripId, due_at: new Date(when), payload: JSON.stringify({ driverId: a.id }) }).execute();
   return tripId;
 }
 
@@ -190,18 +204,6 @@ describe("the zone's usual numbers: a kept ride stays a kept ride", () => {
 });
 
 describe("rows an older version left", () => {
-  /** His current trip as an older version wrote it after his Yes: marked as kept, with the timers of a kept ride. */
-  async function markedWrongly(): Promise<string> {
-    const tripId = await currentAndAsked();
-    const t = await row(tripId);
-    const at = t.scheduled_at!.getTime();
-    await sim.db.updateTable("trips").set({ reservation: JSON.stringify({ ...(t.reservation as Json), changeAsk: null, held: true, rideType: "normal", mustBeOnlineAt: new Date(at - 60 * 60_000).toISOString() }) }).where("trip_id", "=", tripId).execute();
-    await sim.db.deleteFrom("timers").where("ref_id", "=", tripId).where("kind", "=", "resv_change_ask").execute();
-    const due = { resv_go_online: at - 60 * 60_000, resv_offline_check: at - 55 * 60_000, resv_leave_check: sim.clock.now.getTime() };
-    for (const [kind, when] of Object.entries(due)) await sim.db.insertInto("timers").values({ kind, ref_id: tripId, due_at: new Date(when), payload: JSON.stringify({ driverId: a.id }) }).execute();
-    return tripId;
-  }
-
   for (const door of Object.keys(DOORS) as (keyof typeof DOORS)[]) {
     it(`his current trip marked as kept: he starts it through ${door}`, async () => {
       await startsAndHandsBack(await markedWrongly(), door);
@@ -357,4 +359,179 @@ describe("the one look at every kept ride when the server starts", () => {
     await isHis(tripId);
     expect((await state(tripId)).changeAsk).toBeTruthy();
   });
+});
+
+describe("an older version's row of a ride moved to tomorrow: kept for later, though he counts as on a trip and its ETA runs", () => {
+  const KEPT = ["resv_driver_reminder:0", "resv_go_online", "resv_leave_check", "resv_offline_check"];
+  /** His current trip, moved a little and kept, then moved to tomorrow and kept: as an older version wrote it. */
+  async function keptForTomorrow(): Promise<string> {
+    const tripId = await markedWrongly();
+    const at = sim.clock.now.getTime() + DAY * 60_000;
+    const before = (min: number) => new Date(at - min * 60_000);
+    await sim.db.updateTable("trips").set({ scheduled_at: new Date(at), reservation: JSON.stringify({ ...(await state(tripId)), mode: "list", dispatchAt: before(90).toISOString(), mustBeOnlineAt: before(60).toISOString(), freeChangeUntil: before(60).toISOString(), listHeld: false }) }).where("trip_id", "=", tripId).execute();
+    await sim.db.insertInto("timers").values({ kind: "resv_driver_reminder", ref_id: `${tripId}:0`, due_at: before(120), payload: JSON.stringify({ tripId, driverId: a.id }) }).execute();
+    for (const [kind, min] of Object.entries({ resv_go_online: 60, resv_offline_check: 55, resv_leave_check: 180, resv_dispatch: 90, resv_no_driver: 10, resv_overdue: 0, resv_no_driver_stop: -15, resv_rider_reminder: 60 })) await sim.db.updateTable("timers").set({ due_at: before(min) }).where("kind", "=", kind).where("ref_id", "=", tripId).execute();
+    expect([await online(a), (await state(tripId)).held]).toEqual(["on_trip", true]);
+    expect(await timers(tripId)).toEqual(expect.arrayContaining([...KEPT, "trip_eta"]));
+    return tripId;
+  }
+  async function staysKept(tripId: string, his: string) {
+    await isHis(tripId);
+    expect([(await state(tripId)).held, await online(a)]).toEqual([true, his]);
+    const now = await timers(tripId);
+    expect(now).toEqual(expect.arrayContaining(KEPT));
+    expect(now).not.toContain("trip_eta");
+    expect((await row(tripId)).eta).toBeNull();
+    expect((await a.get("/driver/profile")).body.activeTripId ?? null).toBeNull();
+  }
+  const startLook = async () => (await import("../../src/reservations/startLook.js")).lookAtKeptRides(sim.db, sim.clock.now);
+  const FIRST: Record<string, () => Promise<unknown>> = {
+    "he opens the app": () => ok(a.get("/driver/profile")),
+    "the app asks for his badges": () => ok(a.get("/driver/home-badges")),
+    "he taps Go online": () => ok(setOnline(a, "online")),
+    "the server starts": startLook,
+    "the server starts twice, on two copies": () => Promise.all([startLook(), startLook()]),
+  };
+
+  for (const [what, act] of Object.entries(FIRST)) {
+    it(`first touched when ${what}: it stays kept, he is free, live rides reach him and it cannot be started a day early`, async () => {
+      const tripId = await keptForTomorrow();
+      await act();
+      await staysKept(tripId, "online");
+      const live = (await other.book()).tripId as string;
+      await sim.tick();
+      expect(await a.offerFor(live), "a live ride is offered to him").toBeTruthy();
+      await ok(other.command(live, "cancel", { reasonCode: "plans_changed" }));
+      for (const door of Object.values(DOORS)) expect((await door(tripId)).body).toMatchObject({ reason: "reservation_too_early" });
+      expect((await ok(setOnline(a, "offline"))).onlineStatus).toBe("offline");
+      await staysKept(tripId, "offline");
+    });
+  }
+
+  it("he taps Go offline first: offline, and it stays kept", async () => {
+    const tripId = await keptForTomorrow();
+    expect((await ok(setOnline(a, "offline"))).onlineStatus).toBe("offline");
+    await staysKept(tripId, "offline");
+  });
+
+  it("his account is suspended: he loses it at once, as any kept ride, and is offline", async () => {
+    const tripId = await keptForTomorrow();
+    await sim.db.updateTable("drivers").set({ account_status: "suspended" }).where("driver_id", "=", a.id).execute();
+    await startLook();
+    await sim.tick();
+    await isGone(tripId);
+    expect(await online(a)).toBe("offline");
+  });
+
+  it("offline after its go-online time: he loses it, as any kept ride", async () => {
+    const tripId = await keptForTomorrow();
+    await ok(setOnline(a, "offline"));
+    sim.clock.now = new Date(sim.clock.now.getTime() + (DAY - 54) * 60_000);
+    await sim.tick();
+    await isGone(tripId);
+    expect(await told(a.id, tripId, "reservation_lost")).toBe(1);
+  });
+
+  it("staff take it off: he is free", async () => {
+    const tripId = await keptForTomorrow();
+    await unassign(tripId);
+    expect([(await row(tripId)).driver_id, await online(a)]).toEqual([null, "online"]);
+  });
+
+  it("his real current trip is marked as kept too: that one stays his current trip, this one stays kept", async () => {
+    const tomorrow = await keptForTomorrow();
+    const t = await row(tomorrow);
+    const today = await book(minutes(85));
+    await sim.db.updateTable("trips").set({ status: "accepted", driver_id: a.id, vehicle_id: t.vehicle_id, accepted_at: sim.clock.now, driver_summary: JSON.stringify(t.driver_summary), rider_summary: JSON.stringify(t.rider_summary), reservation: JSON.stringify({ ...(await state(today)), held: true }) }).where("trip_id", "=", today).execute();
+    await sim.db.insertInto("timers").values({ kind: "trip_eta", ref_id: today, due_at: sim.clock.now, payload: "{}" }).execute();
+    await startLook();
+    await ok(a.get("/driver/profile"));
+    expect([(await state(tomorrow)).held, (await state(today)).held, await online(a)]).toEqual([true, false, "on_trip"]);
+    expect((await a.get("/driver/profile")).body.activeTripId).toBe(today);
+    expect(await timers(tomorrow)).toEqual(expect.arrayContaining(KEPT));
+  });
+});
+
+describe("a timer of a kept ride is the first to touch a current trip marked as kept", () => {
+  for (const [kind, notice] of [["resv_go_online", "reservation_go_online"], ["resv_driver_reminder", "reservation_reminder"]] as const) {
+    it(`${kind}: nothing is sent, and it is his current trip`, async () => {
+      const tripId = await markedWrongly();
+      await sim.db.deleteFrom("timers").where("ref_id", "like", `${tripId}%`).where("kind", "like", "resv_%").execute();
+      await sim.db.insertInto("timers").values({ kind, ref_id: kind === "resv_driver_reminder" ? `${tripId}:0` : tripId, due_at: sim.clock.now, payload: JSON.stringify({ tripId, driverId: a.id }) }).execute();
+      await sim.tick();
+      expect([await told(a.id, tripId, notice), (await state(tripId)).held, await online(a)]).toEqual([0, false, "on_trip"]);
+    });
+  }
+});
+
+describe("the app is opened while a ride of his ends: every road takes the trip first, then the driver", () => {
+  const ROUNDS = 40;
+  const answers = (all: { status: number; body: Json }[]) => all.map((r) => r.status).filter((s) => s >= 500);
+  beforeEach(() => sim.db.updateTable("drivers").set({ online_status: "offline" }).where("driver_id", "=", b.id).execute());
+  async function live(): Promise<string> {
+    const tripId = (await other.book()).tripId as string;
+    await sim.tick();
+    await ok(a.accept((await a.offerFor(tripId))!));
+    await sim.tick();
+    return tripId;
+  }
+  /** On a trip that is not there, with a next trip queued behind one that is over. */
+  async function stuckWithANextTrip(): Promise<string> {
+    const tripId = await live();
+    const over = await sim.db.selectFrom("trips").select("trip_id").where("status", "in", [...OVER]).executeTakeFirstOrThrow();
+    await sim.db.updateTable("trips").set({ next_after_trip_id: over.trip_id }).where("trip_id", "=", tripId).execute();
+    await sim.db.deleteFrom("timers").where("kind", "=", "trip_eta").where("ref_id", "=", tripId).execute();
+    return tripId;
+  }
+  async function next() {
+    sim.clock.now = new Date(sim.clock.now.getTime() + 60_000);
+    await a.heartbeat();
+    await sim.tick();
+  }
+  const READS: Record<string, () => Promise<{ status: number; body: Json }>[]> = {
+    "reads his profile and badges": () => [a.get("/driver/profile"), a.get("/driver/home-badges")],
+    "taps Go online and reads his profile": () => [setOnline(a, "online"), a.get("/driver/profile")],
+  };
+  const cancel = async (tripId: string) => other.post(`/trips/${tripId}/cancel`, { reasonCode: "plans_changed", expectedVersion: (await row(tripId)).version });
+
+  beforeEach(async () => {
+    await ok(other.command(await live(), "cancel", { reasonCode: "plans_changed" }));
+    await next();
+  });
+
+  it("on a trip that is not there, with a next trip queued: one look starts that trip", async () => {
+    const tripId = await stuckWithANextTrip();
+    await ok(a.get("/driver/profile"));
+    expect([(await row(tripId)).next_after_trip_id, await online(a)]).toEqual([null, "on_trip"]);
+    expect(await timers(tripId)).toContain("trip_eta");
+  });
+
+  for (const [what, reads] of Object.entries(READS)) {
+    it(`the rider cancels the next trip while he ${what}: nobody gets an error, ${ROUNDS} times`, async () => {
+      const errors: number[] = [];
+      for (let i = 0; i < ROUNDS; i++) {
+        const tripId = await stuckWithANextTrip();
+        errors.push(...answers(await Promise.all([cancel(tripId), ...reads()])));
+        if ((await row(tripId)).status !== "cancelled_by_rider") await ok(other.command(tripId, "cancel", { reasonCode: "plans_changed" }));
+        await ok(a.get("/driver/profile"));
+        expect(await online(a), `round ${i}`).toBe("online");
+        await next();
+      }
+      expect(errors).toEqual([]);
+    }, 120_000);
+  }
+
+  it("his trip ends the normal way while he reads his profile and badges: nobody gets an error, and he is free", async () => {
+    const errors: number[] = [];
+    for (let i = 0; i < 20; i++) {
+      const tripId = await live();
+      await drive(a, tripId, "in_trip");
+      await a.moveTo(PLACES.medborgar);
+      errors.push(...answers(await Promise.all([a.command(tripId, "complete"), a.get("/driver/profile"), a.get("/driver/home-badges")])));
+      expect([(await row(tripId)).status, await online(a)], `round ${i}`).toEqual(["completed", "online"]);
+      await a.moveTo(PLACES.nearSergels);
+      await next();
+    }
+    expect(errors).toEqual([]);
+  }, 120_000);
 });
