@@ -5,7 +5,7 @@ import { bookAndAccept, drive, PLACES, Sim, type Driver, type Rider } from "../e
  * The pickup's Arrived, the automatic arrival, the waiting clock and the no-show, for the two driver apps:
  * "today" sends no age with its places (contract.json#sendAge.oldApps), "later" sends ageAtSendMs. Today's app holds a
  * place wider than 50 m back from the tap. Every answer under "both apps" is the one the server gave before it kept
- * the last good place (step 0234); the last part names what is new.
+ * the last good place (step 0261); the last part names what is new.
  */
 let sim: Sim;
 let rider: Rider;

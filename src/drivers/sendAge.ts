@@ -26,7 +26,7 @@ export function resendAgeMs(fix: { resentAt?: string | undefined; measuredAt: st
   return Number.isFinite(age) ? Math.max(0, age) : 0;
 }
 
-/** The parts of a driver_locations row that say whose place it is and from when (migration 0234). */
+/** The parts of a driver_locations row that say whose place it is and from when (migration 0261). */
 export type StoredPlace = { wide?: boolean | undefined; good_at?: Date | null | undefined; heard_at?: Date | null | undefined; measured_at: Date; received_at: Date };
 
 /** LOC-5: the row holds a place of the car; false when only wide positions were ever heard (its lat / lng are then no place). */

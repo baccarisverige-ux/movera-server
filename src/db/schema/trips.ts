@@ -208,7 +208,7 @@ export interface TripLocationsTable {
   heading: number | null;
   speed_mps: number | null;
   moving: Generated<boolean>;
-  /** contract.json#sendAge.noWidth (migration 0234): true = no known width, from an app that sends its age: never an exact point. NULL = as before. */
+  /** contract.json#sendAge.noWidth (migration 0261): true = no known width, from an app that sends its age: never an exact point. NULL = as before. */
   no_width: ColumnType<boolean | null, boolean | null | undefined, boolean | null>;
 }
 

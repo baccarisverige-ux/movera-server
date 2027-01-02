@@ -81,7 +81,7 @@ function nearCondition(ex: Executor, where: Near, now: Date) {
 /**
  * Owner 26 Dec (Rules decisions/session-2026-12-26-account2-answers.md:15, :17): the drivers whose good place does not count
  * but whose newest rough place does (drivers/fixAge.ts heardCounts), by that rough place: offers are made from it. Only rows
- * whose newest position is wide, on the partial index driver_locations_heard_zone (migration 0234).
+ * whose newest position is wide, on the partial index driver_locations_heard_zone (migration 0261).
  */
 function heardCondition(ex: Executor, where: Near, now: Date) {
   const freshAfter = new Date(now.getTime() - STALE_AFTER_SECONDS * 1000);

@@ -584,7 +584,7 @@ function storedPlaceSet(latest: Placed, good: Placed | undefined) {
     // Owner 26 Dec: the newest heard place, wide or not, for offers only (fixAge.ts offerPlace).
     heard_lat: pick<number | null>(heard, "heard_lat"), heard_lng: pick<number | null>(heard, "heard_lng"), heard_measured_at: pick<Date | null>(heard, "heard_measured_at"), heard_zone_id: pick<string | null>(heard, "heard_zone_id"),
     accuracy: pick<number>(heard, "accuracy"), received_at: pick<Date>(heard, "received_at"), silent_after: pick<Date | null>(heard, "silent_after"), silent_push_due: pick<Date | null>(heard, "silent_push_due"), heard_at: pick<Date | null>(heard, "heard_at"), wide: pick<boolean>(heard, "wide"),
-    // The same place sent again keeps its first time. A row from before 0234 gets its own when a wide position follows it.
+    // The same place sent again keeps its first time. A row from before 0261 gets its own when a wide position follows it.
     good_at: sql<Date | null>`CASE
       WHEN ${place} AND driver_locations.measured_at = excluded.measured_at AND driver_locations.lat = excluded.lat AND driver_locations.lng = excluded.lng AND NOT (driver_locations.wide AND driver_locations.good_at IS NULL)
         THEN least(excluded.good_at, coalesce(driver_locations.good_at, driver_locations.received_at))
