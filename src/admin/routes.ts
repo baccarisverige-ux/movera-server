@@ -22,17 +22,13 @@ const RefreshBody = z.object({ refreshToken: z.string().min(1).max(512) });
 // contract v0.16.1 §9: the admin's own panel language; null clears it.
 const FirstName = z.string().trim().min(1).max(40).refine((v) => !v.includes("@"), "A first name, not an e-mail.");
 const MeBody = z.object({ language: z.enum(["en", "fr", "sv"]).nullable().optional(), firstName: FirstName.nullable().optional() }).strict().refine((b) => b.language !== undefined || b.firstName !== undefined, "language or firstName");
-// v0.18.371 (contract.json#settleRequestKey): a sentAt that is missing or no time is answered too_old, never refused.
-const SettleKeyBody = z.object({ key: z.string(), sentAt: z.unknown().optional() });
+// v0.18.371 (contract.json#settleRequestKey): a sentAgoMs that is missing or no whole number is answered too_old, never refused.
+const SettleKeyBody = z.object({ key: z.string(), sentAgoMs: z.unknown().optional() });
 const SETTLE_KEY_ROUTE = `${API_PREFIX}/admin/request-keys/settle`;
-/** A key may have been swept after IDEMPOTENCY_KEY_TTL_MS; an hour before that, "not there" no longer means "never ran". The same hour covers an admin's clock that runs ahead. */
+/** A key may have been swept after IDEMPOTENCY_KEY_TTL_MS; an hour before that, "not there" no longer means "never ran". */
 const SETTLE_KEY_MARGIN_MS = 60 * 60 * 1000;
-function keyStillKept(sentAt: unknown, now: Date): boolean {
-  const read = z.string().datetime({ offset: true }).safeParse(sentAt);
-  if (!read.success) return false;
-  const age = now.getTime() - new Date(read.data).getTime();
-  return age >= -SETTLE_KEY_MARGIN_MS && age <= IDEMPOTENCY_KEY_TTL_MS - SETTLE_KEY_MARGIN_MS;
-}
+/** The age is the difference of two readings of the page's own clock, so a clock that is wrong does not matter. */
+const keyStillKept = (sentAgoMs: unknown): boolean => z.number().int().min(0).max(IDEMPOTENCY_KEY_TTL_MS - SETTLE_KEY_MARGIN_MS).safeParse(sentAgoMs).success;
 const AdminIdParam = z.object({ adminId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) });
 
 export async function adminAuthRoutes(app: FastifyInstance, deps: AdminDeps): Promise<void> {
@@ -96,7 +92,7 @@ export async function adminAuthRoutes(app: FastifyInstance, deps: AdminDeps): Pr
     const key = readIdempotencyKey(body.key);
     const now = deps.clock?.() ?? new Date();
     return deps.db.transaction().execute(async (trx) => {
-      const { settled, first } = await settleKey(trx, { actor: "admin", subjectId: who.subjectId, key, method: "POST", route: SETTLE_KEY_ROUTE, mayTake: keyStillKept(body.sentAt, now) });
+      const { settled, first } = await settleKey(trx, { actor: "admin", subjectId: who.subjectId, key, method: "POST", route: SETTLE_KEY_ROUTE, mayTake: keyStillKept(body.sentAgoMs) });
       if (settled.outcome !== "too_old") await audit(trx, { adminId: who.subjectId, action: "admin.request_key.settled", targetType: "request_key", targetId: key, detail: { outcome: settled.outcome, ...first }, at: now });
       return settled;
     });

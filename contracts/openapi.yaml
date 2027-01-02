@@ -72837,17 +72837,20 @@ components:
       additionalProperties: false
       required:
       - key
-      description: 'v0.18.371 (contract.json#settleRequestKey): { key, sentAt }: key = the Idempotency-Key of the earlier
-        request (16 to 128 characters, else 400 idempotency_key_invalid); sentAt = when the page sent it. A missing or unreadable
-        sentAt, or one more than an hour ahead of the server''s clock, is answered too_old, never refused.'
+      description: 'v0.18.371 (contract.json#settleRequestKey): { key, sentAgoMs }: key = the Idempotency-Key of the earlier
+        request (16 to 128 characters, else 400 idempotency_key_invalid); sentAgoMs = how long ago the page sent it, in whole
+        milliseconds, 0 or more: the page''s clock now minus the page''s clock then, so a clock that is wrong does not matter.
+        Never a clock time. A sentAgoMs that is missing, negative or no whole number is answered too_old, never refused.'
       properties:
         key:
           type: string
           minLength: 16
           maxLength: 128
           description: The Idempotency-Key of the earlier request.
-        sentAt:
-          $ref: '#/components/schemas/Timestamp'
+        sentAgoMs:
+          type: integer
+          minimum: 0
+          description: How long ago the page sent it, by the page's own clock.
     SettledRequestKey:
       type: object
       additionalProperties: false
@@ -72859,8 +72862,8 @@ components:
         the key in the same transaction, so that request arriving later is 409 conflict, reason idempotency_key_reused. A
         request that was refused, or that failed, also never ran: only 2xx answers are kept. let_go: This key was settled
         as never_ran before; nothing changes. too_old: The server keeps a key for 24 hours after its request. One that is
-        not there and was sent more than 23 hours ago may have been swept, so the server cannot say: nothing is written and
-        the key is not taken. A key that is still there is answered ran or let_go, whatever its time.'
+        not there and whose sentAgoMs is more than 23 hours (82800000) may have been swept, so the server cannot say: nothing
+        is written and the key is not taken. A key that is still there is answered ran or let_go, whatever its age.'
       properties:
         outcome:
           type: string

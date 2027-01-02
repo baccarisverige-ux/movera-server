@@ -4,7 +4,7 @@ _SK = C["settleRequestKey"]
 S["SettleRequestKeyRequest"] = {"type": "object", "additionalProperties": False, "required": ["key"],
     "description": "v0.18.371 (contract.json#settleRequestKey): " + _SK["body"],
     "properties": {"key": {"type": "string", "minLength": 16, "maxLength": 128, "description": "The Idempotency-Key of the earlier request."},
-                   "sentAt": {**ref("Timestamp")}}}
+                   "sentAgoMs": {"type": "integer", "minimum": 0, "description": "How long ago the page sent it, by the page's own clock."}}}
 S["SettledRequestKey"] = {"type": "object", "additionalProperties": False, "required": ["outcome"],
     "description": "v0.18.371 (contract.json#settleRequestKey). ran: " + _SK["ran"] + " never_ran: " + _SK["neverRan"] + " let_go: " + _SK["letGo"] + " too_old: " + _SK["tooOld"],
     "properties": {"outcome": {"type": "string", "enum": _SK["outcomes"]},
