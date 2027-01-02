@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.356",
+  "version": "0.18.357",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -1381,6 +1381,7 @@
       "pricing",
       "dispatch"
     ],
+    "oneCurrency": "v0.18.357 (job TEN OF TEN, owner 2027-01-01, point 5: the server is the only judge): every money amount of country_rules, rider_app_config and driver_app_config is in the document's own currency, as every price of a pricing document is (pricing.priceMax). An admin's save, publish or restore with another one: 400 invalid_request, reason invalid_document, the message names the field, nothing saved (driverPayRequest.minAmount, moveraCredit.weeklyCapPerDriver and a switched-on driverOwesLimit keep their own reasons). One that is already live and unchanged may stay only where a ride ignores it (tip buttons, raise steps and waiting terms); anywhere else it is refused until it is corrected. The server's own rewrites never stop on it. A ride never uses such an amount from a document of before: a cancel rule with a limit in another currency is read as no rule (no cancel fee), a pickup pay rate as none (no pickup pay), a staff bonus limit as missing (the country's default).",
     "mustMatch": [
       "RiderAppConfig.waiting.byCategory and DriverAppConfig.waiting.byCategory = pricing.categories[].waiting",
       "RiderAppConfig.pickupFee.byCategory and DriverAppConfig.pickupPay.byCategory[].riderFee = pricing.categories[].riderPickupFee",

@@ -1,11 +1,11 @@
-# Movera API v0.18.356 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.357 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.356
+  version: 0.18.357
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.356 in this folder; this file must agree with them.
+    v0.18.357 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.356
+  version: 0.18.357
   source: contract.json
 paths:
   /auth/otp/request:
@@ -41155,7 +41155,8 @@ components:
         them. While a zone''s rules (own or standard) are live, PUT and publish of that zone''s app documents take those three
         fields from them, whatever the admin sent; the dispatch driver bonus limit of a trip is its zone''s rules. The admin
         panel publishes to exactly the zones chosen at the top (''All zones'' = every zone of the country it may work in,
-        each as its own) and to the standard only when it is chosen.'
+        each as its own) and to the standard only when it is chosen. v0.18.357: every amount is in the document''s own currency,
+        and when an admin''s save is refused: contract.json#configDocs.oneCurrency.'
       required:
       - version
       - publishedAt
@@ -43546,8 +43547,8 @@ components:
           minLength: 1
     RiderAppConfig:
       type: object
-      description: Per-zone rider document built by Admin exporters. Unknown keys are ignored; missing keys fall back to the
-        app seed.
+      description: 'Per-zone rider document built by Admin exporters. Unknown keys are ignored; missing keys fall back to
+        the app seed. v0.18.357: every amount is in the document''s own currency, and when an admin''s save is refused: contract.json#configDocs.oneCurrency.'
       required:
       - version
       - publishedAt
@@ -43970,8 +43971,8 @@ components:
               default: true
     DriverAppConfig:
       type: object
-      description: Per-zone driver document built by Admin exporters. Unknown keys are ignored; missing keys fall back to
-        the app seed.
+      description: 'Per-zone driver document built by Admin exporters. Unknown keys are ignored; missing keys fall back to
+        the app seed. v0.18.357: every amount is in the document''s own currency, and when an admin''s save is refused: contract.json#configDocs.oneCurrency.'
       required:
       - version
       - publishedAt
