@@ -21,6 +21,14 @@ export type FeeRule = {
   max: Money | null;
 };
 
+/**
+ * The rule a ride in `currency` uses: none when its min or max is in another currency (a settings document from before
+ * the server refused that, or the copy a booked ride kept of it). No rule = no cancel fee, never a wrong amount.
+ */
+export function ruleIn(rule: FeeRule | null | undefined, currency: string): FeeRule | null {
+  return rule && [rule.min, rule.max].every((limit) => !limit || limit.currency === currency) ? rule : null;
+}
+
 export type CancelFeeInput = {
   kind: "live" | "reservation";
   rule: FeeRule;

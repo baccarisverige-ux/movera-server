@@ -16,6 +16,9 @@ import { eraseFleetDocumentNumbers } from "../documents/documentNumbers.js";
 import { newId } from "../ids.js";
 import { eraseOwnedFleetSellerData } from "../drivers/sellerDetails.js";
 import { eraseOldContacts } from "./oldContacts.js";
+import { driverContacts, driverCountry } from "./phoneData.js";
+import { render, type Text } from "../alerts/kinds.js";
+import { SOS_SMS_KIND, sosSmsNumber } from "../safety/sosContactsSms.js";
 
 /**
  * contract v0.18.134 (contract.json#accountDeletion; owner button 2026-11-20 "Accept, keep debt (Rec.)", Rules
@@ -226,6 +229,73 @@ async function waitingReason(ex: Executor, a: Due, now: Date, setting: Setting):
   return setting.eraseEnabled ? null : "erase_off";
 }
 
+/** Which argument of an alert's title is the rider's name, by kind (the titles of src/alerts/detector.ts). */
+const RIDER_IN_ALERT_TITLE: Record<string, number> = {
+  sos: 0, sos_slow: 0, ticket_open: 0, long_wait: 0, no_driver_nearby: 0, payment_failed: 0, rider_cancels: 0, late_reservation: 0,
+  booked_no_driver_ended: 0, booked_taken_back: 0, booked_late: 0, booked_at_risk: 0, booked_not_started: 1,
+};
+
+/**
+ * contract.json#accountDeletion.erase (v0.18.352): the rider's first name and her guests' names in the copies of her rides.
+ * - trip_events: a stored picture loses the same two keys as a read of the ride itself after the erase (projection.ts).
+ * - the driver's "time to drive" notice (bookedRideSeen.leaveNowName): the text as it is when no name is known.
+ * - an alert in the admin: "Rider", the word the alert has for a rider without a name.
+ * Found by the ride, never by the name: another rider with the same name is not touched, a name she changed is found too.
+ */
+async function eraseRiderNameCopies(trx: Trx, riderId: string): Promise<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  const rides = sql`SELECT trip_id FROM trips WHERE rider_id = ${riderId}`;
+  const pictures = await sql`UPDATE trip_events SET projection = projection - 'rider' - 'guestName'
+    WHERE trip_id IN (${rides}) AND jsonb_typeof(projection) = 'object' AND jsonb_exists_any(projection, ARRAY['rider', 'guestName'])`.execute(trx);
+  counts["trip_events_names"] = Number(pictures.numAffectedRows ?? 0n);
+
+  type Notice = { notification_id: string; title: string; data: { riderFirstName: string; texts?: { title?: Record<string, string> } } };
+  const notices = (await sql<Notice>`SELECT notification_id, title, data FROM notifications
+    WHERE trip_id IN (${rides}) AND audience = 'driver' AND coalesce(data->>'riderFirstName', '') <> ''`.execute(trx)).rows;
+  for (const n of notices) {
+    const end = ` · ${n.data.riderFirstName}`;
+    const cut = (text: string) => (text.endsWith(end) ? text.slice(0, -end.length) : text);
+    const titles = n.data.texts?.title;
+    const data = { ...n.data, riderFirstName: "", ...(titles ? { texts: { ...n.data.texts, title: Object.fromEntries(Object.entries(titles).map(([l, t]) => [l, cut(t)])) } } : {}) };
+    await sql`UPDATE notifications SET title = ${cut(n.title)}, data = ${JSON.stringify(data)}::jsonb WHERE notification_id = ${n.notification_id}`.execute(trx);
+  }
+  counts["notifications_names"] = notices.length;
+
+  const alerts = (await sql<{ alert_id: string; kind: string; title_t: Text }>`SELECT alert_id, kind, title_t FROM admin_alerts_live
+    WHERE kind = ANY(${Object.keys(RIDER_IN_ALERT_TITLE)}) AND CASE
+      WHEN kind IN ('sos', 'sos_slow') THEN ref->>'incidentId' IN (SELECT incident_id FROM incidents WHERE rider_id = ${riderId} AND raised_by = 'rider')
+      WHEN kind = 'ticket_open' THEN ref->>'ticketId' IN (SELECT ticket_id FROM support_tickets WHERE rider_id = ${riderId} AND driver_id IS NULL)
+      ELSE ref->>'riderId' = ${riderId} END`.execute(trx)).rows;
+  counts["alerts_names"] = 0;
+  for (const alert of alerts) {
+    const i = RIDER_IN_ALERT_TITLE[alert.kind]!;
+    const { t, a, x } = alert.title_t;
+    if (a[i] === undefined || x?.includes(i)) continue;
+    const text: Text = { t, a: a.map((v, n) => (n === i ? "Rider" : v)), x: [...(x ?? []), i].sort((m, n) => m - n) };
+    await sql`UPDATE admin_alerts_live SET title = ${render(text)}, title_t = ${JSON.stringify(text)}::jsonb WHERE alert_id = ${alert.alert_id}`.execute(trx);
+    await sql`UPDATE admin_alert_records SET title = ${render(text)} WHERE alert_id = ${alert.alert_id}`.execute(trx);
+    counts["alerts_names"] += 1;
+  }
+  return counts;
+}
+
+/**
+ * contract.json#accountDeletion.erase (v0.18.352): the SOS messages sent to a driver's emergency contacts. A message does
+ * not name the driver: his case does, its feed keeps the moment its messages were written (contactsSms.at, the first
+ * one), which is their created_at. So a contact he changed or removed since is found too, and another driver's messages
+ * to the same contact stay. Two drivers' cases in the same millisecond: only the numbers he has now.
+ */
+async function eraseContactMessages(trx: Trx, driverId: string): Promise<number> {
+  const country = await driverCountry(trx, driverId);
+  const numbers = (await driverContacts(trx, driverId)).items.flatMap((c) => [sosSmsNumber(c.phone, country), c.phone]).filter((n): n is string => typeof n === "string");
+  const moments = sql`SELECT i.incident_id, i.driver_id, min((e.incident->'contactsSms'->>'at')::timestamptz) AS at
+    FROM incidents i JOIN incident_events e ON e.incident_id = i.incident_id WHERE e.incident->'contactsSms' ? 'at' GROUP BY 1, 2`;
+  const gone = await sql`WITH moments AS (${moments}) DELETE FROM sms_outbox s USING moments m
+    WHERE m.driver_id = ${driverId} AND s.kind = ${SOS_SMS_KIND} AND s.created_at = m.at
+      AND (s.phone = ANY(${numbers}) OR NOT EXISTS (SELECT 1 FROM moments o WHERE o.at = m.at AND o.driver_id IS DISTINCT FROM m.driver_id))`.execute(trx);
+  return Number(gone.numAffectedRows ?? 0n);
+}
+
 /** Deletes the rows that hang off one account and empties its row in place (the id stays: money rows point at it). */
 async function eraseOne(trx: Trx, a: Due, now: Date): Promise<Record<string, number>> {
   const counts: Record<string, number> = {};
@@ -292,6 +362,7 @@ async function eraseOne(trx: Trx, a: Due, now: Date): Promise<Record<string, num
     await run("trips_guest_name", sql`UPDATE trips SET guest_name = NULL WHERE rider_id = ${a.id} AND guest_name IS NOT NULL`);
     // M5 (contract.json#accountDeletion.erase): the first name each ride kept for its driver goes too; the rating stays.
     await run("trips_rider_first_name", sql`UPDATE trips SET rider_summary = rider_summary - 'firstName' WHERE rider_id = ${a.id} AND jsonb_typeof(rider_summary) = 'object' AND jsonb_exists(rider_summary, 'firstName')`);
+    Object.assign(counts, await eraseRiderNameCopies(trx, a.id));
     await run("driver_reviews_name", sql`UPDATE driver_reviews SET name = NULL WHERE name IS NOT NULL AND trip_id IN (SELECT trip_id FROM trips WHERE rider_id = ${a.id})`);
     await trx
       .updateTable("riders")
@@ -300,6 +371,8 @@ async function eraseOne(trx: Trx, a: Due, now: Date): Promise<Record<string, num
       .where("erased_at", "is", null)
       .execute();
   } else {
+    // Before his contacts go: the messages sent to them.
+    counts["sms_outbox_contacts"] = await eraseContactMessages(trx, a.id);
     await run("driver_phone_data", sql`DELETE FROM driver_phone_data WHERE driver_id = ${a.id}`);
     await run("driver_locations", sql`DELETE FROM driver_locations WHERE driver_id = ${a.id}`);
     await run("documents", sql`DELETE FROM documents WHERE driver_id = ${a.id}`);
