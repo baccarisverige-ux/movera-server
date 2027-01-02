@@ -586,17 +586,17 @@ describe("the driver who holds a booked ride is gone in the last hour", () => {
     expect(await row(tripId)).toMatchObject({ status: "accepted", driver_id: a.id });
     expect(await lostNotices(tripId)).toBe(0);
   }
-  /** Not his any more, told once; the other driver near is asked before the pickup time. */
-  async function isLost(tripId: string, at: string) {
+  /** Not his any more, told once (`notices`; never when his account is not active: he was not offline); the other driver near is asked before the pickup time. */
+  async function isLost(tripId: string, at: string, notices = 1) {
     const t = await row(tripId);
     expect(t.driver_id).not.toBe(a.id);
     expect(t.cancelled_driver_ids).toContain(a.id);
-    expect(await lostNotices(tripId)).toBe(1);
+    expect(await lostNotices(tripId)).toBe(notices);
     if (sim.clock.now.getTime() < Date.parse(at) - 5 * 60_000) await passTo(at, -5);
     else await pass(1);
     expect(await sim.db.selectFrom("offers").select("offer_id").where("trip_id", "=", tripId).where("driver_id", "=", b.id).execute()).not.toHaveLength(0);
     expect(await sim.db.selectFrom("offers").select("offer_id").where("trip_id", "=", tripId).where("driver_id", "=", a.id).execute()).toHaveLength(0);
-    expect(await lostNotices(tripId)).toBe(1);
+    expect(await lostNotices(tripId)).toBe(notices);
   }
 
   it("offline 70 min before pickup: lost at the first look", async () => {
@@ -630,7 +630,7 @@ describe("the driver who holds a booked ride is gone in the last hour", () => {
     const { tripId, at } = await held(50);
     await suspend(a);
     await tick();
-    await isLost(tripId, at);
+    await isLost(tripId, at, 0);
   });
 
   it("suspended while he is already offline: lost at once", async () => {
@@ -639,7 +639,7 @@ describe("the driver who holds a booked ride is gone in the last hour", () => {
     await pass(1);
     await suspend(a);
     await tick();
-    await isLost(tripId, at);
+    await isLost(tripId, at, 0);
   });
 
   it("his phone dies 50 min before pickup: set offline as always, lost 5 min after that", async () => {
@@ -748,7 +748,7 @@ describe("the driver who holds a booked ride is gone in the last hour", () => {
     try {
       await ok(a.post("/driver/fleet/start-company", { expectedVersion: d.version, company: { name: "Own AB", orgNumber: "556036-0793", address: "Storgatan 1" } }));
       await tick();
-      await isLost(tripId, at);
+      await isLost(tripId, at, 0);
     } finally {
       const own = (await sim.db.selectFrom("drivers").select("fleet_id").where("driver_id", "=", a.id).executeTakeFirstOrThrow()).fleet_id;
       await sim.db.updateTable("drivers").set({ account_type: d.account_type, fleet_id: d.fleet_id, fleet_linked_at: d.fleet_linked_at, vehicle_id: d.vehicle_id }).where("driver_id", "=", a.id).execute();
@@ -783,7 +783,7 @@ describe("the driver who holds a booked ride is gone in the last hour", () => {
       await suspend(a);
       await tick();
       expect(await row(live)).toMatchObject({ status: "in_trip", driver_id: a.id });
-      await isLost(tripId, at);
+      await isLost(tripId, at, 0);
       expect(await row(live)).toMatchObject({ status: "in_trip", driver_id: a.id });
     });
 
@@ -820,23 +820,105 @@ describe("the driver who holds a booked ride is gone in the last hour", () => {
     });
   });
 
-  it("N6 suspended 3 hours before, active again 2 hours before: he keeps it", async () => {
+  it("N6 suspended 3 hours before, active again 2 hours before: lost at once, not given back to him", async () => {
     const { tripId, at } = await held(180, 240);
     await suspend(a);
+    await tick();
+    expect(await row(tripId)).toMatchObject({ status: "requested", driver_id: null });
     await pass(60);
     await activate(a);
     await a.goOnline(PLACES.nearSergels);
-    await passTo(at, -50);
-    await isHis(tripId);
+    await pass(5);
+    expect(await row(tripId)).toMatchObject({ status: "requested", driver_id: null });
+    await isLost(tripId, at, 0);
   });
 
-  it("N7 suspended 3 hours before and still so: lost at the first look", async () => {
+  it("N7 suspended 3 hours before and still so: lost at once", async () => {
     const { tripId, at } = await held(180, 240);
     await suspend(a);
-    await passTo(at, -56);
-    await isHis(tripId);
-    await pass(1);
-    await isLost(tripId, at);
+    await tick();
+    expect((await row(tripId)).driver_id).toBeNull();
+    await isLost(tripId, at, 0);
+  });
+
+  describe("his account is stopped days before the pickup time", () => {
+    const DAYS = 3 * 24 * 60;
+    const listTimers = async (tripId: string) => (await timers(tripId)).filter((t) => !["resv_driver_reminder", "resv_go_online", "resv_offline_check", "resv_leave_check", "resv_change_ask"].includes(t.kind));
+    const lastEvent = async (tripId: string) => {
+      const e = await sim.db.selectFrom("trip_events").selectAll().where("trip_id", "=", tripId).orderBy("sequence", "desc").executeTakeFirstOrThrow();
+      const p = e.projection as Json;
+      return { kind: e.kind, status: p.status, driver: p.driver ?? null, held: p.reservation?.held ?? null };
+    };
+
+    for (const status of ["suspended", "on_hold"]) {
+      it(`${status}: back on the list in that minute with its timers, as when staff take him off`, async () => {
+        const own = await book(minutes(DAYS + 180));
+        await take(b, own);
+        await unassign(own);
+        const given = await lastEvent(own);
+        const at = minutes(DAYS);
+        const tripId = await book(at);
+        const before = await listTimers(tripId);
+        await take(a, tripId);
+        await ok(owner.post(`/admin/drivers/${a.id}/status`, { expectedVersion: (await owner.get(`/admin/drivers/${a.id}`)).body.version, accountStatus: status, note: "check" }));
+        await tick();
+        expect(await row(tripId)).toMatchObject({ status: "requested", driver_id: null });
+        expect(await timers(tripId)).toEqual(before);
+        expect(await lastEvent(tripId)).toEqual(given);
+        expect(await lostNotices(tripId)).toBe(0);
+        const list = await a.get("/driver/reservations");
+        expect(list.status).toBe(200);
+        expect(JSON.stringify(list.body)).not.toContain(tripId);
+        await activate(a);
+        await pass(10);
+        expect((await row(tripId)).driver_id).toBeNull();
+        await fresh(DAYS - 200);
+        await isLost(tripId, at, 0);
+      });
+    }
+
+    it("while 'Keep it at the new time?' is open: back on the list with every timer of the new time", async () => {
+      const { tripId, at } = await asked(240, DAYS);
+      /** Each timer and how long before the pickup time it is due; the home card counts from now. */
+      const fromPickup = async (id: string, pickup: string) => (await timers(id)).map((t) => [t.kind, t.kind === "resv_popup" ? t.due : Date.parse(pickup) - Date.parse(t.due)]);
+      await suspend(a);
+      await tick();
+      expect(await row(tripId)).toMatchObject({ status: "requested", driver_id: null });
+      const later = minutes(DAYS + 60);
+      expect(await fromPickup(tripId, at)).toEqual(await fromPickup(await book(later), later));
+      expect([await lostNotices(tripId), await told(a.id, tripId, "reservation_changed")]).toEqual([0, 0]);
+    });
+
+    it("he goes offline himself, or only his car is blocked: nothing is taken", async () => {
+      const at = minutes(DAYS);
+      const tripId = await book(at);
+      await take(a, tripId);
+      await goOffline(a);
+      await pass(10);
+      await isHis(tripId);
+      await a.goOnline(PLACES.nearSergels);
+      const d = await sim.db.selectFrom("drivers").select("vehicle_id").where("driver_id", "=", a.id).executeTakeFirstOrThrow();
+      const car = await sim.db.selectFrom("vehicles").selectAll().where("vehicle_id", "=", d.vehicle_id!).executeTakeFirstOrThrow();
+      try {
+        await ok(owner.post(`/admin/vehicles/${car.vehicle_id}/review`, { expectedVersion: car.version, decision: "blocked", note: "papers" }));
+        await pass(10);
+        await isHis(tripId);
+      } finally {
+        await sim.db.updateTable("vehicles").set({ status: car.status }).where("vehicle_id", "=", car.vehicle_id).execute();
+      }
+    });
+
+    it("he holds three: all are back on the list", async () => {
+      const held3: string[] = [];
+      for (const d of [1, 2, 3]) {
+        const tripId = await book(minutes(d * 24 * 60));
+        await take(a, tripId);
+        held3.push(tripId);
+      }
+      await suspend(a);
+      await tick();
+      for (const tripId of held3) expect(await row(tripId)).toMatchObject({ status: "requested", driver_id: null });
+    });
   });
 
   describe("N8 no server for 10 min in the last hour", () => {
@@ -1049,7 +1131,7 @@ describe("the driver who holds a booked ride is gone in the last hour", () => {
         await tick();
         expect(await row(tripId)).toMatchObject({ status: "requested", driver_id: null });
         expect((await state(tripId)).changeAsk ?? null).toBeNull();
-        await isLost(tripId, at);
+        await isLost(tripId, at, 0);
         await endsWithoutDriver(tripId, at);
       });
     }
