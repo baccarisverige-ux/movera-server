@@ -92,7 +92,7 @@ export const companyPaidSql = (payoutId: RawBuilder<unknown>) => sql<string | nu
 /** SQL: the driver who is PAID by the payout `payoutId`: the owner of the company it is paid to, null when it has none; else the driver. */
 export const payeeOfPayoutSql = (payoutId: RawBuilder<unknown>) => sql<string | null>`(SELECT CASE
     WHEN pc.fleet_id IS NOT NULL THEN (SELECT f.owner_driver_id FROM fleets f WHERE f.fleet_id = pc.fleet_id) ELSE pc.driver_id END
-    FROM (SELECT po.driver_id, ${companyPaidSql(sql.ref("po.payout_id"))} AS fleet_id FROM payouts po WHERE po.payout_id = ${payoutId}) pc)`;
+    FROM (SELECT po.driver_id, ${companyPaidSql(sql.ref("po.payout_id"))} AS fleet_id FROM payouts po WHERE po.payout_id = ${payoutId} OFFSET 0) pc)`;
 
 export type PayoutPayee = { kind: "driver" | "company"; fleetId?: string; name: string };
 /**
