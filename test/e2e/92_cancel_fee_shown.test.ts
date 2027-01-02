@@ -237,15 +237,23 @@ describe("what else may come", () => {
     expect([res.status, res.body.code]).toEqual([409, "invalid_transition"]);
   });
 
-  it("the driver's and the admin's cancel do not know the field: as before", async () => {
+  it("the driver's cancel does not know the field: as before", async () => {
     const tripId = await coming(30);
     await feeStarts();
     const back = await a.command(tripId, "cancel", { reasonCode: "rider_not_at_pickup", shownFee: FREE });
     expect(back.status, JSON.stringify(back.body)).toBe(200);
     expect(await fees(tripId)).toEqual([]);
+  });
+
+  it("the admin's cancel goes through while the rider's fee runs, whatever shownFee says", async () => {
+    const tripId = await coming(30);
+    await feeStarts();
+    expect((await feeNow(tripId)).amountMinor).toBeGreaterThan(0);
     const owner = await sim.admin("super");
     const trip = await owner.trip(tripId);
-    const ended = await owner.post(`/admin/trips/${tripId}/cancel`, { expectedVersion: trip.version, reasonCode: "other", note: "Test", shownFee: FREE });
-    expect(ended.body.reason).not.toBe("cancel_fee_changed");
+    const ended = await owner.post(`/admin/trips/${tripId}/cancel`, { expectedVersion: trip.version, reasonCode: "admin_other", note: "Test", shownFee: FREE });
+    expect(ended.status, JSON.stringify(ended.body)).toBe(200);
+    expect((await owner.trip(tripId)).status).toBe("cancelled_by_admin");
+    expect(await fees(tripId)).toEqual([]);
   });
 });
