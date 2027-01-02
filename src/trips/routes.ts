@@ -51,7 +51,7 @@ const RouteChangeAnswer = z.object({ expectedVersion: z.number().int().min(1), c
 export type TripDeps = { db: Db; router?: Router; traffic?: Router; jwtSecret: string; paymentMethods: readonly string[]; currency: string; hub?: NotificationHub; clock?: () => Date; telephony?: TelephonyProvider; nearbyCacheMs?: number; nearbyRoads?: NearbyRoads };
 
 const ID = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
-const CancelBody = z.object({ expectedVersion: z.number().int().min(1), reasonCode: z.string().min(1), note: z.string().max(1000).optional() });
+const CancelBody = z.object({ expectedVersion: z.number().int().min(1), reasonCode: z.string().min(1), note: z.string().max(1000).optional(), shownFee: z.object({ amountMinor: z.number().int().min(0), currency: z.string().regex(/^[A-Z]{3}$/) }).optional() });
 const ReasonBody = z.object({ reasonCode: z.string().min(1), note: z.string().max(1000).optional() });
 const ListQuery = z.object({
   cursor: z.string().max(512).optional(),
