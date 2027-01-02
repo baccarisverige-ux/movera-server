@@ -4,6 +4,7 @@ import type { Db } from "../db/db.js";
 import { OFFER_PUSH } from "../dispatch/offerPush.js";
 import { riderPushAlwaysSent } from "../notifications/tripPush.js";
 import { scrubText } from "../telemetry/scrub.js";
+import { forgetWarnedPhones, pushTargets } from "./devices.js";
 import type { PushSender, SendResult } from "./fcm.js";
 import { pushBody } from "./size.js";
 
@@ -161,6 +162,8 @@ export class PushDispatcher {
     // v0.18.6 (G4 decision 1): a push with push_until (a new offer) is dropped once the offer has run out.
     const due = (row: PushRow) => now.getTime() - new Date(row.created_at).getTime() <= maxAge && (row.push_until === null || new Date(row.push_until).getTime() > now.getTime());
     await Promise.all(rows.rows.filter(due).map((row) => this.pushOne(row, now)));
+    // v0.18.353: also after a warning that was too old to send.
+    for (const row of rows.rows) await forgetWarnedPhones(this.db, row);
     return rows.rows.length;
   }
 
@@ -186,7 +189,8 @@ export class PushDispatcher {
       const ringing = await this.db.selectFrom("trip_calls").select("state").where("call_id", "=", callId).executeTakeFirst();
       if (ringing?.state !== "ringing") return;
     }
-    const devices = await this.db.selectFrom("push_devices").select(["token", "platform"]).where("actor", "=", row.audience).where("subject_id", "=", row.subject_id).where("provider", "=", "fcm").execute();
+    // v0.18.353: only phones that are signed in now, and the one warning a signed-out phone still gets.
+    const devices = await pushTargets(this.db, row, now);
     // v0.18.6 (contract.json#driverOffers.push.data): a push-only row (the new-offer push) carries its own data too,
     // as strings, and the sound rule; bell notices keep the v0.18.3 data.
     const extra = row.bell === false ? Object.fromEntries(Object.entries(row.data ?? {}).map(([k, v]) => [k, String(v)])) : {};

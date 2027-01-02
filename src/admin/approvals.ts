@@ -36,8 +36,15 @@ export type RunOutcome<T> = { ran: true; result: T } | { ran: false; pending: Pe
 
 const handlers = new Map<string, ApprovalHandler>();
 
-export function registerApprovalHandler(action: string, handler: ApprovalHandler): void {
+/** Actions that cover several zones (filed with no zone): only an admin of every zone sees and decides them. */
+const everyZoneActions = new Set<string>();
+/** Money of one driver or rider: filed without a zone it belongs to the all-zones admins, until the driver has his zone. */
+const personActions = new Set<string>();
+
+export function registerApprovalHandler(action: string, handler: ApprovalHandler, options: { everyZone?: boolean; ofPerson?: boolean } = {}): void {
   handlers.set(action, handler);
+  if (options.everyZone === true) everyZoneActions.add(action);
+  if (options.ofPerson === true) personActions.add(action);
 }
 
 /** What a change reports for its audit line: the app documents a pricing publish rewrote, a restored version. */
@@ -129,7 +136,8 @@ export type ApprovalView = {
   /** v0.18.226 adminApproval: the money asked for. */
   amount?: { amountMinor: number; currency: string };
   reasonCode?: string;
-  /** v0.18.226 Part B (Fable ruling 7): a weekly payout run shows its count and its total per currency (never added). */
+  /** v0.18.226 Part B (Fable ruling 7): a weekly payout run shows its count and its total per currency (never added).
+   *  v0.18.352: so does a payout by hand that makes more than one payout (one per currency). */
   run?: { count: number; total: { amountMinor: number; currency: string }[] };
 };
 
@@ -150,14 +158,19 @@ function view(row: Selectable<ApprovalsTable>, now: Date): ApprovalView {
     ...(row.amount_minor !== null && row.amount_minor !== undefined && row.currency ? { amount: { amountMinor: Number(row.amount_minor), currency: row.currency } } : {}),
     // v0.18.226 P1 step 5 (finish.refund.reasons.approval): the refund's reason pick, shown in the queue (never changed there).
     ...(reasonCodeOf(row.payload) ? { reasonCode: reasonCodeOf(row.payload)! } : {}),
-    ...(runOf(row.payload) ? { run: runOf(row.payload)! } : {}),
+    ...(runOf(row) ? { run: runOf(row)! } : {}),
   };
 }
-const runOf = (payload: unknown): ApprovalView["run"] | null => {
-  const p = payload as { count?: unknown; total?: unknown } | null;
+type Amount = { amountMinor: number; currency: string };
+const isAmount = (m: unknown): m is Amount => typeof (m as Amount | null)?.amountMinor === "number" && typeof (m as Amount | null)?.currency === "string";
+const plain = (m: Amount): Amount => ({ amountMinor: m.amountMinor, currency: m.currency });
+const runOf = (row: Pick<Selectable<ApprovalsTable>, "action" | "payload">): ApprovalView["run"] | null => {
+  const p = row.payload as { count?: unknown; total?: unknown; preview?: unknown } | null;
+  // A payout by hand (moneyApprovals.ts PAYOUT_CREATE_ACTION): `amount` names one currency, the approval makes them all.
+  // A stored preview that is not whole shows nothing (its approval is rejected), never a part.
+  if (row.action === "money.payout_create") return Array.isArray(p?.preview) && p.preview.length > 1 && p.preview.every(isAmount) ? { count: p.preview.length, total: p.preview.map(plain) } : null;
   if (typeof p?.count !== "number" || !Array.isArray(p.total)) return null;
-  const total = p.total.filter((m): m is { amountMinor: number; currency: string } => typeof m?.amountMinor === "number" && typeof m?.currency === "string").map((m) => ({ amountMinor: m.amountMinor, currency: m.currency }));
-  return { count: p.count, total };
+  return { count: p.count, total: p.total.filter(isAmount).map(plain) };
 };
 const reasonCodeOf = (payload: unknown): string | null => {
   const code = (payload as { reasonCode?: unknown } | null)?.reasonCode;
@@ -168,6 +181,11 @@ export async function decideApproval(trx: Trx, who: Principal, approvalId: strin
   {
     const row = await trx.selectFrom("approvals").selectAll().where("approval_id", "=", approvalId).forUpdate().executeTakeFirst();
     if (row === undefined) throw new ApiError("not_found", "No such approval.", { reason: "approval_not_found" });
+    // First, so nothing about it is told; who asked hears the own-request answer below.
+    if (everyZoneActions.has(row.action) && !who.zones.includes("*") && row.requested_by !== who.subjectId) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
+    const noZone = personActions.has(row.action) && row.zone_id === null;
+    const driverZone = noZone && row.target_type === "driver" ? (await trx.selectFrom("drivers").select("zone_ids").where("driver_id", "=", row.target_id).executeTakeFirst())?.zone_ids[0] : undefined;
+    if (noZone && row.requested_by !== who.subjectId && !(driverZone ? adminCoversZone(who, driverZone) : who.zones.includes("*"))) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
     const current = view(row, now);
     if (current.status !== "pending_approval") throw new ApiError("conflict", `This approval is already ${current.status}.`, { reason: `approval_${current.status}` });
     if (row.requested_by === who.subjectId) throw new ApiError("forbidden", "A second admin must decide your own request.", { reason: "own_request" });
@@ -180,7 +198,11 @@ export async function decideApproval(trx: Trx, who: Principal, approvalId: strin
     if (decision === "approve") {
       const handler = handlers.get(row.action);
       if (handler === undefined) throw new Error(`No approval handler for ${row.action}`);
-      approvedResult = await handler(trx, row.payload as Record<string, unknown>, who.subjectId, row.requested_by, now);
+      const payload = row.payload as Record<string, unknown>;
+      // A driver who (still) has no zone: only an all-zones admin came this far, and the change runs with that reach, also
+      // when an admin of one country asked for it earlier. Any other request runs with the asker's zones.
+      const reach = noZone && row.target_type === "driver" && !driverZone ? { ...payload, _requester: { ...(payload["_requester"] as object | undefined), zones: who.zones } } : payload;
+      approvedResult = await handler(trx, reach, who.subjectId, row.requested_by, now);
     }
     // v0.18.226 Part B: a handler that finds the request no longer true (a payout run / payout that changed) rejects it
     // with the reason as the note (nothing was written); both the approver and the requester see it.
@@ -211,6 +233,17 @@ export async function listApprovals(
   let query = db.selectFrom("approvals").selectAll();
   // Like every admin list: only the admin's zones (an approval with no zone is for everyone who may decide).
   if (!who.zones.includes("*")) query = query.where((eb) => eb.or([eb("zone_id", "is", null), eb("zone_id", "in", who.zones.length ? who.zones : ["-"])]));
+  // An action of several zones: the admins of every zone, and who asked for it.
+  if (!who.zones.includes("*") && everyZoneActions.size > 0) query = query.where((eb) => eb.or([eb("action", "not in", [...everyZoneActions]), eb("requested_by", "=", who.subjectId)]));
+  // Money of a driver or rider filed without a zone: the admins of the zone the driver has now, and who asked for it.
+  if (!who.zones.includes("*") && personActions.size > 0) {
+    query = query.where((eb) => eb.or([
+      eb("action", "not in", [...personActions]),
+      eb("zone_id", "is not", null),
+      eb("requested_by", "=", who.subjectId),
+      sql<boolean>`(target_type = 'driver' AND EXISTS (SELECT 1 FROM drivers d WHERE d.driver_id = approvals.target_id AND d.zone_ids[1] = ANY(${sql.val(who.zones)}::text[])))`,
+    ]));
+  }
   if (input.targetType) query = query.where("target_type", "=", input.targetType as Selectable<ApprovalsTable>["target_type"]);
   if (statuses.length > 0) {
     const wantExpired = statuses.includes("expired");

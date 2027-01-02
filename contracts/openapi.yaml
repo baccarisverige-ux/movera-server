@@ -1,11 +1,11 @@
-# Movera API v0.18.350 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.356 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.350
+  version: 0.18.356
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.350 in this folder; this file must agree with them.
+    v0.18.356 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.350
+  version: 0.18.356
   source: contract.json
 paths:
   /auth/otp/request:
@@ -5609,7 +5609,17 @@ paths:
         its fleet''s zone; else (a car with no fleet) its driver''s first zone (drivers.zoneIds[0]); else none (null). The
         same rule judges the admin''s own zones, zoneId / zoneIds / country, the page and its total, and POST /admin/vehicles/{vehicleId}/review.
         A car with no zone is in no zone: it is left out as soon as zoneId, zoneIds or country is given, and is seen only
-        by an all-zones admin with no filter (as before).'
+        by an all-zones admin with no filter (as before). v0.18.351 (job TEN OF TEN, owner 2027-01-01): a driver with no zone
+        follows the same rule for his money: his payouts, payout adjustments, payout pause, what he owes Movera and his bank
+        details are read and changed only by an all-zones admin (else 403 zone_out_of_scope), and a request about his money,
+        or a wallet credit of a rider with no zone, that waits for a second admin is listed for and decided by all-zones admins
+        only; the admin who asked still sees his own. From the moment the driver has a zone its admins act as for any driver,
+        also on a payout or a waiting request made before. Changing the country of a driver with no zone stays as driverCountryFirst.adminSet
+        says. v0.18.352 (job TEN OF TEN, owner 2027-01-01): exactly: a call that changes something answers 403 zone_out_of_scope;
+        what is only read is not shown: a list leaves it out, and one payout by its id answers 404 (payoutById). The approval
+        of a payout run (payoutMode.approveGuard) counts a payout that has no zone by its driver''s first zone, as the list
+        does, so the run''s card and its approval hold the same payouts; while the driver has no zone only an all-zones admin
+        counts it.'
       tags:
       - Admin · Lists
       x-actor:
@@ -5949,14 +5959,16 @@ paths:
         when no trip is left. v0.18.226 (contract.json#adminApproval.partB): POST /admin/payouts (money.payout_create): the
         payout(s) it would create, each currency against its own maximum, one approval; the payouts of one driver in the last
         24 hours add up; zone = the driver''s zone. The amounts asked are kept and computed again at approval: different =
-        the approval is rejected with payout_changed, never a different amount. Held (202) only for a panel that sends approvalAware:
-        true in the body of these routes and the three refund routes; an older panel is told to reload: over the maximum without
-        it = 409 conflict reason admin_update_required, nothing filed or moved; within the maximum everything runs as before.
-        (The flag is retired later, when the admin panel''s contract-version header exists; nothing to do now.) v0.18.245:
-        for a driver paused for left_company the payout ends at the moment the driver left and starts no earlier than the
-        moment the driver joined that company (when that time is known): 409 conflict, POST /admin/payouts, a driver paused
-        for left_company: v0.18.246: everything in the range was earned before the driver joined or after the driver left;
-        it is the driver''s own and is paid after the pause is released. v0.18.245'
+        the approval is rejected with payout_changed, never a different amount. v0.18.352 (job TEN OF TEN, owner 2027-01-01):
+        when the driver''s money changes twice in the instant a payout is made, the answer is 503 unavailable, reason server_busy,
+        and nothing is made. Held (202) only for a panel that sends approvalAware: true in the body of these routes and the
+        three refund routes; an older panel is told to reload: over the maximum without it = 409 conflict reason admin_update_required,
+        nothing filed or moved; within the maximum everything runs as before. (The flag is retired later, when the admin panel''s
+        contract-version header exists; nothing to do now.) v0.18.245: for a driver paused for left_company the payout ends
+        at the moment the driver left and starts no earlier than the moment the driver joined that company (when that time
+        is known): 409 conflict, POST /admin/payouts, a driver paused for left_company: v0.18.246: everything in the range
+        was earned before the driver joined or after the driver left; it is the driver''s own and is paid after the pause
+        is released. v0.18.245'
       tags:
       - Admin · Money
       x-actor:
@@ -12749,10 +12761,13 @@ paths:
         timed clean-ups (90 / 30 / 30 days). v0.18.322 (owner 2026-12-25 ''Yes, 30 days''): the same run also removes the
         phone numbers and e-mails the person had before, and a number typed for a change and never confirmed; only the person''s
         own rows: rows of whoever has the number now, or had it earlier and still has an account, stay. What accountDeletion.kept
-        lists stays as it is. v0.18.134 (accountDeletion): v0.18.134: kept, linked only to the emptied account id: trips with
-        price, times, zone and fare lines, rider fees, wallet entries, refunds, earnings entries, payouts, ratings (stars
-        only), admin audit rows and the debt record. Swedish bookkeeping law keeps money records for 7 years; how long exactly
-        for each table, and whether trip addresses and the driver''s name on money records may go, is for the lawyer (FLAGGED,
+        lists stays as it is. v0.18.353 (job TEN OF TEN, owner 2027-01-01): the rider''s first name and her guests'' names
+        are also emptied in the stored pictures of her rides, in the driver''s ''time to drive'' notice and in the staff alerts
+        about her (each as it is written for a rider without a name); text messages sent to a driver''s emergency contacts
+        are deleted. v0.18.134 (accountDeletion): v0.18.134: kept, linked only to the emptied account id: trips with price,
+        times, zone and fare lines, rider fees, wallet entries, refunds, earnings entries, payouts, ratings (stars only),
+        admin audit rows and the debt record. Swedish bookkeeping law keeps money records for 7 years; how long exactly for
+        each table, and whether trip addresses and the driver''s name on money records may go, is for the lawyer (FLAGGED,
         not decided; owner privacy Q2 + Q5 open). Until decided: nothing in this list is erased, the driver''s first and last
         name stay on his row for the money records. v0.18.134: Account > Delete account (since v0.5.1) works with the same
         rules: on 202 it signs out and wipes the phone; 409 deletion_open_trip shows the same text. It accepts any status
@@ -21916,10 +21931,13 @@ paths:
         timed clean-ups (90 / 30 / 30 days). v0.18.322 (owner 2026-12-25 ''Yes, 30 days''): the same run also removes the
         phone numbers and e-mails the person had before, and a number typed for a change and never confirmed; only the person''s
         own rows: rows of whoever has the number now, or had it earlier and still has an account, stay. What accountDeletion.kept
-        lists stays as it is. v0.18.134 (accountDeletion): v0.18.134: kept, linked only to the emptied account id: trips with
-        price, times, zone and fare lines, rider fees, wallet entries, refunds, earnings entries, payouts, ratings (stars
-        only), admin audit rows and the debt record. Swedish bookkeeping law keeps money records for 7 years; how long exactly
-        for each table, and whether trip addresses and the driver''s name on money records may go, is for the lawyer (FLAGGED,
+        lists stays as it is. v0.18.353 (job TEN OF TEN, owner 2027-01-01): the rider''s first name and her guests'' names
+        are also emptied in the stored pictures of her rides, in the driver''s ''time to drive'' notice and in the staff alerts
+        about her (each as it is written for a rider without a name); text messages sent to a driver''s emergency contacts
+        are deleted. v0.18.134 (accountDeletion): v0.18.134: kept, linked only to the emptied account id: trips with price,
+        times, zone and fare lines, rider fees, wallet entries, refunds, earnings entries, payouts, ratings (stars only),
+        admin audit rows and the debt record. Swedish bookkeeping law keeps money records for 7 years; how long exactly for
+        each table, and whether trip addresses and the driver''s name on money records may go, is for the lawyer (FLAGGED,
         not decided; owner privacy Q2 + Q5 open). Until decided: nothing in this list is erased, the driver''s first and last
         name stay on his row for the money records. v0.18.134: Profile > Delete my account: a confirm step (what closes at
         once, what is kept, 30 days), then the request; on 202 the app signs out and wipes the phone; 409 deletion_open_trip
@@ -40911,7 +40929,9 @@ components:
           - total
           description: 'v0.18.226 (contract.json#adminApproval.partB): GET /admin/approvals: a weekly payout run''s row carries
             run { count, total [Money] } (the count of payouts and the total per currency, never added); amount stays the
-            currency most over its maximum.'
+            currency most over its maximum. v0.18.352 (job TEN OF TEN, owner 2027-01-01): a payout by hand that makes more
+            than one payout (one per currency) carries run too: every amount its approval makes; one payout: no run, amount
+            says it.'
           properties:
             count:
               type: integer
@@ -42328,7 +42348,8 @@ components:
               a bad pair is read with the defaults (100 / 200).'
     AmountOption:
       type: object
-      description: One admin-editable amount (tip or raise-offer step) in the zone's currency.
+      description: 'One admin-editable amount (tip or raise-offer step) in the zone''s currency. v0.18.356: the limits of
+        a list, and when an admin''s save is refused: contract.json#pricing.tipAndRaiseMax.'
       required:
       - amount
       - enabled
@@ -43472,8 +43493,12 @@ components:
             $ref: '#/components/schemas/TestAccount'
     PushDeviceRequest:
       type: object
-      description: POST /push/devices { token, provider, platform, appVersion?, locale? } registers the device for push, keyed
-        by token and actor; POST /push/devices/unregister { token } on sign-out. The same for rider and driver.
+      description: 'POST /push/devices { token, provider, platform, appVersion?, locale? } registers the device for push,
+        keyed by token and actor; POST /push/devices/unregister { token } on sign-out. The same for rider and driver. v0.18.354:
+        a push goes only to a phone whose sign-in is alive when it is sent; a sign-in ended by the server loses its push address.
+        One exception: a phone whose sign-in was just ended by a sign-in on another phone or by a change of the phone number
+        or e-mail still gets the notice about that one event (signed_in_elsewhere, phone_changed, email_changed), once, and
+        nothing else.'
       required:
       - token
       - provider
@@ -44562,8 +44587,17 @@ components:
           $ref: '#/components/schemas/Money'
     CategoryPricing:
       type: object
-      description: One category's prices in a zone (admin Pricing; zonePricing.ts CategoryPrice + commission + rider pickup
-        fee).
+      description: 'One category''s prices in a zone (admin Pricing; zonePricing.ts CategoryPrice + commission + rider pickup
+        fee). v0.18.355 (job TEN OF TEN, owner 2027-01-01, point 5: the server is the only judge): the highest prices of a
+        zone''s or a country standard''s pricing document, by its currency, in minor units. They are the admin Pricing page''s
+        own numbers, there against a typing mistake, and not new ones. An admin''s save, publish or restore with a higher
+        price: 400 invalid_request, reason invalid_document, the message names each field, nothing saved. A higher price that
+        is already live in the zone (or in the standard the zone uses) may stay as it is, so its other prices can still be
+        changed; only a new or changed price above the highest is refused; a fixed route counts as live only as the same route
+        (id, from, to, places, car type, price), and as often as it is live. Every price of the document is in the document''s
+        own currency, also one that is already live: else the same 400 invalid_document. The server''s own rewrites (a car
+        type archived in every zone) never stop on it. The cleaning fee has its own maximum, cleaningFeeMax. The numbers:
+        contract.json#pricing.priceMax.'
       required:
       - enabled
       - base
@@ -44708,9 +44742,11 @@ components:
               maximum: 72
               default: 24
               description: Hours after the ride's end the driver may ask.
+      description: 'v0.18.355: the highest prices, and when a higher one is refused: contract.json#pricing.priceMax.'
     FixedRoute:
       type: object
-      description: 'A fixed price between two admin-named places: replaces base + distance + time; no surge, minimum or maximum.'
+      description: 'A fixed price between two admin-named places: replaces base + distance + time; no surge, minimum or maximum.
+        v0.18.355: the highest prices, and when a higher one is refused: contract.json#pricing.priceMax.'
       required:
       - id
       - from
@@ -53732,7 +53768,7 @@ components:
         ''Free wait at each stop''). A null field keeps the value it would have without the rule. Money fields are Money in
         the zone''s currency; a Money in another currency is ignored (the category value stays). rideTypes.scheduled.freeWaitMin
         is the reservation policy''s included waiting (the admin publishes it there). The rider document gets the same fields
-        when served (GET /rider/config).'
+        when served (GET /rider/config). v0.18.356: the ranges, and when an admin''s save is refused: contract.json#arrivedWaiting.rules.limits.'
       properties:
         'on':
           type: boolean

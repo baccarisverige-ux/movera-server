@@ -8,7 +8,8 @@ import { adminDriverPay } from "../trips/finish.js";
 import { fileApproval, registerApprovalHandler, runOrRequest, type PendingApproval } from "./approvals.js";
 import { audit } from "./audit.js";
 import { createPayoutAdjustment, type PayoutAdjustmentBody } from "./payoutDetails.js";
-import { approvePayoutRun, createPayout, makePayouts } from "./payouts.js";
+import { driverInScope } from "./driversOwing.js";
+import { approvePayoutRun, createPayout, makePayouts, type PayoutRow } from "./payouts.js";
 import type { SecondFactorProof } from "./secondFactor.js";
 import { adminDriverBonus, adminLostDriverBonus, adminReverseNoShow, type BonusGate } from "./trips.js";
 import { insideCompany } from "../payments/companyStop.js";
@@ -128,7 +129,7 @@ registerApprovalHandler(WALLET_CREDIT_ACTION, async (trx, payload, approvedBy, r
   void _requester; void gateMinor; void gateCurrency;
   const current = laterApproval(approvedBy, requestedBy) ? (await trx.selectFrom("riders").select("version").where("rider_id", "=", riderId).executeTakeFirst())?.version : undefined;
   return creditRiderWallet(trx, requester(payload, requestedBy), riderId, { ...(body as WalletCreditInput), expectedVersion: current ?? (body as WalletCreditInput).expectedVersion }, now);
-});
+}, { ofPerson: true });
 
 /* ---- (6) a payout made by hand: per driver, rolling 24 h; zone = the driver's zone; payout_changed at approval */
 type PayoutCreateBody = { driverId: string; from: string; to: string; note?: string };
@@ -136,22 +137,61 @@ export async function payoutPreview(trx: Trx, body: PayoutCreateBody, now: Date)
   const { from, to } = await insideCompany(trx, body.driverId, new Date(body.from), new Date(body.to));
   return dryRun(trx, async () => (await makePayouts(trx, { driverId: body.driverId, from, to, source: "manual", by: null }, now)).map((p) => ({ amountMinor: Number(p.amount_minor), currency: p.currency })).sort((a, b) => a.currency.localeCompare(b.currency)));
 }
+/**
+ * The same payouts by their amounts and currencies, in any order (the stored preview does not keep its text form); a
+ * preview that is not a list of amounts is never the same. If SPLIT_BY_PAYEE (payouts.ts) is ever on, this must carry the payee.
+ */
+function sameAmounts(made: readonly { amountMinor: number; currency: string }[], asked: unknown): boolean {
+  if (!Array.isArray(asked)) return false;
+  const key = (list: readonly ({ amountMinor?: unknown; currency?: unknown } | null)[]) => list.map((m) => `${String(m?.currency)} ${String(m?.amountMinor)}`).sort().join("|");
+  return key(made) === key(asked);
+}
+class PayoutChanged extends Error {}
+/** createPayout's check: the payouts really made are these, else PayoutChanged (who calls undoes what was made). */
+const madeAs = (asked: unknown) => (made: PayoutRow[]) => {
+  if (!sameAmounts(made.map((p) => ({ amountMinor: Number(p.amount_minor), currency: p.currency })), asked)) throw new PayoutChanged();
+};
+/**
+ * The maximum is judged on a count, the payout is made after it, and his money can change in between: made is compared
+ * with counted. Different = everything is undone (a used two-step code too) and it is counted and judged once more;
+ * different again = the busy answer, nothing made.
+ */
 export async function payoutCreateGated(trx: Trx, who: Principal, body: PayoutCreateBody & Gate, now: Date) {
   const { aware, secondFactor, ...rest } = body;
+  await driverInScope(trx, who, rest.driverId); // first: a request he could never be paid by is not filed
+  for (let round = 0; round < 2; round++) {
+    await sql`SAVEPOINT payout_judged`.execute(trx);
+    try {
+      return await countedAndMade(trx, who, rest, { aware, secondFactor }, now);
+    } catch (error) {
+      if (!(error instanceof PayoutChanged)) throw error;
+      await sql`ROLLBACK TO SAVEPOINT payout_judged`.execute(trx);
+    }
+  }
+  throw new ApiError("unavailable", "The server is busy. Try again in a moment.", { reason: "server_busy", retryAfterSeconds: 2 });
+}
+async function countedAndMade(trx: Trx, who: Principal, rest: PayoutCreateBody, { aware, secondFactor }: Gate, now: Date) {
   const preview = await payoutPreview(trx, rest, now);
-  if (preview.length === 0) return { status: 201, body: await createPayout(trx, who, rest, now) }; // its own "nothing to pay" answer
+  if (preview.length === 0) return { status: 201, body: await createPayout(trx, who, rest, now, madeAs(preview)) }; // its own "nothing to pay" answer
   const zoneId = await driverZone(trx, rest.driverId);
   // Each currency against its own maximum; the largest share of its maximum decides (one approval for the request).
   const over = await mostOver(trx, preview);
   const ran = await gated(trx, who, { action: PAYOUT_CREATE_ACTION, targetType: "driver", targetId: rest.driverId, zoneId, permission: "finance.edit", amountMinor: over.amountMinor, currency: over.currency, window: { kind: "day" }, payload: { ...rest, preview } }, { aware, secondFactor }, now);
   return ran.status === 200 ? { status: 201, body: ran.body } : ran;
 }
-registerApprovalHandler(PAYOUT_CREATE_ACTION, async (trx, payload, _by, requestedBy, now) => {
-  const body = payload as unknown as PayoutCreateBody & { preview: Array<{ amountMinor: number; currency: string }> };
-  const again = await payoutPreview(trx, body, now);
-  if (JSON.stringify(again) !== JSON.stringify(body.preview)) return reject("payout_changed", "The payout changed since it was asked. Ask again.");
-  return createPayout(trx, requester(payload, requestedBy), { driverId: body.driverId, from: body.from, to: body.to, ...(body.note ? { note: body.note } : {}) }, now);
-});
+registerApprovalHandler(PAYOUT_CREATE_ACTION, async (trx, payload, approvedBy, requestedBy, now) => {
+  const body = payload as unknown as PayoutCreateBody & { preview?: unknown };
+  // What a second admin approved is compared with the payouts that are really made, not with a count before them: his money
+  // can change in between. Different = everything is undone. Made at once: payoutCreateGated undoes it and judges again.
+  await sql`SAVEPOINT payout_by_hand`.execute(trx);
+  try {
+    return await createPayout(trx, requester(payload, requestedBy), { driverId: body.driverId, from: body.from, to: body.to, ...(body.note ? { note: body.note } : {}) }, now, madeAs(body.preview));
+  } catch (error) {
+    if (!(error instanceof PayoutChanged) || !laterApproval(approvedBy, requestedBy)) throw error;
+    await sql`ROLLBACK TO SAVEPOINT payout_by_hand`.execute(trx);
+    return reject("payout_changed", "The payout changed since it was asked. Ask again.");
+  }
+}, { ofPerson: true });
 
 /** The currency whose amount is the largest share of its maximum (a currency without a maximum is always first). */
 async function mostOver(trx: Trx, amounts: Array<{ amountMinor: number; currency: string }>): Promise<{ amountMinor: number; currency: string }> {
@@ -169,17 +209,18 @@ export async function payoutRunGated(trx: Trx, who: Principal, body: RunBody & G
   const over = await mostOver(trx, preview.total);
   return gated(trx, who, { action: PAYOUT_RUN_ACTION, targetType: "payout", targetId: `${rest.country}:${new Date(rest.periodEnd).toISOString()}`, zoneId: null, permission: "finance.edit", amountMinor: over.amountMinor, currency: over.currency, window: { kind: "none" }, payload: { ...rest, count: preview.approved, total: preview.total } }, { aware, secondFactor }, now);
 }
-registerApprovalHandler(PAYOUT_RUN_ACTION, async (trx, payload, _by, requestedBy, now) => {
+registerApprovalHandler(PAYOUT_RUN_ACTION, async (trx, payload, approvedBy, requestedBy, now) => {
   const { _requester, gateMinor, gateCurrency, count, total, ...body } = payload as Record<string, unknown>;
   void _requester; void gateMinor; void gateCurrency; void count; void total;
   try {
     return await approvePayoutRun(trx, requester(payload, requestedBy), body as unknown as RunBody, now);
   } catch (error) {
-    // BQ-V38: the run as it is now must be the run that was asked (checked before anything is written).
-    if (error instanceof ApiError && error.options.reason === "run_changed") return reject("run_changed", "The run changed since it was asked. Ask again.");
+    // BQ-V38: the run as it is now must be the run that was asked (checked before anything is written). Approved at once: the
+    // admin gets the refusal itself, 409 run_changed with the new numbers; only a request that waited is rejected.
+    if (laterApproval(approvedBy, requestedBy) && error instanceof ApiError && error.options.reason === "run_changed") return reject("run_changed", "The run changed since it was asked. Ask again.");
     throw error;
   }
-});
+}, { everyZone: true });
 
 /* ---- (10) payout adjustments: |amount| both ways, per driver rolling 24 h; zone = the driver's zone */
 export async function payoutAdjustmentGated(trx: Trx, who: Principal, driverId: string, body: PayoutAdjustmentBody & Gate, now: Date) {
@@ -191,7 +232,7 @@ registerApprovalHandler(PAYOUT_ADJUSTMENT_ACTION, async (trx, payload, _by, requ
   const { driverId, _requester, gateMinor, gateCurrency, ...body } = payload as Record<string, unknown> & { driverId: string };
   void _requester; void gateMinor; void gateCurrency;
   return createPayoutAdjustment(trx, requester(payload, requestedBy), driverId, body as unknown as PayoutAdjustmentBody, now);
-});
+}, { ofPerson: true });
 
 /* ---- (11) driver pay change: |change| both ways, per trip all time (with the fare / pay changes of trip.adjust) */
 type DriverPayBody = Parameters<typeof adminDriverPay>[3];

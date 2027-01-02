@@ -204,6 +204,7 @@ describe("payouts: the numbers asked are the numbers approved", () => {
   it("a payout by hand whose amount changed before approval is REJECTED payout_changed (nothing created)", async () => {
     await setting(true, { SEK: 100 });
     await completedTrip();
+    await sim.advance(5); // the period ends after the ride, so its entry is in the payout
     const from = new Date(sim.clock.now.getTime() - 3600_000).toISOString();
     const asked = await owner.post("/admin/payouts", { driverId: driver.id, from, to: sim.clock.now.toISOString(), approvalAware: true });
     expect(asked.status, JSON.stringify(asked.body)).toBe(202);
