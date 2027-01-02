@@ -124,7 +124,7 @@ registerApprovalHandler(VOUCHER_APPROVAL_ACTION, async (trx, payload, approvedBy
   const who: Who = { subjectId: requestedBy, zones: _requester?.zones ?? [], ...(_requester?.role ? { role: _requester.role } : {}), ...(_requester?.perms ? { perms: _requester.perms } : {}) };
   await checkVoucher(trx, who, input);
   return createVoucher(trx, who, input, now);
-});
+}, { ofCountry: true });
 
 export async function createVoucher(trx: Trx, who: Who, input: VoucherInput, now: Date, chosenId?: string): Promise<VoucherRow> {
   requireMay(who, "voucher");

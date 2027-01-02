@@ -8,6 +8,7 @@ import { newId } from "../ids.js";
 import { audit } from "./audit.js";
 import type { Selectable } from "kysely";
 import type { MoneyGate } from "./secondApproval.js";
+import { inCountriesOf, requireCountry } from "../promotions/scope.js";
 
 /**
  * The two-person rule (contract §3.1). A Super admin's big change runs at once and is audited (owner decision 14);
@@ -35,14 +36,16 @@ export type PendingApproval = { status: "pending_approval"; approvalId: string; 
 export type RunOutcome<T> = { ran: true; result: T } | { ran: false; pending: PendingApproval };
 
 const handlers = new Map<string, ApprovalHandler>();
-
+/** Actions whose request belongs to a whole country (payload.country), not to a zone: seen and decided only by its admins. */
+const countryActions = new Set<string>();
 /** Actions that cover several zones (filed with no zone): only an admin of every zone sees and decides them. */
 const everyZoneActions = new Set<string>();
 /** Money of one driver or rider: filed without a zone it belongs to the all-zones admins, until the driver has his zone. */
 const personActions = new Set<string>();
 
-export function registerApprovalHandler(action: string, handler: ApprovalHandler, options: { everyZone?: boolean; ofPerson?: boolean } = {}): void {
+export function registerApprovalHandler(action: string, handler: ApprovalHandler, options: { ofCountry?: boolean; everyZone?: boolean; ofPerson?: boolean } = {}): void {
   handlers.set(action, handler);
+  if (options.ofCountry === true) countryActions.add(action);
   if (options.everyZone === true) everyZoneActions.add(action);
   if (options.ofPerson === true) personActions.add(action);
 }
@@ -181,7 +184,9 @@ export async function decideApproval(trx: Trx, who: Principal, approvalId: strin
   {
     const row = await trx.selectFrom("approvals").selectAll().where("approval_id", "=", approvalId).forUpdate().executeTakeFirst();
     if (row === undefined) throw new ApiError("not_found", "No such approval.", { reason: "approval_not_found" });
-    // First, so nothing about it is told; who asked hears the own-request answer below.
+    // First, so nothing about it is told; who asked hears the own-request answer below. Both ways, approve and reject. The
+    // country is read from the stored request, so one filed earlier follows it too.
+    if (countryActions.has(row.action) && row.requested_by !== who.subjectId) await requireCountry(trx, who, String((row.payload as { country?: unknown }).country ?? ""));
     if (everyZoneActions.has(row.action) && !who.zones.includes("*") && row.requested_by !== who.subjectId) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
     const noZone = personActions.has(row.action) && row.zone_id === null;
     const driverZone = noZone && row.target_type === "driver" ? (await trx.selectFrom("drivers").select("zone_ids").where("driver_id", "=", row.target_id).executeTakeFirst())?.zone_ids[0] : undefined;
@@ -233,6 +238,10 @@ export async function listApprovals(
   let query = db.selectFrom("approvals").selectAll();
   // Like every admin list: only the admin's zones (an approval with no zone is for everyone who may decide).
   if (!who.zones.includes("*")) query = query.where((eb) => eb.or([eb("zone_id", "is", null), eb("zone_id", "in", who.zones.length ? who.zones : ["-"])]));
+  // A country's request: its admins, and who asked for it.
+  if (!who.zones.includes("*") && countryActions.size > 0) {
+    query = query.where((eb) => eb.or([eb("action", "not in", [...countryActions]), eb("requested_by", "=", who.subjectId), inCountriesOf(who, sql`approvals.payload->>'country'`)]));
+  }
   // An action of several zones: the admins of every zone, and who asked for it.
   if (!who.zones.includes("*") && everyZoneActions.size > 0) query = query.where((eb) => eb.or([eb("action", "not in", [...everyZoneActions]), eb("requested_by", "=", who.subjectId)]));
   // Money of a driver or rider filed without a zone: the admins of the zone the driver has now, and who asked for it.
