@@ -297,6 +297,29 @@ describe("T5: a refund that waits for a second admin", () => {
     expect(sentTo()).toEqual([real]);
   });
 
+  for (const approvedBefore of [false, true]) it(`T5 a request ${approvedBefore ? "approved" : "filed"} before this version, one payment, another amount of it would go back now: never another amount than the one asked`, async () => {
+    const { real } = await fee([{ id: "real", amount: 40000, over: 20000 }]);
+    await setting(true);
+    const id = await ask(undefined);
+    const item = ((await second.get("/admin/approvals")).body["items"] as Array<Record<string, unknown>>).find((a) => a["approvalId"] === id);
+    expect(item?.["amount"]).toEqual({ amountMinor: 20000, currency: "SEK" });
+    if (approvedBefore) await decide(id);
+    await oldShape();
+    await db().updateTable("stripe_payments").set({ overpaid_minor: 40000 }).where("payment_intent_id", "=", real!).execute();
+    await db().deleteFrom("card_alerts").where("alert_key", "like", "approved_fee_refund_not_sent:%").execute();
+    if (approvedBefore) await sendApprovedFeeRefunds(db(), sim.clock.now);
+    else {
+      const r = await approve(id);
+      expect(sent).toEqual([]);
+      expect([r.status, r.body["status"], r.body["decisionNote"]]).toEqual([200, "rejected", "refund_changed: amount"]);
+    }
+    expect(sent).toEqual([]);
+    expect(await statusOf(real!)).toBe("succeeded");
+    expect(await pending()).toBe(0);
+    const alerts = (await db().selectFrom("card_alerts").select("detail").where("alert_key", "like", "approved_fee_refund_not_sent:%").execute()).map((a) => a.detail);
+    expect(alerts).toEqual(approvedBefore ? [expect.stringContaining("refund_changed")] : []);
+  });
+
   it("a request without a name for the one payment of a fee names it from then on", async () => {
     const { real } = await fee([{ id: "real", amount: 20000 }]);
     await setting(true);
