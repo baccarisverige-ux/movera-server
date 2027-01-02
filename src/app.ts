@@ -252,8 +252,6 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
 
   // B11: the general write limit (contract.json#rateLimit), before any route reads the body or the database.
   const unreadBody = registerWriteLimit(app, writeLimitsFrom(env), { jwtSecret: db !== undefined ? (env.JWT_SECRET ?? DEV_JWT_SECRET) : env.JWT_SECRET, db, defaultZoneId: env.DEFAULT_ZONE_ID, exemptPaths: env.MOVERA_ENV === "production" ? [] : SIGN_IN_PATHS, ...(clock ? { clock } : {}) });
-  // TEN OF TEN, point 5: one check before every signed-in road, from the list of who may call it (auth/commonCheck.ts).
-  if (db !== undefined) registerCommonCheck(app, { db, jwtSecret: env.JWT_SECRET ?? DEV_JWT_SECRET, ...(clock ? { clock } : {}) });
 
   // Small find 2026-12-24 08:20 (1): every 4xx writes one line with why: status, code, reason and the route's PATTERN.
   // Codes only: never the real path (ids), the message, the details or the body (personal data).
@@ -553,6 +551,9 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
   // (SHED_*, its pool); without `shed` (tests, tools) both limits are 0 = never shed, but the gone-client checks still run.
   const stopShedding = registerLoadShedding(app, shed ?? { maxPoolWaiting: 0, maxLoopDelayMs: 0, poolWaiting: () => 0 });
   app.addHook("onClose", async () => stopShedding());
+  // TEN OF TEN, point 5: one check before every signed-in road, from the list of who may call it (auth/commonCheck.ts).
+  // After the load shedding, never before it: see there.
+  if (db !== undefined) registerCommonCheck(app, { db, jwtSecret: env.JWT_SECRET ?? DEV_JWT_SECRET, ...(clock ? { clock } : {}) });
   // S4c fix 3: the session check cache, only with a LISTEN hub (auth/sessionCache.ts).
   const stopSessionCache = configureSessionCache(env.SESSION_CACHE_MS, hub);
   app.addHook("onClose", async () => stopSessionCache());
