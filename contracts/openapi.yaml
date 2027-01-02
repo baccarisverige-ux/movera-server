@@ -1,11 +1,11 @@
-# Movera API v0.18.360 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.373 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.360
+  version: 0.18.373
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.360 in this folder; this file must agree with them.
+    v0.18.373 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.360
+  version: 0.18.373
   source: contract.json
 paths:
   /auth/otp/request:
@@ -7432,45 +7432,49 @@ paths:
         transfer (the weekly payout or the release of a held share) that Stripe refuses (HTTP 400) is NOT final. The payout
         stays pending and keeps its one claim (no second transfer is planned beside it); ONE payment_failed card alert (transfer_refused)
         names the driver; the card job backs off (1 min, 2, 4 … at most 6 h) and tries again with a NEW Stripe idempotency
-        key (<op>:r1, :r2 …, because Stripe keeps a refusal on its key), the same amount. While it is refused an admin may
-        close it: POST /admin/payouts/{payoutId}/paid with reason (5-500 characters, how it was paid) marks the payout paid
-        and closes the transfer (who and why kept in the audit; the card job never sends it after). Without reason that call
-        is 400 invalid_request reason reason_required. A payout whose transfer was not refused, or is being sent at this moment,
-        stays 409 paid_by_card_transfer. Fable re-check: closing a refused transfer takes the card job lock (the same lock
-        as the card job run); while the card job runs it is 409 conflict reason card_job_running (try again in a minute) and
-        nothing is closed. A transfer_refused alert is closed (solved) when a retry sends the transfer and when the admin
-        closes the transfer. A payout marked paid by hand pays its full amount: older cash commission is not netted from it
-        as the card transfer would (the admin settles that apart). v0.18.226 (contract.json#payoutHold.bankChange): POST /admin/payouts/{payoutId}/paid
-        while a bank hold runs for that driver needs confirmBankHold: true, else 409 conflict reason bank_hold_active with
-        details ["until:<ISO time>", "newLast4:<4 digits>", "oldLast4:<4 digits>" (absent when unknown)] (nothing changes;
-        the admin shows the warning with both last 4 and asks to confirm); the audit line keeps bankHoldActive true and the
-        hold''s until. v0.18.245: reason payout_goes_to_company = 409 conflict: the money of a company''s driver who is not
-        its owner goes to the company, so nothing changes. On two calls: (1) POST /admin/payouts/{payoutId}/paid of a payout
-        above 0 whose period did not end before the driver joined the company (a payout from before joining is the driver''s
-        own; the week of joining waits, and so does every payout when the joining time is not known); (2) POST /driver/payout-account/onboarding-link
-        of such a driver: only the owner can add a bank. v0.18.245; an app that does not know it shows its general text. v0.18.245
-        (company stop): a payout of a driver paused for left_company (payoutPause) may be closed by hand with a reason, also
-        with an active account; no payout notice is sent for it. POST /admin/payouts/{payoutId}/paid with reason (5-500 characters,
-        how the company was paid); without it 400 invalid_request, reason reason_required, details ["company"] (so the admin
-        page asks how the company was paid). The audit names the company. A transfer that was made, or a send that may still
-        run: 409 conflict, reason paid_by_card_transfer, as before; a claim that only waits is closed in the same step, so
-        it is never sent later. A payout of 0 or less is closed as before, without a reason. A driver who is still a member:
-        409 payout_goes_to_company, as before. Create payout (POST /admin/payouts) for a driver paused for left_company ends
-        at the moment the driver left and starts no earlier than the moment the driver joined that company (when that time
-        is known) (409 conflict, reason nothing_for_company, when nothing in the range is from before it); Mark as paid for
-        a payout that reaches past that moment: 409 conflict, reason holds_own_money. v0.18.246: both reasons are answered
-        for money from before the joining too. v0.18.300 (contract.json#bankPayouts): the owner (2026-12-25): "In admin can
-        be manual or automatic". Automatic = the payout''s zone is on and the card job sends it. By hand = POST /admin/payouts/{payoutId}/paid.
-        While the payout''s zone is off, a driver''s active payout account no longer refuses the payment by hand: without
-        this the payout could be paid neither way. While the zone is on it stays 409 conflict, reason paid_by_card_transfer.
-        Never twice: a payout whose transfer Stripe made, or may have made, stays 409 paid_by_card_transfer, also while the
-        zone is off (one that was claimed and that Stripe does not have: bankPayouts.notSentByHand), and a payout marked as
-        paid is never sent by the card job, also when the zone goes on later. Both take the same payout under one lock, so
-        at the same moment exactly one pays. Every other rule of the payment by hand is as before. (the owner, 2026-12-25):
-        a payout whose transfer was claimed but that Stripe does not have, while its zone is off, is paid by hand with a written
-        reason (reason, 5-500 characters, how it was paid), as a refused transfer is (cardPayments.transferRefused). At POST
-        /admin/payouts/{payoutId}/paid the server first asks Stripe for the transfer, at every such click, never beside a
-        run of the card job; so it does for a refused transfer in every zone. It is never closed blind. Stripe has it: it
+        key (<op>:r1, :r2 …, because Stripe keeps a refusal on its key): the weekly payout with the same amount, the release
+        of a held share with the amount that is his at that moment. v0.18.373: a release that is tried again, after a refusal
+        or after no answer, sends the held share less what lost disputes kept since (cardPayments.disputes), never the amount
+        of an earlier try; before a changed amount is sent Stripe is asked whether the first transfer exists. If it does,
+        nothing is sent again and the kept part follows the rule for a share already paid: one ''Other'' line on his next
+        weekly payout. While it is refused an admin may close it: POST /admin/payouts/{payoutId}/paid with reason (5-500 characters,
+        how it was paid) marks the payout paid and closes the transfer (who and why kept in the audit; the card job never
+        sends it after). Without reason that call is 400 invalid_request reason reason_required. A payout whose transfer was
+        not refused, or is being sent at this moment, stays 409 paid_by_card_transfer. Fable re-check: closing a refused transfer
+        takes the card job lock (the same lock as the card job run); while the card job runs it is 409 conflict reason card_job_running
+        (try again in a minute) and nothing is closed. A transfer_refused alert is closed (solved) when a retry sends the
+        transfer and when the admin closes the transfer. A payout marked paid by hand pays its full amount: older cash commission
+        is not netted from it as the card transfer would (the admin settles that apart). v0.18.226 (contract.json#payoutHold.bankChange):
+        POST /admin/payouts/{payoutId}/paid while a bank hold runs for that driver needs confirmBankHold: true, else 409 conflict
+        reason bank_hold_active with details ["until:<ISO time>", "newLast4:<4 digits>", "oldLast4:<4 digits>" (absent when
+        unknown)] (nothing changes; the admin shows the warning with both last 4 and asks to confirm); the audit line keeps
+        bankHoldActive true and the hold''s until. v0.18.245: reason payout_goes_to_company = 409 conflict: the money of a
+        company''s driver who is not its owner goes to the company, so nothing changes. On two calls: (1) POST /admin/payouts/{payoutId}/paid
+        of a payout above 0 whose period did not end before the driver joined the company (a payout from before joining is
+        the driver''s own; the week of joining waits, and so does every payout when the joining time is not known); (2) POST
+        /driver/payout-account/onboarding-link of such a driver: only the owner can add a bank. v0.18.245; an app that does
+        not know it shows its general text. v0.18.245 (company stop): a payout of a driver paused for left_company (payoutPause)
+        may be closed by hand with a reason, also with an active account; no payout notice is sent for it. POST /admin/payouts/{payoutId}/paid
+        with reason (5-500 characters, how the company was paid); without it 400 invalid_request, reason reason_required,
+        details ["company"] (so the admin page asks how the company was paid). The audit names the company. A transfer that
+        was made, or a send that may still run: 409 conflict, reason paid_by_card_transfer, as before; a claim that only waits
+        is closed in the same step, so it is never sent later. A payout of 0 or less is closed as before, without a reason.
+        A driver who is still a member: 409 payout_goes_to_company, as before. Create payout (POST /admin/payouts) for a driver
+        paused for left_company ends at the moment the driver left and starts no earlier than the moment the driver joined
+        that company (when that time is known) (409 conflict, reason nothing_for_company, when nothing in the range is from
+        before it); Mark as paid for a payout that reaches past that moment: 409 conflict, reason holds_own_money. v0.18.246:
+        both reasons are answered for money from before the joining too. v0.18.300 (contract.json#bankPayouts): the owner
+        (2026-12-25): "In admin can be manual or automatic". Automatic = the payout''s zone is on and the card job sends it.
+        By hand = POST /admin/payouts/{payoutId}/paid. While the payout''s zone is off, a driver''s active payout account
+        no longer refuses the payment by hand: without this the payout could be paid neither way. While the zone is on it
+        stays 409 conflict, reason paid_by_card_transfer. Never twice: a payout whose transfer Stripe made, or may have made,
+        stays 409 paid_by_card_transfer, also while the zone is off (one that was claimed and that Stripe does not have: bankPayouts.notSentByHand),
+        and a payout marked as paid is never sent by the card job, also when the zone goes on later. Both take the same payout
+        under one lock, so at the same moment exactly one pays. Every other rule of the payment by hand is as before. (the
+        owner, 2026-12-25): a payout whose transfer was claimed but that Stripe does not have, while its zone is off, is paid
+        by hand with a written reason (reason, 5-500 characters, how it was paid), as a refused transfer is (cardPayments.transferRefused).
+        At POST /admin/payouts/{payoutId}/paid the server first asks Stripe for the transfer, at every such click, never beside
+        a run of the card job; so it does for a refused transfer in every zone. It is never closed blind. Stripe has it: it
         is recorded and the call is 409 conflict, reason paid_by_card_transfer. Stripe does not answer: 409 conflict, reason
         paid_by_card_transfer, nothing changes. The card job runs: 409 conflict, reason card_job_running. Stripe does not
         have it: without a reason 400 invalid_request, reason reason_required, details ["not_sent"] (so the admin page does
@@ -40481,15 +40485,19 @@ components:
             (HTTP 400) is NOT final. The payout stays pending and keeps its one claim (no second transfer is planned beside
             it); ONE payment_failed card alert (transfer_refused) names the driver; the card job backs off (1 min, 2, 4 …
             at most 6 h) and tries again with a NEW Stripe idempotency key (<op>:r1, :r2 …, because Stripe keeps a refusal
-            on its key), the same amount. While it is refused an admin may close it: POST /admin/payouts/{payoutId}/paid with
-            reason (5-500 characters, how it was paid) marks the payout paid and closes the transfer (who and why kept in
-            the audit; the card job never sends it after). Without reason that call is 400 invalid_request reason reason_required.
-            A payout whose transfer was not refused, or is being sent at this moment, stays 409 paid_by_card_transfer. Fable
-            re-check: closing a refused transfer takes the card job lock (the same lock as the card job run); while the card
-            job runs it is 409 conflict reason card_job_running (try again in a minute) and nothing is closed. A transfer_refused
-            alert is closed (solved) when a retry sends the transfer and when the admin closes the transfer. A payout marked
-            paid by hand pays its full amount: older cash commission is not netted from it as the card transfer would (the
-            admin settles that apart).'
+            on its key): the weekly payout with the same amount, the release of a held share with the amount that is his at
+            that moment. v0.18.373: a release that is tried again, after a refusal or after no answer, sends the held share
+            less what lost disputes kept since (cardPayments.disputes), never the amount of an earlier try; before a changed
+            amount is sent Stripe is asked whether the first transfer exists. If it does, nothing is sent again and the kept
+            part follows the rule for a share already paid: one ''Other'' line on his next weekly payout. While it is refused
+            an admin may close it: POST /admin/payouts/{payoutId}/paid with reason (5-500 characters, how it was paid) marks
+            the payout paid and closes the transfer (who and why kept in the audit; the card job never sends it after). Without
+            reason that call is 400 invalid_request reason reason_required. A payout whose transfer was not refused, or is
+            being sent at this moment, stays 409 paid_by_card_transfer. Fable re-check: closing a refused transfer takes the
+            card job lock (the same lock as the card job run); while the card job runs it is 409 conflict reason card_job_running
+            (try again in a minute) and nothing is closed. A transfer_refused alert is closed (solved) when a retry sends
+            the transfer and when the admin closes the transfer. A payout marked paid by hand pays its full amount: older
+            cash commission is not netted from it as the card transfer would (the admin settles that apart).'
         confirmBankHold:
           type: boolean
           description: 'v0.18.226 (contract.json#payoutHold.bankChange): POST /admin/payouts/{payoutId}/paid while a bank
