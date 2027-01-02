@@ -263,9 +263,15 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   // v0.18.81 B1.34 (contract.json#bookLater.riderCap): a booked ride locks the rider row first, so two bookings of one
   // rider at the same moment are counted one after the other (lock order quotes → riders, as before).
   const riderRead = trx.selectFrom("riders").select(["status", "moderation_level", "moderation_reason", "moderation_until", "moderation_set_at", "pin_always"]).where("rider_id", "=", riderId);
-  // v0.18.364: a ride now locks it too, so a booked ride made at the same moment is seen below. NO KEY: a row that only
-  // names the rider (a notification, a trip) never waits for it.
-  const rider = await (body.kind === "scheduled" ? riderRead.forUpdate() : riderRead.forNoKeyUpdate()).executeTakeFirstOrThrow();
+  // v0.18.364: a ride now waits its turn for that row too, so a booked ride made at the same moment is seen below, and lets
+  // it go at once (a lock taken after a savepoint ends with it): a ride that ends takes the promotion first and the rider's
+  // row after it, so a booking that keeps this row while it waits for the promotion (holdAtBooking) would be a deadlock.
+  if (body.kind === "live") {
+    await sql`SAVEPOINT rider_turn`.execute(trx);
+    await trx.selectFrom("riders").select("rider_id").where("rider_id", "=", riderId).forNoKeyUpdate().execute();
+    await sql`ROLLBACK TO SAVEPOINT rider_turn`.execute(trx);
+  }
+  const rider = await (body.kind === "scheduled" ? riderRead.forUpdate() : riderRead).executeTakeFirstOrThrow();
   // v0.18.39 A2: a pause that ended lets the rider book before the hourly sweep clears it.
   if (riderBlocked(rider, now)) throw suspendedError(rider);
   // v0.10.0 §19 Legal: terms never stop a booking while the terms block is off (owner 26 Dec 2026, legal/termsBlock.ts).
@@ -286,7 +292,7 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   }
   // v0.18.364 (bookLater.oneRideAtATime, owner 2 Jan 2027 "one at a time"): exactly while GET /rider/trips/active names a ride,
   // before anything is held or written. A ride now that is just ending is answered here too: waiting for it at the insert
-  // below while this transaction has the rider's row would be a deadlock (the end of a ride takes her row after the trip).
+  // below while this transaction has the promotion's row would be a deadlock (the end of a ride takes it after the trip).
   if (body.kind === "live" && (await activeTrip(trx, riderId))) throw rideGoing();
   const tripId = newId("trp", now.getTime());
   const driverEarnings = Number(quote.driver_earnings_minor);
