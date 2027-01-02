@@ -9,7 +9,7 @@ import { ApiError } from "../../http/errors.js";
 import { haversineKm } from "../../maps/routing.js";
 import { paidKm, PAID_KM_RULES } from "./paidKm.js";
 import { gapRoadsOf } from "./gapRoads.js";
-import { cancelFee, type FeeRule } from "../../rules/cancelFees.js";
+import { cancelFee, ruleIn, type FeeRule } from "../../rules/cancelFees.js";
 import { perMinWithAppFee, priceFare, type Fare, type FareLine, type PricingDocument } from "../../rules/fare.js";
 import { waitingExtrasOf, type WaitingExtras } from "../waitingRules.js";
 import { type Money, type Place, type Waiting, DEFAULT_NO_SHOW_SHARE, DEFAULT_MAX_PICKUP_MOVE_METERS, DEFAULT_CANCEL_AFTER_ARRIVED_IS_NO_SHOW, validPickupMoveMeters } from "./shared.js";
@@ -196,8 +196,14 @@ export async function pickupMoveLimitOf(ex: Executor, zoneId: string): Promise<n
   return validPickupMoveMeters(doc?.document.booking?.maxPickupMoveMeters) ?? DEFAULT_MAX_PICKUP_MOVE_METERS;
 }
 
-/** The trip's kept rules; a trip booked before v0.8.0 has none and reads today's settings; one booked before v0.18.7 lacks the new fields and takes the defaults. */
+/** The trip's rules, with its cancel rule only when that is in the trip's currency (ruleIn). */
 export async function rulesOf(ex: Executor, trip: TripRow): Promise<BookingRules> {
+  const rules = await keptRulesOf(ex, trip);
+  return { ...rules, cancelRule: ruleIn(rules.cancelRule, trip.currency) };
+}
+
+/** The trip's kept rules; a trip booked before v0.8.0 has none and reads today's settings; one booked before v0.18.7 lacks the new fields and takes the defaults. */
+async function keptRulesOf(ex: Executor, trip: TripRow): Promise<BookingRules> {
   const kept = trip.booking_rules as Partial<BookingRules> | null;
   if (kept !== null && typeof kept === "object" && kept.cancelRule !== undefined) {
     const old = kept as Omit<BookingRules, "cancelAfterArrivedIsNoShow" | "maxPickupMoveMeters" | "waitingRules" | "stopFreeWaitMin" | "pin"> & Partial<BookingRules>;
@@ -242,7 +248,7 @@ export function tripTerms(trip: Pick<TripRow, "booking_rules" | "currency"> & { 
     ...(kept.stopWaitPerMin ? { stopWaitPerMin: kept.stopWaitPerMin } : {}),
     ...(kept.stopWaitPerMin && fee !== null ? { stopWaitPerMinShown: perMinWithAppFee(kept.stopWaitPerMin, fee) } : {}),
     noShowDriverSharePct: kept.noShowDriverSharePct ?? DEFAULT_NO_SHOW_SHARE,
-    cancelRule: kept.cancelRule ?? null,
+    cancelRule: ruleIn(kept.cancelRule, trip.currency),
     cancelDriverSharePct: kept.cancelDriverSharePct ?? DEFAULT_CANCEL_SHARE,
     cancelAfterArrivedIsNoShow: kept.cancelAfterArrivedIsNoShow ?? DEFAULT_CANCEL_AFTER_ARRIVED_IS_NO_SHOW,
     maxPickupMoveMeters: kept.maxPickupMoveMeters ?? DEFAULT_MAX_PICKUP_MOVE_METERS,

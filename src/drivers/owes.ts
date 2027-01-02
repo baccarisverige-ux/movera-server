@@ -39,7 +39,9 @@ export async function owesLimitOf(ex: Executor, country: string | null): Promise
   const doc = (await liveDocument<{ driverOwesLimit?: Partial<OwesLimit> }>(ex, "country_rules", standardKey(country)))?.document;
   const set = doc?.driverOwesLimit;
   const fallback = DEFAULTS[country] ?? { enabled: false, max: null };
-  const max = set && "max" in set ? (set.max ?? null) : fallback.max;
+  const own = set && "max" in set ? (set.max ?? null) : fallback.max;
+  // A max in another currency (only in a document of before) counts as missing where the country has a default.
+  const max = own && fallback.max && own.currency !== fallback.max.currency ? fallback.max : own;
   const enabled = set && typeof set.enabled === "boolean" ? set.enabled : fallback.enabled;
   return { enabled: enabled && max !== null && max.amountMinor > 0, max };
 }
