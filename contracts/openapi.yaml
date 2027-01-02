@@ -34002,7 +34002,18 @@ paths:
         is: ran when it goes through, never_ran when it does not. No Idempotency-Key of its own. Asking again is safe and
         never has a second effect: ran stays ran with the same answer, never_ran is let_go from the second time on. One admin
         audit row per ran, never_ran or let_go: action admin.request_key.settled, target request_key / the key, detail { outcome,
-        method?, route? } (the first request''s, for ran); never the stored answer. too_old writes nothing.'
+        method?, route? } (the first request''s, for ran); never the stored answer. too_old writes nothing. v0.18.360: this
+        call speaks only for a request to a road that keeps its Idempotency-Key. Those are the operations of openapi.yaml
+        with the Idempotency-Key parameter that an admin may call, except these, which take the key and do not keep it: DELETE
+        /admin/traces/switches/{actor}/{subjectId}, POST /admin/agents/{adminId}/setup-link, POST /admin/biometric-invite/send,
+        POST /admin/drivers/{driverId}/bank-details/reveal, POST /admin/drivers/{driverId}/reveal, POST /admin/fleets/{fleetId}/reveal,
+        POST /admin/incidents/{incidentId}/reveal-contacts, POST /admin/payments/card-alerts/{alertKey}/close, POST /admin/riders/{riderId}/reveal,
+        POST /admin/sentry/{app}/test, POST /admin/trips/{tripId}/reveal-contact, PUT /admin/sentry/settings, PUT /admin/traces/settings,
+        PUT /admin/traces/switches/{actor}/{subjectId}. For these, and for every operation without that parameter, the answer
+        says nothing about the request: it may have run although the answer is never_ran, and the key does not stop it when
+        it arrives later. The page never asks this call about such a road. v0.18.360: three roads keep no body although their
+        first answer had one: PUT /admin/maps/cars-on-roads, PUT /admin/payments/second-approval, PUT /admin/security/two-factor.
+        For them ran has answer null, and the page reads the state again with the GET of the same path.'
       tags:
       - Admin · Auth
       x-actor:
@@ -72889,12 +72900,14 @@ components:
       - outcome
       description: 'v0.18.359 (contract.json#settleRequestKey). ran: The request ran and is stored: status and answer are
         its first answer as it was sent (answer null when it had no body). Nothing runs again. A 202 pending_approval is also
-        ran: the request waits for a second admin. never_ran: The request never ran, and now never will: the server takes
-        the key in the same transaction, so that request arriving later is 409 conflict, reason idempotency_key_reused. A
-        request that was refused, or that failed, also never ran: only 2xx answers are kept. let_go: This key was settled
-        as never_ran before; nothing changes. too_old: The server keeps a key for 24 hours after its request. One that is
-        not there and whose sentAgoMs is more than 23 hours (82800000) may have been swept, so the server cannot say: nothing
-        is written and the key is not taken. A key that is still there is answered ran or let_go, whatever its age.'
+        ran: the request waits for a second admin. v0.18.360: answer is also null on three roads whose answer had a body (answerNull).
+        never_ran: The request never ran, and now never will: the server takes the key in the same transaction, so that request
+        arriving later is 409 conflict, reason idempotency_key_reused. A request that was refused, or that failed, also never
+        ran: only 2xx answers are kept. v0.18.360: this is true only for a road that keeps its key (onlyFor). let_go: This
+        key was settled as never_ran before; nothing changes. too_old: The server keeps a key for 24 hours after its request.
+        One that is not there and whose sentAgoMs is more than 23 hours (82800000) may have been swept, so the server cannot
+        say: nothing is written and the key is not taken. A key that is still there is answered ran or let_go, whatever its
+        age.'
       properties:
         outcome:
           type: string
