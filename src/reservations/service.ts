@@ -574,16 +574,15 @@ async function holderLostAt(trx: Trx, trip: TripRow, s: ReservationSettings, now
 }
 
 /**
- * The driver who holds this booked ride went offline or was blocked after its go-online time: the "is he online?" check is
- * planned again, never later than one already planned. Before that time the first check does the work; while the question of a
- * changed time is open no first check is planned, so a block is looked at whatever the time. The trip row is locked.
+ * The driver who holds this booked ride went offline after its go-online time, or his account is not active (at any time
+ * before the pickup): the "is he online?" check is planned again, never later than one already planned. Before the go-online
+ * time the first check does the work for a driver who is offline. The trip row is locked.
  */
 export async function planHolderCheck(trx: Trx, trip: TripRow, now: Date): Promise<void> {
   const state = stateOf(trip);
-  if (trip.status !== "accepted" || state?.held !== true || !state.mustBeOnlineAt) return;
-  if (!state.changeAsk && Date.parse(state.mustBeOnlineAt) > now.getTime()) return;
+  if (trip.status !== "accepted" || state?.held !== true) return;
   const lost = await holderLostAt(trx, trip, await settingsFor(trx, trip.zone_id), now);
-  if (lost === null) return;
+  if (lost === null || (!lost.blocked && (!state.mustBeOnlineAt || Date.parse(state.mustBeOnlineAt) > now.getTime()))) return;
   const dueAt = lost.at.getTime() > now.getTime() ? lost.at : now;
   const planned = await trx.selectFrom("timers").select("timer_id").where("kind", "=", TIMER.offlineCheck).where("ref_id", "=", trip.trip_id).where("due_at", "<=", dueAt).executeTakeFirst();
   if (!planned) await scheduleTimer(trx, { kind: TIMER.offlineCheck, refId: trip.trip_id, dueAt, payload: { driverId: trip.driver_id } });
@@ -980,8 +979,11 @@ export async function reservationTimer(trx: Trx, timer: Timer): Promise<void> {
           return;
         }
       }
-      await backToList(trx, await lockTrip(trx, tripId), { command: "release", actor: "system", now });
-      await push(trx, trip, { audience: "driver", id: trip.driver_id! }, "reservation_lost", now);
+      const back = await backToList(trx, await lockTrip(trx, tripId), { command: "release", actor: "system", now });
+      // The rider had moved it and the question was still open: planned for the new time, as when the driver says No.
+      if (state.changeAsk && back.status === "requested") await planBookedRide(trx, back, now);
+      // The notice says he was offline: true for him only when that is why he lost it.
+      if (!lost.blocked) await push(trx, trip, { audience: "driver", id: trip.driver_id! }, "reservation_lost", now);
       return;
     }
   }
