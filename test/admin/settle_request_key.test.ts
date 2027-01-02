@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { sweepIdempotencyKeys } from "../../src/http/idempotency.js";
 import { IDEMPOTENCY_KEY_TTL_MS } from "../../src/jobs/housekeeping.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
@@ -18,7 +19,7 @@ const sek = (amountMinor: number) => ({ amountMinor, currency: "SEK" });
 const ago = (ms: number) => new Date(clock.now.getTime() - ms);
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
-const NOT_SENT = Symbol("the body has no sentAt");
+const NOT_SENT = Symbol("the body has no sentAgoMs");
 let database: TestDatabase;
 let app: FastifyInstance;
 let one: Awaited<ReturnType<typeof adminSession>>;
@@ -33,8 +34,8 @@ const riderVersion = async (riderId: string) => (await db().selectFrom("riders")
 const rowOf = (adminId: string, key: string) => db().selectFrom("idempotency_keys").selectAll().where("actor", "=", "admin").where("subject_id", "=", adminId).where("key", "=", key).executeTakeFirst();
 const moneyAudits = () => sum(sql<{ n: string }>`SELECT count(*) AS n FROM admin_audit WHERE action <> 'admin.request_key.settled'`);
 const settledLines = async (key: string) => (await db().selectFrom("admin_audit").selectAll().where("action", "=", "admin.request_key.settled").where("target_id", "=", key).orderBy("at").execute());
-const settle = (key: string, who = one, sentAt: unknown = clock.now.toISOString()) =>
-  app.inject({ method: "POST", url: `/api/v1${SETTLE}`, headers: { ...who.headers, "content-type": "application/json" }, payload: { key, ...(sentAt === NOT_SENT ? {} : { sentAt }) } as object });
+const settle = (key: string, who = one, sentAgoMs: unknown = 0, more: object = {}) =>
+  app.inject({ method: "POST", url: `/api/v1${SETTLE}`, headers: { ...who.headers, "content-type": "application/json" }, payload: { key, ...(sentAgoMs === NOT_SENT ? {} : { sentAgoMs }), ...more } as object });
 
 async function ride() {
   const riderId = await insertRider(db());
@@ -198,7 +199,7 @@ describe("settle a request key", () => {
     const key = newKey();
     const first = await post(c, key);
     const stored = await rowOf(one.adminId, key);
-    // Without a time nothing is taken, and the other admin's row is not looked at.
+    // Without an age nothing is taken, and the other admin's row is not looked at.
     expect((await settle(key, two, NOT_SENT)).json()).toEqual({ outcome: "too_old" });
     const other = await settle(key, two);
     expect(other.json()).toEqual({ outcome: "never_ran" });
@@ -207,30 +208,45 @@ describe("settle a request key", () => {
     expect((await settle(key)).json()).toEqual({ outcome: "ran", status: first.statusCode, answer: first.json() });
   });
 
-  it("R6: sent too long ago, without a time, with a time that cannot be read or is still to come: too_old, nothing written", async () => {
+  it("R6: sent too long ago, or without an age that can be read: too_old, nothing written", async () => {
     const limit = IDEMPOTENCY_KEY_TTL_MS - HOUR;
     const cases: Array<[string, unknown, string]> = [
-      ["one ms over the limit", ago(limit + 1).toISOString(), "too_old"],
+      ["one ms over the limit", limit + 1, "too_old"],
       ["missing", NOT_SENT, "too_old"],
-      ["not a time", "yesterday", "too_old"],
       ["null", null, "too_old"],
-      ["more than an hour ahead of the server's clock", ago(-HOUR - 1).toISOString(), "too_old"],
-      ["a clock up to an hour ahead: sent now", ago(-HOUR).toISOString(), "never_ran"],
-      ["at the limit", ago(limit).toISOString(), "never_ran"],
+      ["not a number", "1000", "too_old"],
+      ["not a whole number", 1000.5, "too_old"],
+      ["negative", -1, "too_old"],
+      ["at the limit", limit, "never_ran"],
+      ["now", 0, "never_ran"],
     ];
-    for (const [name, sentAt, outcome] of cases) {
+    for (const [name, sentAgoMs, outcome] of cases) {
       const key = newKey();
-      const res = await settle(key, one, sentAt);
+      const res = await settle(key, one, sentAgoMs);
       expect(res.statusCode, `${name}: ${res.body}`).toBe(200);
       expect(res.json(), name).toEqual({ outcome });
       expect((await rowOf(one.adminId, key)) !== undefined, name).toBe(outcome === "never_ran");
       expect(await settledLines(key), name).toHaveLength(outcome === "never_ran" ? 1 : 0);
     }
-    // Neighbour: the row is still there although the time says too old: the row is the truth.
+    // Neighbour: the row is still there although the age says too old: the row is the truth.
     const c = await COMMANDS["wallet credit"]!();
     const key = newKey();
     const first = await post(c, key);
-    expect((await settle(key, one, ago(2 * DAY).toISOString())).json()).toEqual({ outcome: "ran", status: first.statusCode, answer: first.json() });
+    expect((await settle(key, one, 2 * DAY)).json()).toEqual({ outcome: "ran", status: first.statusCode, answer: first.json() });
+  });
+
+  it("R6: the page's clock is 3 h ahead, the request ran and its key is swept, asked 25 h after: too_old", async () => {
+    const c = await COMMANDS["wallet credit"]!();
+    const key = newKey();
+    expect((await post(c, key)).statusCode).toBeLessThan(300);
+    await db().updateTable("idempotency_keys").set({ created_at: ago(25 * HOUR) }).where("key", "=", key).execute();
+    await sweepIdempotencyKeys(db(), ago(IDEMPOTENCY_KEY_TTL_MS));
+    expect(await rowOf(one.adminId, key)).toBeUndefined();
+    // The clock time such a page would have sent (22 h ago by the server's clock) is sent too, and counts for nothing.
+    const res = await settle(key, one, 25 * HOUR, { sentAt: ago(22 * HOUR).toISOString() });
+    expect(res.json()).toEqual({ outcome: "too_old" });
+    expect(await rowOf(one.adminId, key)).toBeUndefined();
+    expect(await c.moved()).toBe(c.amount);
   });
 
   it("R7: asked twice: a request that ran says the same; a key let go stays let go", async () => {
