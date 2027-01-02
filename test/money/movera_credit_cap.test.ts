@@ -386,7 +386,8 @@ describe("D6 the rider-driver pairs report", () => {
     expect(page.threshold).toBe(fixture.pairs.threshold);
     expect(page.items.map((r) => ({ riderId: nameOf(r.riderId), driverId: nameOf(r.driverId), trips: r["trips"], creditTrips: r["creditTrips"], weeksOver: r["weeksOver"] }))).toEqual(fixture.pairs.expect);
     expect(page.items.map((r) => r.credit)).toEqual([sek(3 * 1_500), sek(7 * 1_500)]);
-    for (const r of page.items) expect(Object.keys(r).sort()).toEqual(["credit", "creditTrips", "driverId", "firstAt", "lastAt", "riderId", "trips", "weeksOver"]);
+    // v0.18.261 (moveraCredit.pairsSamePerson): plus walletPaid, walletTrips and the same-person sign; still no name, phone or position.
+    for (const r of page.items) expect(Object.keys(r).sort()).toEqual(["credit", "creditTrips", "driverId", "firstAt", "lastAt", "riderId", "samePerson", "trips", "walletPaid", "walletTrips", "weeksOver"]);
     expect(res.body).not.toMatch(/phone|name|lat|lng|\+46/);
   });
 
