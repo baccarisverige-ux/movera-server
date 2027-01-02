@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.358",
+  "version": "0.18.359",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -19981,5 +19981,25 @@
     "reportsZones": "A report on a ride outside the admin's zones is not listed; the part then has outsideZones true.",
     "rating": "average and count are the person's stored rating. spread counts the shown ratings by whole stars 1 to 5; a rating an admin hid is not counted. reviews are the ratings with words, newest first, with the ride and the reviewer's first name.",
     "log": "Each read writes one row in the audit log before the answer is sent: support.ticket_context_viewed or support.ticket_reports_viewed, with the ticket, its zone, the ids of the ride and persons and the names of the parts, never their content; ride.safetyCases, ride.rideChecks and reports.safety are named only when they were shown. If the row cannot be written, nothing is answered."
+  },
+  "settleRequestKey": {
+    "since": "0.18.359",
+    "note": "v0.18.359 (job TEN OF TEN; Rule 0; X-Api-Version stays 0.5; additive; no migration; openapi part 3590): when the answer of a command did not arrive, the admin page asks the server what became of it before it sends anything new.",
+    "route": "POST /admin/request-keys/settle",
+    "who": "Any signed-in admin, no permission id, for the own keys only: a key is bound to the admin who sent it, so the key of another admin is answered as one the server never saw, and that other admin's key stays as it is.",
+    "body": "{ key, sentAgoMs }: key = the Idempotency-Key of the earlier request (16 to 128 characters, else 400 idempotency_key_invalid); sentAgoMs = how long ago the page sent it, in whole milliseconds, 0 or more: the page's clock now minus the page's clock then, so a clock that is wrong does not matter. Never a clock time. A sentAgoMs that is missing, negative or no whole number is answered too_old, never refused.",
+    "outcomes": [
+      "ran",
+      "never_ran",
+      "let_go",
+      "too_old"
+    ],
+    "ran": "The request ran and is stored: status and answer are its first answer as it was sent (answer null when it had no body). Nothing runs again. A 202 pending_approval is also ran: the request waits for a second admin.",
+    "neverRan": "The request never ran, and now never will: the server takes the key in the same transaction, so that request arriving later is 409 conflict, reason idempotency_key_reused. A request that was refused, or that failed, also never ran: only 2xx answers are kept.",
+    "letGo": "This key was settled as never_ran before; nothing changes.",
+    "tooOld": "The server keeps a key for 24 hours after its request. One that is not there and whose sentAgoMs is more than 23 hours (82800000) may have been swept, so the server cannot say: nothing is written and the key is not taken. A key that is still there is answered ran or let_go, whatever its age.",
+    "waits": "A request that is still running with this key is waited for, as every repeat of a key is: ran when it goes through, never_ran when it does not.",
+    "repeat": "No Idempotency-Key of its own. Asking again is safe and never has a second effect: ran stays ran with the same answer, never_ran is let_go from the second time on.",
+    "audit": "One admin audit row per ran, never_ran or let_go: action admin.request_key.settled, target request_key / the key, detail { outcome, method?, route? } (the first request's, for ran); never the stored answer. too_old writes nothing."
   }
 }
