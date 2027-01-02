@@ -17,7 +17,8 @@ import { ApiError, badRequest } from "./errors.js";
  * driverHome.locationSend.idempotencyKey). The key is checked with readIdempotencyKey (missing or not 16–128 characters:
  * 400) but never stored: a repeat runs again, is never replayed and never 409, also with another body. A resent batch is
  * safe on its own (drivers/service.ts: a fix that is not new writes no event; one GPS write per driver at a time).
- * Read-only POSTs take no key at all (contract §1).
+ * Read-only POSTs take no key at all (contract §1). Nor does POST /admin/request-keys/settle (settleKey below): the key it
+ * is about is in its body, and asking again is safe.
  */
 
 export type Actor = "rider" | "driver" | "admin" | "system";
@@ -63,6 +64,25 @@ export function bodyHash(body: unknown, key?: Buffer): string {
   return (key ? createHmac("sha256", key) : createHash("sha256")).update(canonicalJson(body)).digest("hex");
 }
 
+type KeyRow = Pick<IdempotencyRequest, "actor" | "subjectId" | "route"> & { key: string; method: string; hash: string };
+
+/**
+ * Takes the key for this request, or answers undefined when it is taken. A request in flight with the same key holds its
+ * row: this WAITS until that one has committed (taken) or rolled back (free). status_code 0 marks "in progress"; the
+ * row only survives a commit with the real answer written in.
+ */
+const claimKey = (trx: Trx, row: KeyRow) =>
+  trx
+    .insertInto("idempotency_keys")
+    .values({ actor: row.actor, subject_id: row.subjectId, key: row.key, method: row.method, route: row.route, body_sha256: row.hash, status_code: 0, response: null })
+    .onConflict((conflict) => conflict.columns(["actor", "subject_id", "key"]).doNothing())
+    .returning("key")
+    .executeTakeFirst();
+
+/** The committed row of this person's own key. */
+const keyRow = (ex: Executor, row: Pick<KeyRow, "actor" | "subjectId" | "key">) =>
+  ex.selectFrom("idempotency_keys").selectAll().where("actor", "=", row.actor).where("subject_id", "=", row.subjectId).where("key", "=", row.key);
+
 /**
  * Runs `work` once per key. `work` gets the open transaction and must do all its writes through it.
  * Returns `replayed: true` when the answer is the stored one from an earlier request.
@@ -77,22 +97,10 @@ export async function runIdempotent<T>(
   const hash = bodyHash(request.body, request.hashKey);
 
   return db.transaction().execute(async (trx) => {
-    // status_code 0 marks "in progress"; the row only survives a commit with the real answer written in.
-    const claimed = await trx
-      .insertInto("idempotency_keys")
-      .values({ actor: request.actor, subject_id: request.subjectId, key, method, route: request.route, body_sha256: hash, status_code: 0, response: null })
-      .onConflict((conflict) => conflict.columns(["actor", "subject_id", "key"]).doNothing())
-      .returning("key")
-      .executeTakeFirst();
+    const claimed = await claimKey(trx, { actor: request.actor, subjectId: request.subjectId, key, method, route: request.route, hash });
 
     if (claimed === undefined) {
-      const stored = await trx
-        .selectFrom("idempotency_keys")
-        .selectAll()
-        .where("actor", "=", request.actor)
-        .where("subject_id", "=", request.subjectId)
-        .where("key", "=", key)
-        .executeTakeFirstOrThrow();
+      const stored = await keyRow(trx, { actor: request.actor, subjectId: request.subjectId, key }).executeTakeFirstOrThrow();
       if (stored.method !== method || stored.route !== request.route || stored.body_sha256 !== hash) {
         throw new ApiError("conflict", "This Idempotency-Key was already used for a different request.", { reason: "idempotency_key_reused" });
       }
@@ -112,6 +120,36 @@ export async function runIdempotent<T>(
       .execute();
     return { ...result, replayed: false };
   });
+}
+
+export type Settled = { outcome: "ran"; status: number; answer: unknown } | { outcome: "never_ran" } | { outcome: "let_go" } | { outcome: "too_old" };
+
+/**
+ * v0.18.371 (contract.json#settleRequestKey): what became of an earlier request of this person, by its key. The same claim
+ * as runIdempotent, so a request in flight is waited for and only one of the two ever gets the key:
+ * - the key is taken: `ran` with the stored answer as it is, or `let_go` when an earlier settle took it;
+ * - the key is free: it is taken by a mark with the settle command's own method and route, so a first request that
+ *   arrives later is refused (idempotency_key_reused): `never_ran`;
+ * - the key is free but `mayTake` is false (its row could have been swept): `too_old`, nothing is written.
+ * `first` is the earlier request's method and route, for the audit line.
+ */
+export async function settleKey(
+  trx: Trx,
+  ask: { actor: Actor; subjectId: string; key: string; method: string; route: string; mayTake: boolean },
+): Promise<{ settled: Settled; first?: { method: string; route: string } }> {
+  const key = readIdempotencyKey(ask.key);
+  const own = { actor: ask.actor, subjectId: ask.subjectId, key };
+  if (ask.mayTake && (await claimKey(trx, { ...own, method: ask.method, route: ask.route, hash: bodyHash(null) }))) {
+    await trx.updateTable("idempotency_keys").set({ status_code: 200 }).where("actor", "=", own.actor).where("subject_id", "=", own.subjectId).where("key", "=", key).execute();
+    return { settled: { outcome: "never_ran" } };
+  }
+  const stored = await keyRow(trx, own).executeTakeFirst();
+  if (stored === undefined) {
+    // Claimed by nobody yet taken: swept between the two statements (or not to be taken at all). Nothing can be said.
+    return { settled: { outcome: "too_old" } };
+  }
+  if (stored.method === ask.method && stored.route === ask.route) return { settled: { outcome: "let_go" } };
+  return { settled: { outcome: "ran", status: stored.status_code, answer: stored.response }, first: { method: stored.method, route: stored.route } };
 }
 
 /**

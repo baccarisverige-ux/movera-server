@@ -4,7 +4,8 @@ import { adminCoversZone, authenticate, authenticateAdmin } from "../auth/guard.
 import { ApiError } from "../http/errors.js";
 import { signOut } from "../auth/service.js";
 import { API_PREFIX } from "../http/prefix.js";
-import { readIdempotencyKey, runIdempotent } from "../http/idempotency.js";
+import { readIdempotencyKey, runIdempotent, settleKey } from "../http/idempotency.js";
+import { IDEMPOTENCY_KEY_TTL_MS } from "../jobs/housekeeping.js";
 import { audit } from "./audit.js";
 import { parseBody } from "../http/validate.js";
 import { adminRefresh, adminSignIn, checkSetupLink, createSetupLink, loadAdminMe, setupPassword, type AdminDeps } from "./auth.js";
@@ -21,6 +22,17 @@ const RefreshBody = z.object({ refreshToken: z.string().min(1).max(512) });
 // contract v0.16.1 §9: the admin's own panel language; null clears it.
 const FirstName = z.string().trim().min(1).max(40).refine((v) => !v.includes("@"), "A first name, not an e-mail.");
 const MeBody = z.object({ language: z.enum(["en", "fr", "sv"]).nullable().optional(), firstName: FirstName.nullable().optional() }).strict().refine((b) => b.language !== undefined || b.firstName !== undefined, "language or firstName");
+// v0.18.371 (contract.json#settleRequestKey): a sentAt that is missing or no time is answered too_old, never refused.
+const SettleKeyBody = z.object({ key: z.string(), sentAt: z.unknown().optional() });
+const SETTLE_KEY_ROUTE = `${API_PREFIX}/admin/request-keys/settle`;
+/** A key may have been swept after IDEMPOTENCY_KEY_TTL_MS; an hour before that, "not there" no longer means "never ran". The same hour covers an admin's clock that runs ahead. */
+const SETTLE_KEY_MARGIN_MS = 60 * 60 * 1000;
+function keyStillKept(sentAt: unknown, now: Date): boolean {
+  const read = z.string().datetime({ offset: true }).safeParse(sentAt);
+  if (!read.success) return false;
+  const age = now.getTime() - new Date(read.data).getTime();
+  return age >= -SETTLE_KEY_MARGIN_MS && age <= IDEMPOTENCY_KEY_TTL_MS - SETTLE_KEY_MARGIN_MS;
+}
 const AdminIdParam = z.object({ adminId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) });
 
 export async function adminAuthRoutes(app: FastifyInstance, deps: AdminDeps): Promise<void> {
@@ -74,6 +86,20 @@ export async function adminAuthRoutes(app: FastifyInstance, deps: AdminDeps): Pr
       },
     );
     return result.body;
+  });
+
+  // v0.18.371 (contract.json#settleRequestKey): what became of an earlier request of this admin, by its Idempotency-Key.
+  // Only the admin's own keys; no key of its own (asking again is safe); the audit line never holds the stored answer.
+  app.post(SETTLE_KEY_ROUTE, async (request) => {
+    const who = await authenticateAdmin(request, guard);
+    const body = parseBody(SettleKeyBody, request.body);
+    const key = readIdempotencyKey(body.key);
+    const now = deps.clock?.() ?? new Date();
+    return deps.db.transaction().execute(async (trx) => {
+      const { settled, first } = await settleKey(trx, { actor: "admin", subjectId: who.subjectId, key, method: "POST", route: SETTLE_KEY_ROUTE, mayTake: keyStillKept(body.sentAt, now) });
+      if (settled.outcome !== "too_old") await audit(trx, { adminId: who.subjectId, action: "admin.request_key.settled", targetType: "request_key", targetId: key, detail: { outcome: settled.outcome, ...first }, at: now });
+      return settled;
+    });
   });
 
   // v0.18.18 (contract.json#adminNames, owner "Real name from Team"): admins as Team shows them, never the e-mail.
