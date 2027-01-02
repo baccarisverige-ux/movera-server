@@ -61,7 +61,7 @@ async function lockSearchingRides(trx: Trx, riderId: string): Promise<TripRow[]>
 }
 
 /**
- * v0.18.357 (contract.json#blockedPairs.dispatch): takes back the driver's open offers of these rides that an automatic
+ * v0.18.371 (contract.json#blockedPairs.dispatch): takes back the driver's open offers of these rides that an automatic
  * way sent (offers.source "system"), as a rider cancel does: withdrawn, never a missed offer, no word why. An offer
  * staff sent (source "admin") stays (owner 2026-11-06 "Leave as now").
  */
