@@ -244,6 +244,31 @@ describe("what stays as it was", () => {
     expect((await rider.get("/rider/trips/active")).body["tripId"]).toBe(now.tripId);
     refused(await rider.post("/trips", trip(await quoteId())));
   });
+  it("a booked ride whose search starts and is taken while a ride now is live: both go on, GET active names the ride now first", async () => {
+    const { id } = await bookLater(35);
+    await sim.db.updateTable("drivers").set({ online_status: "offline" }).where("driver_id", "=", a.id).execute();
+    const now = await rider.book();
+    await takenFromSearch(now.tripId, [b]);
+    await drive(b, now.tripId, "driver_to_pickup");
+    await sim.db.updateTable("drivers").set({ online_status: "online" }).where("driver_id", "=", a.id).execute();
+    await searchStart(id);
+    await takenFromSearch(id, [a]);
+    const both = async () => [(await row(now.tripId)).status, (await row(id)).status];
+    expect(await both()).toEqual(["driver_to_pickup", "accepted"]);
+    const active = await rider.get("/rider/trips/active");
+    expect([active.status, active.body["tripId"]]).toEqual([200, now.tripId]);
+    await drive(a, id, "driver_to_pickup");
+    await sim.advance(60);
+    expect(await both()).toEqual(["driver_to_pickup", "driver_to_pickup"]);
+    expect((await rider.get("/rider/trips/active")).body["tripId"]).toBe(now.tripId);
+    // The ride now is over: the booked ride is the one the app is shown.
+    await drive(b, now.tripId, "in_trip");
+    await sim.advance(60);
+    await b.moveTo(PLACES.medborgar);
+    expect((await b.command(now.tripId, "complete")).status).toBe(200);
+    expect(await both()).toEqual(["completed", "driver_to_pickup"]);
+    expect((await rider.get("/rider/trips/active")).body["tripId"]).toBe(id);
+  });
   it("the same key: a stored 201 is answered again while the booked ride is going; a refusal stores nothing", async () => {
     const { id } = await bookLater(180);
     await online(false);
