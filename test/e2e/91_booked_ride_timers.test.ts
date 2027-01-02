@@ -1192,6 +1192,8 @@ describe("the driver who holds a booked ride is gone in the last hour", () => {
   describe("suspended, and Keep or a move comes before the check that follows", () => {
     const DAY = 24 * 60;
     const driverFound = (tripId: string) => told(rider.id, tripId, "reservation_driver_found");
+    const assigned = (tripId: string) => told(a.id, tripId, "reservation_assigned");
+    const changeAsks = (tripId: string) => told(a.id, tripId, "reservation_change_ask");
     /** Suspended, and the job that looks at his booked rides has run; the check it planned for now has not. */
     async function suspendedAndLookedAt(...trips: string[]) {
       await suspend(a);
@@ -1246,7 +1248,8 @@ describe("the driver who holds a booked ride is gone in the last hour", () => {
       await goneInThisRun(tripId, at);
     });
 
-    it("the ride is his current trip, he is suspended, and the rider moves it to later: lost in the same run", async () => {
+    /** The ride is his current trip (taken in the search, not kept for later), he is suspended, and the rider moves it. */
+    async function currentTripMoved(to: number): Promise<string> {
       const zone = (min: number) => sim.publish(owner, "driver_app_config", "Z001", (doc) => ({ ...doc, reservations: { ...((doc.reservations as Json | undefined) ?? {}), dispatchBeforeMin: min, exclusiveBeforeMin: min, radarBeforeMin: min, freeChangeBeforeMin: 60 } }));
       await zone(90);
       try {
@@ -1260,16 +1263,62 @@ describe("the driver who holds a booked ride is gone in the last hour", () => {
         await suspend(a);
         await tick();
         expect(await row(tripId)).toMatchObject({ status: "accepted", driver_id: a.id });
-        await reschedule(tripId, minutes(DAY));
+        await reschedule(tripId, minutes(to));
         await tick();
-        expect(await row(tripId)).toMatchObject({ status: "requested", driver_id: null });
-        expect([await online(a), await lostNotices(tripId)]).toEqual(["offline", 0]);
+        return tripId;
       } finally {
         await zone(30);
       }
+    }
+
+    it("the ride is his current trip and is moved to later: lost in the same run, and he is asked nothing", async () => {
+      const tripId = await currentTripMoved(DAY);
+      expect(await row(tripId)).toMatchObject({ status: "requested", driver_id: null });
+      expect([await online(a), await lostNotices(tripId), await changeAsks(tripId)]).toEqual(["offline", 0, 0]);
     });
 
-    it("(d) suspended and Keep at the same instant, 40 times: never kept past the next run", async () => {
+    it("the ride is his current trip and stays so at its new time: his to the end, so he is asked", async () => {
+      const tripId = await currentTripMoved(85);
+      expect(await row(tripId)).toMatchObject({ status: "accepted", driver_id: a.id });
+      expect(await changeAsks(tripId)).toBe(1);
+    });
+
+    it("suspended, then Keep: he is not told the ride is his", async () => {
+      const { tripId, at } = await asked(240, 2 * DAY);
+      const before = await assigned(tripId);
+      await suspendedAndLookedAt(tripId);
+      await answer(a, tripId, true);
+      await goneInThisRun(tripId, at);
+      expect(await assigned(tripId)).toBe(before);
+    });
+
+    it("suspended, then the rider moves the ride: he is not asked to keep it", async () => {
+      const tripId = await book(minutes(240));
+      await take(a, tripId);
+      await suspendedAndLookedAt(tripId);
+      const at = minutes(2 * DAY);
+      await reschedule(tripId, at);
+      await goneInThisRun(tripId, at);
+      expect(await changeAsks(tripId)).toBe(0);
+    });
+
+    for (const account of ["active", "on_hold"] as const) {
+      it(`${account}: asked once when the ride moves, told once more that it is his after Keep`, async () => {
+        const tripId = await book(minutes(240));
+        await take(a, tripId);
+        if (account === "on_hold") await setStatus(a, account);
+        await tick();
+        expect([await changeAsks(tripId), await assigned(tripId)]).toEqual([0, 1]);
+        await reschedule(tripId, minutes(2 * DAY));
+        expect([await changeAsks(tripId), await assigned(tripId)]).toEqual([1, 1]);
+        await answer(a, tripId, true);
+        await pass(1);
+        expect([await changeAsks(tripId), await assigned(tripId)]).toEqual([1, 2]);
+        await isHis(tripId);
+      });
+    }
+
+    it("(d) suspended and Keep at the same instant, 40 times: gone in that run or its retry within a second", async () => {
       const kept: number[] = [];
       for (let i = 0; i < 40; i++) {
         const { tripId } = await asked(240, 2 * DAY);
