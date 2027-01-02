@@ -579,7 +579,7 @@ describe("J8 round 2: an old server copy settles a fee during the deploy (must-f
 });
 
 describe("J8 round 2: the floor counts the driver document's no-show fees, through the admin publish (must-fix 4)", () => {
-  it("publishing a driver document with a 2,000 kr airport no-show fee moves the SEK floor to −(300 + 4 × 2,000) kr", async () => {
+  it("publishing a driver document with a 1,000 kr airport no-show fee moves the SEK floor to −(300 + 4 × 1,000) kr", async () => {
     await database.db.updateTable("wallet_floors").set({ floor_minor: -90_000 }).where("currency", "=", "SEK").execute();
     // The zone's driver document as live today (the sample), then the admin's draft and publish through the routes.
     await database.db.deleteFrom("config_live").where("doc", "=", "driver_app_config").where("zone_id", "=", "Z001").execute();
@@ -588,13 +588,13 @@ describe("J8 round 2: the floor counts the driver document's no-show fees, throu
     const draft = (await call(app, "GET", "/admin/config/driver_app_config?zoneId=Z001", admin.headers)).json();
     expect(draft.version, JSON.stringify(draft)).toBe(1);
     const doc = sample("driver_app_config");
-    doc.waiting.rideTypes.airport.noShowFee = SEK(200_000);
+    doc.waiting.rideTypes.airport.noShowFee = SEK(100_000);
     const put = await call(app, "PUT", "/admin/config/driver_app_config", admin.headers, { expectedVersion: draft.version, zoneId: "Z001", document: doc });
     expect(put.statusCode, put.body).toBe(200);
     const pub = await call(app, "POST", "/admin/config/driver_app_config/publish", admin.headers, { expectedVersion: put.json().version, zoneId: "Z001" });
     expect(pub.statusCode, pub.body).toBe(200);
     const floor = Number((await database.db.selectFrom("wallet_floors").select("floor_minor").where("currency", "=", "SEK").executeTakeFirstOrThrow()).floor_minor);
-    expect(floor).toBe(-(30_000 + 4 * 200_000));
+    expect(floor).toBe(-(30_000 + 4 * 100_000));
   });
 });
 

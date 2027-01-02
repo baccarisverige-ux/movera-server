@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.354",
+  "version": "0.18.356",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -1491,6 +1491,93 @@
       "maxMinor": {
         "SEK": 200000,
         "EUR": 15000
+      }
+    },
+    "priceMax": {
+      "note": "v0.18.355 (job TEN OF TEN, owner 2027-01-01, point 5: the server is the only judge): the highest prices of a zone's or a country standard's pricing document, by its currency, in minor units. They are the admin Pricing page's own numbers, there against a typing mistake, and not new ones. An admin's save, publish or restore with a higher price: 400 invalid_request, reason invalid_document, the message names each field, nothing saved. A higher price that is already live in the zone (or in the standard the zone uses) may stay as it is, so its other prices can still be changed; only a new or changed price above the highest is refused; a fixed route counts as live only as the same route (id, from, to, places, car type, price), and as often as it is live. Every price of the document is in the document's own currency, also one that is already live: else the same 400 invalid_document. The server's own rewrites (a car type archived in every zone) never stop on it. The cleaning fee has its own maximum, cleaningFeeMax.",
+      "maxMinor": {
+        "SEK": {
+          "categories": {
+            "base": 100000,
+            "perKm": 10000,
+            "perMin": 5000,
+            "stopWaitPerMin": 5000,
+            "extraStopFee": 50000,
+            "childSeatFee": 50000,
+            "minimum": 200000,
+            "maximum": 5000000,
+            "waiting": {
+              "perMin": 5000,
+              "noShowFee": 100000
+            }
+          },
+          "fees": {
+            "airportPickup": 100000,
+            "airportDropoff": 100000,
+            "reservationFee": 100000
+          },
+          "fixedRoute": 2000000
+        },
+        "EUR": {
+          "categories": {
+            "base": 9500,
+            "perKm": 950,
+            "perMin": 475,
+            "stopWaitPerMin": 475,
+            "extraStopFee": 4750,
+            "childSeatFee": 4750,
+            "minimum": 19000,
+            "maximum": 475000,
+            "waiting": {
+              "perMin": 475,
+              "noShowFee": 9500
+            }
+          },
+          "fees": {
+            "airportPickup": 9500,
+            "airportDropoff": 9500,
+            "reservationFee": 9500
+          },
+          "fixedRoute": 190000
+        },
+        "TND": {
+          "categories": {
+            "base": 300000,
+            "perKm": 30000,
+            "perMin": 15000,
+            "stopWaitPerMin": 15000,
+            "extraStopFee": 150000,
+            "childSeatFee": 150000,
+            "minimum": 600000,
+            "maximum": 15000000,
+            "waiting": {
+              "perMin": 15000,
+              "noShowFee": 300000
+            }
+          },
+          "fees": {
+            "airportPickup": 300000,
+            "airportDropoff": 300000,
+            "reservationFee": 300000
+          },
+          "fixedRoute": 6000000
+        }
+      }
+    },
+    "tipAndRaiseMax": {
+      "note": "v0.18.356 (job TEN OF TEN, owner 2027-01-01, point 5: the server is the only judge): the limits of the tip buttons and the raise-offer steps, in the country rules and in the rider app document, as the admin's Tips & limits page has them: at most maxAmounts amounts in a list, each above 0 and at most the highest of its currency (minor units), no two active ones the same. An admin's save, publish or restore outside them: 400 invalid_request, reason invalid_document, the message names the field, nothing saved. An amount that is already live in the zone (or in the standard the zone uses), and a live list that is not changed, may stay; only what is new or changed is refused. The server's own rewrites (publishing country rules into the app documents, back to the standard) never stop on it. What a rider pays is unchanged: a button that is live is charged as it is.",
+      "maxAmounts": 8,
+      "maxMinor": {
+        "tips": {
+          "SEK": 100000,
+          "EUR": 9500,
+          "TND": 300000
+        },
+        "raiseSteps": {
+          "SEK": 50000,
+          "EUR": 4750,
+          "TND": 150000
+        }
       }
     },
     "fixedRoutePlaces": "v0.18.343 (money check of 2026-12-29; additive; X-Api-Version stays 0.5): a fixed route is the server's own choice: it applies when the ride's pickup lies inside the route's fromPlace and its drop-off inside its toPlace (each a point lat, lng with radiusMeters 50 to 5000; distance on the earth's surface). The rider no longer chooses it: an id the app sends (fixedRouteId) is ignored for the price. A route without both places is never applied. The admin names the places on a map (a design job; the owner sees the picture first)."
@@ -8125,6 +8212,29 @@
       },
       "stops": "Free wait at each stop (owner re-check 2026-11-01): DriverAppConfig.waiting.stopFreeWaitMin (default 0 = no free minutes, as v0.7.1). stop_waiting charges, per stop, only the seconds after the first stopFreeWaitMin minutes of that stop (Σ max(0, (leftAt − arrivedAt) − stopFreeWaitMin × 60) / 60 × stopWaitPerMin). v0.18.108 (job C9b, contract.json#stopWaits.charge): per stop, (leftAt − arrivedAt) becomes (min(until, away.since while away) − arrivedAt) − pausedSeconds (time away from the stop is never charged; until = leftAt, else now / complete); the free minutes are taken off after that, as before.",
       "stopsBefore0_18_108": "Free wait at each stop (owner re-check 2026-11-01): DriverAppConfig.waiting.stopFreeWaitMin (default 0 = no free minutes, as v0.7.1). stop_waiting charges, per stop, only the seconds after the first stopFreeWaitMin minutes of that stop (Σ max(0, (leftAt − arrivedAt) − stopFreeWaitMin × 60) / 60 × stopWaitPerMin).",
+      "limits": {
+        "note": "v0.18.356 (job TEN OF TEN, owner 2027-01-01, point 5): the ranges of the extra waiting rules (far pickup, booked, airport, event) in the driver app document, as the admin's Waiting at pickup page has them: the lowest and the highest value, both allowed; money in whole units of the zone's own currency, the same number in every currency. A new or changed price in another currency is refused the same way. noShowAfterMin may not be before freeWaitMin, except for rideTypes.scheduled, whose free wait is the reservation policy's (the later of the two counts). Only a rule that is on is checked. An admin's save, publish or restore outside them: 400 invalid_request, reason invalid_document, the message names the field, nothing saved. A value that is already live in a rule that is on may stay; only a new or changed one is refused. A ride uses the live rule as it is.",
+        "freeWaitMin": [
+          0,
+          60
+        ],
+        "perMin": [
+          0,
+          1000
+        ],
+        "noShowAfterMin": [
+          1,
+          60
+        ],
+        "noShowFee": [
+          0,
+          1000
+        ],
+        "farPickupKm": [
+          0.5,
+          50
+        ]
+      },
       "defaults": {
         "note": "Used when the driver document lacks the field: the admin panel's own defaults (Dispatch › Waiting at pickup). Money defaults per currency; another currency: the category's fee.",
         "farPickup": {

@@ -1,11 +1,11 @@
-# Movera API v0.18.354 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.356 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.354
+  version: 0.18.356
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.354 in this folder; this file must agree with them.
+    v0.18.356 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.354
+  version: 0.18.356
   source: contract.json
 paths:
   /auth/otp/request:
@@ -42348,7 +42348,8 @@ components:
               a bad pair is read with the defaults (100 / 200).'
     AmountOption:
       type: object
-      description: One admin-editable amount (tip or raise-offer step) in the zone's currency.
+      description: 'One admin-editable amount (tip or raise-offer step) in the zone''s currency. v0.18.356: the limits of
+        a list, and when an admin''s save is refused: contract.json#pricing.tipAndRaiseMax.'
       required:
       - amount
       - enabled
@@ -44586,8 +44587,17 @@ components:
           $ref: '#/components/schemas/Money'
     CategoryPricing:
       type: object
-      description: One category's prices in a zone (admin Pricing; zonePricing.ts CategoryPrice + commission + rider pickup
-        fee).
+      description: 'One category''s prices in a zone (admin Pricing; zonePricing.ts CategoryPrice + commission + rider pickup
+        fee). v0.18.355 (job TEN OF TEN, owner 2027-01-01, point 5: the server is the only judge): the highest prices of a
+        zone''s or a country standard''s pricing document, by its currency, in minor units. They are the admin Pricing page''s
+        own numbers, there against a typing mistake, and not new ones. An admin''s save, publish or restore with a higher
+        price: 400 invalid_request, reason invalid_document, the message names each field, nothing saved. A higher price that
+        is already live in the zone (or in the standard the zone uses) may stay as it is, so its other prices can still be
+        changed; only a new or changed price above the highest is refused; a fixed route counts as live only as the same route
+        (id, from, to, places, car type, price), and as often as it is live. Every price of the document is in the document''s
+        own currency, also one that is already live: else the same 400 invalid_document. The server''s own rewrites (a car
+        type archived in every zone) never stop on it. The cleaning fee has its own maximum, cleaningFeeMax. The numbers:
+        contract.json#pricing.priceMax.'
       required:
       - enabled
       - base
@@ -44732,9 +44742,11 @@ components:
               maximum: 72
               default: 24
               description: Hours after the ride's end the driver may ask.
+      description: 'v0.18.355: the highest prices, and when a higher one is refused: contract.json#pricing.priceMax.'
     FixedRoute:
       type: object
-      description: 'A fixed price between two admin-named places: replaces base + distance + time; no surge, minimum or maximum.'
+      description: 'A fixed price between two admin-named places: replaces base + distance + time; no surge, minimum or maximum.
+        v0.18.355: the highest prices, and when a higher one is refused: contract.json#pricing.priceMax.'
       required:
       - id
       - from
@@ -53756,7 +53768,7 @@ components:
         ''Free wait at each stop''). A null field keeps the value it would have without the rule. Money fields are Money in
         the zone''s currency; a Money in another currency is ignored (the category value stays). rideTypes.scheduled.freeWaitMin
         is the reservation policy''s included waiting (the admin publishes it there). The rider document gets the same fields
-        when served (GET /rider/config).'
+        when served (GET /rider/config). v0.18.356: the ranges, and when an admin''s save is refused: contract.json#arrivedWaiting.rules.limits.'
       properties:
         'on':
           type: boolean
