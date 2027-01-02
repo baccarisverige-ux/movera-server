@@ -923,4 +923,135 @@ describe("the driver who holds a booked ride is gone in the last hour", () => {
     expect(await offers(tripId)).toBe(0);
     expect(await told(rider.id, tripId, "reservation_no_driver_found")).toBe(1);
   });
+
+  describe("the rider moves the ride he holds and 'Keep it at the new time?' is open", () => {
+    const DAY = 24 * 60;
+    /** Moved `before` minutes before the old pickup time, to `to` minutes from then. The question is open for 15 minutes. */
+    async function moved(to: number, before = 62) {
+      const { tripId, at: old } = await held(before);
+      const at = minutes(to);
+      await reschedule(tripId, at);
+      return { tripId, old, at, until: (await state(tripId)).changeAsk.until as string };
+    }
+    const goOnlineAt = (at: string) => new Date(Date.parse(at) - 60 * 60_000).toISOString();
+    /** One second before the question ends. */
+    async function almostOver(until: string) {
+      await passTo(until, -1);
+      sim.clock.now = new Date(Date.parse(until) - 1000);
+      await tick();
+    }
+    /** From `before` minutes before the new pickup time on, `a` is online and then goes offline: the rule of the new time. */
+    async function newTimeRule(tripId: string, at: string) {
+      await fresh(Math.round((Date.parse(at) - sim.clock.now.getTime()) / 60_000) - 70);
+      await goOffline(a);
+      await passTo(at, -56);
+      await isHis(tripId);
+      await pass(1);
+      await isLost(tripId, at);
+    }
+
+    it("to tomorrow, offline 58 min before the old time: his until he answers, Keep holds, then the rule of the new day", async () => {
+      const { tripId, old, at, until } = await moved(DAY);
+      await passTo(old, -58);
+      await goOffline(a);
+      await passTo(old, -53);
+      await isHis(tripId);
+      await almostOver(until);
+      await isHis(tripId);
+      await answer(a, tripId, true);
+      expect((await state(tripId)).mustBeOnlineAt).toBe(goOnlineAt(at));
+      sim.clock.now = new Date(until); // on the whole minute again
+      await tick();
+      await pass(10);
+      await isHis(tripId);
+      await newTimeRule(tripId, at);
+    });
+
+    it("the go-online time is that of the new time at once, and again when it moves a second time", async () => {
+      const { tripId, old, at } = await moved(DAY);
+      expect((await state(tripId)).mustBeOnlineAt).toBe(goOnlineAt(at));
+      const second = minutes(2 * DAY);
+      await reschedule(tripId, second);
+      expect((await state(tripId)).mustBeOnlineAt).toBe(goOnlineAt(second));
+      await passTo(old, -58);
+      await goOffline(a);
+      await passTo(old, -50);
+      await isHis(tripId);
+      await answer(a, tripId, true);
+      await newTimeRule(tripId, second);
+    });
+
+    it("to later the same day: his while the question is open and after Keep, lost by the rule of the new time", async () => {
+      const { tripId, old, at } = await moved(300);
+      await passTo(old, -58);
+      await goOffline(a);
+      await passTo(old, -50);
+      await isHis(tripId);
+      await answer(a, tripId, true);
+      await passTo(old, 10);
+      await isHis(tripId);
+      await newTimeRule(tripId, at);
+    });
+
+    it("to a time inside the last hour: nothing while the question is open, after Keep the ordinary rule", async () => {
+      const { tripId, old } = await moved(50);
+      await passTo(old, -58);
+      await goOffline(a);
+      await passTo(old, -48);
+      await isHis(tripId);
+      await answer(a, tripId, true);
+      await pass(1);
+      expect((await row(tripId)).driver_id).not.toBe(a.id);
+      expect(await lostNotices(tripId)).toBe(1);
+    });
+
+    it("no answer: back on the list when the question ends, as always", async () => {
+      const { tripId, old, at, until } = await moved(DAY);
+      await passTo(old, -58);
+      await goOffline(a);
+      await almostOver(until);
+      await isHis(tripId);
+      await pass(1);
+      expect(await row(tripId)).toMatchObject({ status: "requested", driver_id: null });
+      expect([await told(a.id, tripId, "reservation_changed"), await lostNotices(tripId)]).toEqual([1, 0]);
+      expect((await riderTimers(tripId)).find((t) => t.kind === "resv_no_driver_stop")?.due).toBe(new Date(Date.parse(at) + STOP_AFTER * 60_000).toISOString());
+    });
+
+    it("he says No while he is offline: back on the list, as always", async () => {
+      const { tripId, old } = await moved(DAY);
+      await passTo(old, -58);
+      await goOffline(a);
+      await passTo(old, -52);
+      await answer(a, tripId, false);
+      expect(await row(tripId)).toMatchObject({ status: "requested", driver_id: null });
+      expect([await told(a.id, tripId, "reservation_changed"), await lostNotices(tripId)]).toEqual([1, 0]);
+    });
+
+    it("he was offline long before it moved: his until he answers, and Keep holds", async () => {
+      const { tripId, at: old } = await held(75);
+      await goOffline(a);
+      await passTo(old, -62);
+      const at = minutes(DAY);
+      await reschedule(tripId, at);
+      await passTo(old, -48);
+      await isHis(tripId);
+      await answer(a, tripId, true);
+      await pass(10);
+      await isHis(tripId);
+      await newTimeRule(tripId, at);
+    });
+
+    for (const before of [61, 58]) {
+      it(`suspended ${before} min before the old time while the question is open: lost at once`, async () => {
+        const { tripId, old, at } = await moved(300);
+        await passTo(old, -before);
+        await suspend(a);
+        await tick();
+        expect(await row(tripId)).toMatchObject({ status: "requested", driver_id: null });
+        expect((await state(tripId)).changeAsk ?? null).toBeNull();
+        await isLost(tripId, at);
+        await endsWithoutDriver(tripId, at);
+      });
+    }
+  });
 });
