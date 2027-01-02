@@ -5,9 +5,10 @@ import type { Actor } from "./jwt.js";
  * Who may call each road of this server (TEN OF TEN, point 5, step 1). The one list: buildApp (app.ts) compares it with
  * the roads that are really registered, and a road that is not on it, or an entry whose road is gone, stops the start.
  *
- * It decides nothing while the server runs: every road still makes its own check (auth/guard.ts authenticate /
- * authenticateAdmin), and no answer of any road comes from here. test/auth/road_access.test.ts drives every entry
- * against the real server, so an entry that says more, or less, than its road does is red in CI.
+ * While the server runs, commonCheck.ts asks before every signed-in road what its line here says; the road then makes its
+ * own check as well (auth/guard.ts authenticate / authenticateAdmin). Both give the same answers:
+ * test/auth/road_access.test.ts drives every entry against the real server, so an entry that says more, or less, than its
+ * road does is red in CI, and test/auth/common_check.test.ts compares the answers with and without the common check.
  *
  * A new road: add its line here, in the same commit. An open road needs its reason.
  *
@@ -30,7 +31,17 @@ export type RoadAccess =
    * These apps, signed in. An admin also needs `permission` (contract.json#adminPermissions); `inside` says what the road
    * checks itself, and is required for an admin road without a permission.
    */
-  | { kind: "signedIn"; actors: readonly Actor[]; permission?: string; inside?: string; evenEnded?: true };
+  | {
+      kind: "signedIn";
+      actors: readonly Actor[];
+      permission?: string;
+      inside?: string;
+      evenEnded?: true;
+      /** Why the common check (commonCheck.ts) leaves this road to its own check: it would change an answer. */
+      ownCheckOnly?: string;
+      /** Why the common check asks only who calls, not the permission: the road answers something else before it. */
+      permissionLater?: string;
+    };
 
 const open = (why: string): RoadAccess => ({ kind: "open", why });
 const optional = (why: string): RoadAccess => ({ kind: "optional", why });
@@ -44,6 +55,12 @@ const admin = (permission: string, inside?: string): RoadAccess => ({ kind: "sig
 const adminInside = (inside: string): RoadAccess => ({ kind: "signedIn", actors: ["admin"], inside });
 /** More than one app, admins among them: `permission` is asked of an admin only. */
 const shared = (actors: readonly Actor[], permission: string | null, inside?: string): RoadAccess => ({ kind: "signedIn", actors, ...(permission ? { permission } : {}), ...(inside ? { inside } : {}) });
+const ownCheckOnly = (why: string, access: RoadAccess): RoadAccess => (access.kind === "signedIn" ? { ...access, ownCheckOnly: why } : access);
+const permissionLater = (why: string, access: RoadAccess): RoadAccess => (access.kind === "signedIn" ? { ...access, permissionLater: why } : access);
+const docFirst = "an unknown document name is refused (400) before the road asks who calls";
+const langFirst = "an unknown language or a broken id is refused (400) before the road asks who calls";
+const setupToken = "takes the two-step set-up token too, which is not an access token (admin/totpRoutes.ts enroller)";
+const rideFirst = "a ride that does not exist (404) or a wrong body (400) is answered before an admin's permission is asked";
 const evenEnded = (access: RoadAccess): RoadAccess => (access.kind === "signedIn" ? { ...access, evenEnded: true } : access);
 
 /** "METHOD /path/:param", exactly as the road is registered. */
@@ -117,7 +134,7 @@ export const ROAD_ACCESS: Readonly<Record<string, RoadAccess>> = {
   "GET /api/v1/telemetry/trace-switch": shared(["rider", "driver", "admin"], null, "nothing more: every signed-in person reads their own bug-log switch"),
   "POST /api/v1/telemetry/traces": beforeSignIn,
   "POST /api/v1/trips": rider,
-  "GET /api/v1/trips/:tripId": shared(["rider", "driver", "admin"], "trips.read"),
+  "GET /api/v1/trips/:tripId": permissionLater(rideFirst, shared(["rider", "driver", "admin"], "trips.read")),
   "PATCH /api/v1/trips/:tripId": rider,
   "POST /api/v1/trips/:tripId/arrive": driver,
   "POST /api/v1/trips/:tripId/board": driver,
@@ -126,14 +143,14 @@ export const ROAD_ACCESS: Readonly<Record<string, RoadAccess>> = {
   "POST /api/v1/trips/:tripId/cancel-reason": rider,
   "POST /api/v1/trips/:tripId/complete": driver,
   "POST /api/v1/trips/:tripId/end-early": rider,
-  "GET /api/v1/trips/:tripId/events": shared(["rider", "driver", "admin"], "trips.read"),
+  "GET /api/v1/trips/:tripId/events": permissionLater(rideFirst, shared(["rider", "driver", "admin"], "trips.read")),
   "POST /api/v1/trips/:tripId/head-to-pickup": driver,
   "GET /api/v1/trips/:tripId/invoice": rider,
   "GET /api/v1/trips/:tripId/invoice.pdf": rider,
   "POST /api/v1/trips/:tripId/keep-waiting": rider,
   "PUT /api/v1/trips/:tripId/live-location": riderOrDriver,
-  "GET /api/v1/trips/:tripId/messages": shared(["rider", "driver", "admin"], "support.reply"),
-  "POST /api/v1/trips/:tripId/messages": shared(["rider", "driver", "admin"], "support.reply"),
+  "GET /api/v1/trips/:tripId/messages": permissionLater(rideFirst, shared(["rider", "driver", "admin"], "support.reply")),
+  "POST /api/v1/trips/:tripId/messages": permissionLater(rideFirst, shared(["rider", "driver", "admin"], "support.reply")),
   "GET /api/v1/trips/:tripId/messages/options": riderOrDriver,
   "POST /api/v1/trips/:tripId/messages/translate": riderOrDriver,
   "POST /api/v1/trips/:tripId/no-show": driver,
@@ -324,8 +341,8 @@ export const ROAD_ACCESS: Readonly<Record<string, RoadAccess>> = {
   "POST /api/v1/admin/auth/sign-in-locks/unlock": admin("settings.edit"),
   "POST /api/v1/admin/auth/sign-out": evenEnded(adminInside("every signed-in admin: the own account")),
   "GET /api/v1/admin/auth/totp": adminInside("every signed-in admin: the own account"),
-  "POST /api/v1/admin/auth/totp/enrol": adminInside("the own account; also takes the two-step set-up token instead of an access token (admin/totpRoutes.ts enroller)"),
-  "POST /api/v1/admin/auth/totp/enrol/confirm": adminInside("the own account; also takes the two-step set-up token instead of an access token (admin/totpRoutes.ts enroller)"),
+  "POST /api/v1/admin/auth/totp/enrol": ownCheckOnly(setupToken, adminInside("the own account; also takes the two-step set-up token instead of an access token (admin/totpRoutes.ts enroller)")),
+  "POST /api/v1/admin/auth/totp/enrol/confirm": ownCheckOnly(setupToken, adminInside("the own account; also takes the two-step set-up token instead of an access token (admin/totpRoutes.ts enroller)")),
   "GET /api/v1/admin/bank-reviews": admin("documents.approve"),
   "POST /api/v1/admin/biometric-invite/send": admin("settings.publish"),
   "GET /api/v1/admin/blocked-pairs": admin("riders.read"),
@@ -355,11 +372,11 @@ export const ROAD_ACCESS: Readonly<Record<string, RoadAccess>> = {
   "GET /api/v1/admin/cleaning-claims/:claimId/photos/:photoId": admin("finance.read"),
   "POST /api/v1/admin/cleaning-claims/:claimId/refuse": admin("finance.edit"),
   "GET /api/v1/admin/config/:doc": admin("settings.read"),
-  "PUT /api/v1/admin/config/:doc": adminInside("the permission of the document (config/service.ts EDIT_PERMISSION)"),
+  "PUT /api/v1/admin/config/:doc": ownCheckOnly(docFirst, adminInside("the permission of the document (config/service.ts EDIT_PERMISSION)")),
   "GET /api/v1/admin/config/:doc/history": admin("settings.read"),
-  "POST /api/v1/admin/config/:doc/publish": adminInside("the permission of the document (config/service.ts PUBLISH_PERMISSION)"),
-  "POST /api/v1/admin/config/:doc/restore": adminInside("the permission of the document (config/service.ts PUBLISH_PERMISSION)"),
-  "POST /api/v1/admin/config/:doc/use-standard": adminInside("the permission of the document (config/service.ts PUBLISH_PERMISSION)"),
+  "POST /api/v1/admin/config/:doc/publish": ownCheckOnly(docFirst, adminInside("the permission of the document (config/service.ts PUBLISH_PERMISSION)")),
+  "POST /api/v1/admin/config/:doc/restore": ownCheckOnly(docFirst, adminInside("the permission of the document (config/service.ts PUBLISH_PERMISSION)")),
+  "POST /api/v1/admin/config/:doc/use-standard": ownCheckOnly(docFirst, adminInside("the permission of the document (config/service.ts PUBLISH_PERMISSION)")),
   "GET /api/v1/admin/content": admin("settings.read"),
   "GET /api/v1/admin/content/:slot/history": admin("settings.read"),
   "POST /api/v1/admin/content/:slot/publish": admin("settings.publish"),
@@ -587,12 +604,12 @@ export const ROAD_ACCESS: Readonly<Record<string, RoadAccess>> = {
   "POST /api/v1/admin/trips/:tripId/cancel": admin("trips.intervene"),
   "POST /api/v1/admin/trips/:tripId/case": admin("support.reply"),
   "POST /api/v1/admin/trips/:tripId/complete": admin("trips.intervene"),
-  "GET /api/v1/admin/trips/:tripId/credit-notes/:creditNoteId.pdf": admin("trips.read"),
+  "GET /api/v1/admin/trips/:tripId/credit-notes/:creditNoteId.pdf": ownCheckOnly(langFirst, admin("trips.read")),
   "POST /api/v1/admin/trips/:tripId/driver-bonus": admin("trips.intervene"),
   "POST /api/v1/admin/trips/:tripId/driver-pay": admin("finance.edit"),
   "POST /api/v1/admin/trips/:tripId/flag": admin("trips.annotate"),
   "GET /api/v1/admin/trips/:tripId/invoice": admin("trips.read"),
-  "GET /api/v1/admin/trips/:tripId/invoice.pdf": admin("trips.read"),
+  "GET /api/v1/admin/trips/:tripId/invoice.pdf": ownCheckOnly(langFirst, admin("trips.read")),
   "GET /api/v1/admin/trips/:tripId/invoice/status": admin("trips.read"),
   "GET /api/v1/admin/trips/:tripId/nearby-drivers": admin("trips.read"),
   "POST /api/v1/admin/trips/:tripId/no-show": admin("trips.intervene"),

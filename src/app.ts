@@ -24,6 +24,7 @@ import { ApiError, badRequest, notFound } from "./http/errors.js";
 
 import { API_PREFIX } from "./http/prefix.js";
 import { authRoutes } from "./auth/routes.js";
+import { registerCommonCheck } from "./auth/commonCheck.js";
 import { assertRoadsStated, collectRoads } from "./auth/routeAccess.js";
 import { adminAuthRoutes } from "./admin/routes.js";
 import { setTotpKeys, setTotpMailer, totpKeyFrom } from "./admin/totp.js";
@@ -550,6 +551,9 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
   // (SHED_*, its pool); without `shed` (tests, tools) both limits are 0 = never shed, but the gone-client checks still run.
   const stopShedding = registerLoadShedding(app, shed ?? { maxPoolWaiting: 0, maxLoopDelayMs: 0, poolWaiting: () => 0 });
   app.addHook("onClose", async () => stopShedding());
+  // TEN OF TEN, point 5: one check before every signed-in road, from the list of who may call it (auth/commonCheck.ts).
+  // After the load shedding, never before it: see there.
+  if (db !== undefined) registerCommonCheck(app, { db, jwtSecret: env.JWT_SECRET ?? DEV_JWT_SECRET, ...(clock ? { clock } : {}) });
   // S4c fix 3: the session check cache, only with a LISTEN hub (auth/sessionCache.ts).
   const stopSessionCache = configureSessionCache(env.SESSION_CACHE_MS, hub);
   app.addHook("onClose", async () => stopSessionCache());
