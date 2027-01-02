@@ -124,13 +124,14 @@ describe("(c) too few points: the km never come from a wide place", () => {
     expect((await driven(sim.db, await row(tripId), sim.clock.now)).km).toBeLessThan(0.5);
   });
 
-  it("only a wide place was ever heard: no position, 0 km (the rule of before for no position)", async () => {
+  // Owner 2026-12-27 (sendAge.widePlace, the exception): was 0 km; now as on main 5e919fdc, whose figure this is.
+  it("only a wide place was ever heard: the km from the pickup to it, as before", async () => {
     const { tripId } = await onBoard();
     await sim.db.deleteFrom("trip_locations").where("trip_id", "=", tripId).execute();
     await sim.db.deleteFrom("driver_locations").where("driver_id", "=", driver.id).execute();
     pass(60);
     await send(now(eastOf(1), { accuracy: 3000 }));
-    expect((await driven(sim.db, await row(tripId), sim.clock.now)).km).toBe(0);
+    expect((await driven(sim.db, await row(tripId), sim.clock.now)).km).toBe(30.518);
   });
 });
 
