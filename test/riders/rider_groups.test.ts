@@ -293,18 +293,30 @@ describe("rider groups (contract.json#riderGroups)", () => {
   });
 
   it("recount_state 'requested' set from outside (another server copy, a promotion start) is picked up by the rider_group_recount tick", async () => {
-    const g = (await create({ name: "Outside ask", rules: [{ key: "joined_days_ago", op: "gte", value: 0 }] })).json();
-    await riderGroupRecountTick(database.db, clock.now, 5000);
-    const before = await groupRow(g.groupId);
-    expect(before.recount_state).toBe("idle");
-    await rider("rdr_o001");
-    clock.now = new Date(clock.now.getTime() + 60_000);
-    await sql`UPDATE rider_groups SET recount_state = 'requested' WHERE group_id = ${g.groupId}`.execute(database.db);
-    expect(await riderGroupRecountTick(database.db, clock.now, 5000)).toBe(0);
-    const after = await groupRow(g.groupId);
-    expect(after.recount_state).toBe("idle");
-    expect(after.last_counted_at?.toISOString()).toBe(clock.now.toISOString());
-    expect((await membersOf(g.groupId)).map((m) => m.rider_id)).toContain("rdr_o001");
+    // L-FLAKY-RIDER-GROUPS-TEST: the tick's run budget (settings.runSeconds) reads the wall clock (Date.now), and this
+    // test used to match all 10k+ riders left by bounded_recount_10k_riders, so two full recounts on a loaded CI runner
+    // could pass the 20 s test timeout. The wall clock is held still here (the budget never trips by chance) and the
+    // rule matches only this test's rider (the recount still reads every rider, but writes one hit, not 10k).
+    const wall = Date.now();
+    const frozen = vi.spyOn(Date, "now").mockReturnValue(wall);
+    try {
+      const made = await create({ name: "Outside ask", rules: [{ key: "language", op: "in", value: ["en"] }] });
+      expect(made.statusCode, made.body).toBe(201);
+      const g = made.json();
+      await riderGroupRecountTick(database.db, clock.now, 5000);
+      const before = await groupRow(g.groupId);
+      expect(before.recount_state).toBe("idle");
+      await rider("rdr_o001", { language: "en" });
+      clock.now = new Date(clock.now.getTime() + 60_000);
+      await sql`UPDATE rider_groups SET recount_state = 'requested' WHERE group_id = ${g.groupId}`.execute(database.db);
+      expect(await riderGroupRecountTick(database.db, clock.now, 5000)).toBe(0);
+      const after = await groupRow(g.groupId);
+      expect(after.recount_state).toBe("idle");
+      expect(after.last_counted_at?.toISOString()).toBe(clock.now.toISOString());
+      expect((await membersOf(g.groupId)).map((m) => m.rider_id)).toEqual(["rdr_o001"]);
+    } finally {
+      frozen.mockRestore();
+    }
   });
 
   it("promotions_used counts the rider's counted promotion discounts in the period (promotion_holds); held, released or older ones count 0", async () => {
