@@ -738,7 +738,8 @@ export async function rescheduleTrip(trx: Trx, riderId: string, tripId: string, 
     // The rider's timers of the new time stand from now on, whatever the driver does with the question.
     await planRiderTimers(trx, tripId, now);
     await scheduleTimer(trx, { kind: TIMER.changeAsk, refId: tripId, dueAt: until, payload: { driverId: trip.driver_id } });
-    await push(trx, changed, { audience: "driver", id: trip.driver_id }, "reservation_change_ask", now);
+    // Not to a suspended driver whose ride is taken at once (planHolderCheck below): there is nothing to keep.
+    if ((await holderLostAt(trx, changed, s, now))?.blocked !== true) await push(trx, changed, { audience: "driver", id: trip.driver_id }, "reservation_change_ask", now);
     if (keptAgain) {
       await stopEta(trx, tripId);
       await releaseDriver(trx, trip.driver_id, now);
@@ -1037,7 +1038,8 @@ export async function afterHeldAccept(trx: Trx, trip: TripRow, now: Date): Promi
   await scheduleTimer(trx, { kind: TIMER.offlineCheck, refId: trip.trip_id, dueAt: times.offlineCheckAt, payload: { driverId: trip.driver_id } });
   if (trip.driver_id) await scheduleLeaveCheck(trx, trip.trip_id, trip.scheduled_at!, trip.driver_id, now);
   // Low (checker): the rider already got "driver found" from the accept itself; no second message here.
-  if (trip.driver_id) await push(trx, trip, { audience: "driver", id: trip.driver_id }, "reservation_assigned", now);
+  // A suspended driver loses the ride at once (keepReservation): he is not told that it is his.
+  if (trip.driver_id && (await holderLostAt(trx, trip, s, now))?.blocked !== true) await push(trx, trip, { audience: "driver", id: trip.driver_id }, "reservation_assigned", now);
 }
 
 export type { ReservationSettings };
