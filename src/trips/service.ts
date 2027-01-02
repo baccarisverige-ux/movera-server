@@ -135,6 +135,8 @@ export async function prepareBookingHold(db: Db, riderId: string, request: unkno
   if (laterRideRefuses({ kind: body.kind }, body.paymentMethod)) return undefined;
   // A later ride sent again after a lost answer: createTrip answers the first one, so nothing is held a second time.
   if (!wantsAnotherCar(request) && (await sameBookedRide(db, riderId, quote.scheduled_at, body, now))) return undefined;
+  // A ride now while the booked ride is going: nothing is held; the transaction answers it.
+  if (body.kind === "live" && (await goingBookedRide(db, riderId))) return undefined;
   const debt = await riderDebt(db, riderId, quote.currency);
   const rules = await bookingRulesFor(db, quote.zone_id, body.kind, String(body.categoryId ?? quote.category_id), await quotedPricing(db, quote), debt > 0 ? true : body.walletFirst);
   const wallet = rules.walletFirst ? await walletCovers(db, riderId, quote.currency, Number(quote.total_minor)) : 0;
@@ -175,6 +177,8 @@ export async function dropUnusedBookingHold(db: Db, placed: PlacedHold | null | 
   const taken = await db.selectFrom("trips").select("trip_id").where("payment_intent_id", "=", placed.intentId).executeTakeFirst();
   if (!taken) await cancelHoldQuietly(placed.intentId);
 }
+
+const rideGoing = (): ApiError => new ApiError("conflict", "You already have a ride going.", { reason: "active_trip_exists" });
 
 export async function createTrip(trx: Trx, riderId: string, request: unknown, options: { paymentMethods: readonly string[]; now: Date; /** The answer is a ride booked before, not a new one. */ onAlreadyBooked?: () => void; app?: AppClient | null; /** X-Contract-Version: a discount on a card price only from 0.18.247 on. */ contractVersion?: unknown; placedHold?: PlacedHold | null; /** v0.18.226 cardTestingLimits: the pool, for the card attempt count (never this transaction). */ pool: Db }): Promise<TripRow> {
   // v0.18.10 (contract.json#finish.paymentMethods.booking): a method that does not exist (wallet, unknown) gets its clear
@@ -257,9 +261,11 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   // v0.18.17 (contract.json#bookLater.window): the window again at booking (the quote may be minutes old).
   if (body.kind === "scheduled" && quote.scheduled_at) await checkWindow(trx, quote.zone_id, quote.scheduled_at, now);
   // v0.18.81 B1.34 (contract.json#bookLater.riderCap): a booked ride locks the rider row first, so two bookings of one
-  // rider at the same moment are counted one after the other (lock order quotes → riders, as before; live rides unchanged).
+  // rider at the same moment are counted one after the other (lock order quotes → riders, as before).
   const riderRead = trx.selectFrom("riders").select(["status", "moderation_level", "moderation_reason", "moderation_until", "moderation_set_at", "pin_always"]).where("rider_id", "=", riderId);
-  const rider = await (body.kind === "scheduled" ? riderRead.forUpdate() : riderRead).executeTakeFirstOrThrow();
+  // v0.18.364: a ride now locks it too, so a booked ride made at the same moment is seen below. NO KEY: a row that only
+  // names the rider (a notification, a trip) never waits for it.
+  const rider = await (body.kind === "scheduled" ? riderRead.forUpdate() : riderRead.forNoKeyUpdate()).executeTakeFirstOrThrow();
   // v0.18.39 A2: a pause that ended lets the rider book before the hourly sweep clears it.
   if (riderBlocked(rider, now)) throw suspendedError(rider);
   // v0.10.0 §19 Legal: terms never stop a booking while the terms block is off (owner 26 Dec 2026, legal/termsBlock.ts).
@@ -278,6 +284,10 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
       throw new ApiError("conflict", "Trips paid in the car are paused until your unpaid fees are paid.", { reason: "rider_debt_above_max", details: [`debt:${debt} ${quote.currency}`, `max:${max.amountMinor} ${quote.currency}`] });
     }
   }
+  // v0.18.364 (bookLater.oneRideAtATime, owner 2 Jan 2027 "one at a time"): exactly while GET /rider/trips/active names a ride,
+  // before anything is held or written. A ride now that is just ending is answered here too: waiting for it at the insert
+  // below while this transaction has the rider's row would be a deadlock (the end of a ride takes her row after the trip).
+  if (body.kind === "live" && (await activeTrip(trx, riderId))) throw rideGoing();
   const tripId = newId("trp", now.getTime());
   const driverEarnings = Number(quote.driver_earnings_minor);
   // v0.8.0 (contract.json#bookingSnapshot): the trip keeps every rule of booking time; v0.18.8 also the zone's PIN switch.
@@ -348,7 +358,7 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
       .execute();
   } catch (error) {
     if ((error as { constraint?: string }).constraint === "trips_one_live_per_rider") {
-      throw new ApiError("conflict", "You already have a ride going.", { reason: "active_trip_exists" });
+      throw rideGoing();
     }
     throw error;
   }
@@ -663,6 +673,14 @@ export async function activeTrip(ex: Executor, riderId: string, goingOnly = fals
     .executeTakeFirst();
   // v0.18.32 (contract.json#bookedRideSeen.liveWins, owner Q1 "Live ride + banner"): a live trip stays on screen.
   if (live !== undefined) return live;
+  return goingBookedRide(ex, riderId, goingOnly);
+}
+
+/**
+ * The rider's booked ride that is going, as GET /rider/trips/active names it. POST /trips refuses a ride now with the same
+ * answer (v0.18.364, contract.json#bookLater.oneRideAtATime), so the app always finds the ride it is told about.
+ */
+async function goingBookedRide(ex: Executor, riderId: string, goingOnly = false): Promise<TripRow | undefined> {
   // v0.18.32 (bookedRideSeen.activeTrip, owner fix-plan Q5 + Q2): a booked trip is a regular ride once its driver
   // started driving to the pickup, and stays one while a new driver is found after a give-back.
   // v0.18.152 (bookedRideSeen.searchSeen, owner 2026-11-21 (A)): also from its search on (searching, offered, accepted)
