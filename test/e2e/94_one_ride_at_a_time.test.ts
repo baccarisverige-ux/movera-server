@@ -328,7 +328,9 @@ describe("a card: nothing is held for a ride that is refused", () => {
     expect(ok.status, JSON.stringify(ok.body)).toBe(201);
     expect(fake.calls.filter((c) => c.op === "hold")).toHaveLength(1);
   });
-  it("the booked ride ends between the card step and the booking: the card company is asked inside the booking, and the rider's row is free meanwhile", async () => {
+  // What is proven: the short FOR NO KEY UPDATE lock was given back before the booking went on. The key-share lock of the
+  // trip's insert stays on the rider's row until the booking ends, as it always did.
+  it("the booked ride ends between the card step and the booking: the card company is asked inside the booking, after the turn on the rider's row was given back", async () => {
     const pm = `pm_card__${rider.id}`;
     const { id } = await bookLater(180);
     await online(false);
