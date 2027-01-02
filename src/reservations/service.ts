@@ -4,7 +4,7 @@ import { bookedChangeHold, prepareBookedChangeHold, type PreparedExtra } from ".
 import { blockedDriversFor } from "../blockedPairs/service.js";
 import { overOwesLimit } from "../drivers/owes.js";
 import { NOT_HELD } from "./view.js";
-import { asItIs, clearDriverTimers, freeIfOnNoTrip } from "./currentTrip.js";
+import { asItIs, clearDriverTimers, freeIfOnNoTrip, withoutDriverState } from "./currentTrip.js";
 import { settingsFor } from "./settings.js";
 import { sql } from "kysely";
 import { contract } from "../contract/contract.js";
@@ -96,15 +96,6 @@ export type ReservationState = {
   /** v0.18.35 job 4: the server took the ride back from this driver (late); cleared when a new driver takes it. */
   takenBack?: { driverId: string; at: string } | null;
 };
-
-/**
- * v0.18.35 job 4 L6 (contract.json#bookedTakeBack.newDriverState): the fields that belong to ONE driver. When a booked
- * ride loses its driver they are cleared, so the next driver gets his own "start now" and late-risk notices.
- */
-export function withoutDriverState(state: ReservationState): ReservationState {
-  const { leaveAt: _leaveAt, driveSeconds: _drive, leaveNotified: _notified, atRisk: _risk, notStarted: _notStarted, ...rest } = state;
-  return rest;
-}
 
 /** L6: clear the per-driver fields of a booked ride that just lost its driver (any path: give-back, cancel, take-back). */
 export async function forgetDriverState(trx: Trx, tripId: string): Promise<void> {
@@ -499,11 +490,14 @@ export async function driverReservations(ex: Executor, driverId: string, scope: 
   return { items: [...items.filter((i) => i.inPreferredArea), ...items.filter((i) => !i.inPreferredArea)], nextCursor: null };
 }
 
-async function lockScheduled(trx: Trx, tripId: string, now: Date): Promise<TripRow> {
+/** The booked ride as it is stored: the version its reader knows (asItIs may raise it, which is no change he must know of first). */
+async function lockStored(trx: Trx, tripId: string): Promise<TripRow> {
   const trip = await lockTrip(trx, tripId).catch(() => undefined);
   if (!trip || trip.kind !== "scheduled") throw new ApiError("not_found", "No such booked ride.", { reason: "reservation_not_open" });
-  return asItIs(trx, trip, now);
+  return trip;
 }
+
+const lockScheduled = async (trx: Trx, tripId: string, now: Date): Promise<TripRow> => asItIs(trx, await lockStored(trx, tripId), now);
 
 /** POST /driver/reservations/{tripId}/accept: the first tap wins (contract.json#bookLater.driver.accept). */
 export async function acceptReservation(trx: Trx, driverId: string, tripId: string, expectedVersion: number | undefined, now: Date): Promise<TripRow> {
@@ -629,9 +623,10 @@ export async function releaseReservation(trx: Trx, driverId: string, tripId: str
 
 /** POST /driver/reservations/{tripId}/start: head to the pickup, from scheduledAt − onlineBeforeMin. */
 export async function startReservation(trx: Trx, driverId: string, tripId: string, expectedVersion: number | undefined, now: Date): Promise<TripRow> {
-  const trip = await lockScheduled(trx, tripId, now);
-  if (trip.driver_id !== driverId) throw new ApiError("not_found", "No such booked ride.", { reason: "reservation_not_open" });
-  if (expectedVersion !== undefined) expectVersion(trip, expectedVersion, "driver");
+  const stored = await lockStored(trx, tripId);
+  if (stored.driver_id !== driverId) throw new ApiError("not_found", "No such booked ride.", { reason: "reservation_not_open" });
+  if (expectedVersion !== undefined) expectVersion(stored, expectedVersion, "driver");
+  const trip = await asItIs(trx, stored, now);
   // His current trip (taken in its search, not kept for later): he is on his way already, as on the trip's own door.
   if (trip.status === "accepted" && (await currentTripOf(trx, driverId))?.trip_id === tripId) return applyCommand(trx, trip, { command: "head_to_pickup", actor: "driver", now });
   const s = await settingsFor(trx, trip.zone_id);
@@ -712,8 +707,9 @@ export async function prepareReschedule(db: Db, riderId: string, tripId: string,
 export async function rescheduleTrip(trx: Trx, riderId: string, tripId: string, body: RescheduleBody, now: Date, /** X-Contract-Version, as at a booking. */ contractVersion?: unknown, hold: PreparedExtra | null = null): Promise<TripRow> {
   const found = await lockTrip(trx, tripId).catch(() => undefined);
   if (!found || found.rider_id !== riderId) throw new ApiError("not_found", "No such trip.", { reason: "trip_not_found" });
+  expectVersion(found, body.expectedVersion, "rider");
   const trip = await asItIs(trx, found, now);
-  const checked = await checkedReschedule(trx, riderId, trip, body, now, true);
+  const checked = await checkedReschedule(trx, riderId, trip, { ...body, expectedVersion: trip.version }, now, true);
   const { s, quote } = checked;
   // The discount of the new time's price, held now; also while a driver holds the ride (contract 0.18.247, R16 d).
   const money = { ...checked.money, fare_lines: await discountForNewTime(trx, { quote, tripId, riderId, paymentMethod: trip.payment_method, now, contractVersion }) };
@@ -849,8 +845,9 @@ export async function closeChangeAsk(trx: Trx, trip: TripRow): Promise<TripRow> 
 /* ---------------------------------------------------------------- admin */
 
 export async function adminUnassign(trx: Trx, who: { subjectId: string }, tripId: string, body: { expectedVersion: number; reason?: string }, now: Date): Promise<TripRow> {
-  const trip = await lockScheduled(trx, tripId, now);
-  expectVersion(trip, body.expectedVersion, "admin");
+  const stored = await lockStored(trx, tripId);
+  expectVersion(stored, body.expectedVersion, "admin");
+  const trip = await asItIs(trx, stored, now);
   if (!body.reason?.trim()) throw badRequest("Write why the driver is taken off.", "reason_required");
   if (trip.status !== "accepted") throw new ApiError("invalid_transition", "Only a booked ride a driver holds can be unassigned.", { projection: tripProjection(trip, "admin") });
   const back = await backToList(trx, trip, { command: "unassign", actor: "admin", now });
