@@ -10,7 +10,7 @@ import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
 import { claimOp, noteFailure, noteSuccess, recordOp } from "../payments/cardOps.js";
 import type { StripeApi } from "../payments/stripe.js";
-import { refundFeePayment, refundMinorOf } from "../riders/feeStripe.js";
+import { FEE_PAYMENT_CHANGED, feeRefundChoice, refundFeePayment, type FeeRefundChoice } from "../riders/feeStripe.js";
 import { newId } from "../ids.js";
 import { adminCoversZone } from "../auth/guard.js";
 import { audit } from "./audit.js";
@@ -93,11 +93,26 @@ export const SecondFactorBody = z.object({ totpCode: z.string().regex(/^[0-9]{6}
 
 export const FEE_REFUND_ACTION = "rider.fee_stripe_refund";
 export const FEE_REFUND_OP = "approved_fee_refund";
-export type FeeRefundPayload = { riderId: string; tripId: string; reason: string; requestedBy: string; approvalId?: string };
+export type FeeRefundPayload = { riderId: string; tripId: string; reason: string; requestedBy: string; approvalId?: string; /** v0.18.362: the payment asked for and what goes back of it (missing on a request filed before). */ paymentIntentId?: string; amountMinor?: number };
 
-/** The approval's handler: only writes the outbox op (key = approval id); never calls Stripe in this transaction. */
-export async function queueApprovedFeeRefund(trx: Trx, payload: FeeRefundPayload, approvalKey: string, now: Date): Promise<{ queued: string }> {
-  await claimOp(trx, { key: `approval:${approvalKey}`, kind: FEE_REFUND_OP, ref: payload.riderId, payload }, now);
+/** A waiting fee refund that can no longer run as it was asked; after the reason only a marker, never a sentence. */
+export const REFUND_CHANGED = "refund_changed";
+/** The payment and the amount a waiting request was asked for, or what changed since. Filed before 0.18.362 neither is
+ * known: with one payment ever paid that one is meant, with more nobody can say which, so none is taken. */
+async function askedFeeRefund(trx: Trx, p: FeeRefundPayload): Promise<{ choice: FeeRefundChoice; changed: "payment" | "amount" | null }> {
+  const choice = await feeRefundChoice(trx, p.riderId, p.tripId, p.paymentIntentId);
+  if ("refuse" in choice || (p.paymentIntentId === undefined && choice.everPaid > 1)) return { choice, changed: "payment" };
+  return { choice, changed: p.amountMinor !== undefined && p.amountMinor !== choice.pay.amountMinor ? "amount" : null };
+}
+
+/**
+ * The approval's handler: only writes the outbox op (key = approval id); never calls Stripe in this transaction. The payment
+ * asked for is looked at again first: given back since, or another amount now = the request is rejected (refund_changed).
+ */
+export async function queueApprovedFeeRefund(trx: Trx, payload: FeeRefundPayload, approvalKey: string, now: Date): Promise<{ queued: string } | { rejectApproval: { reason: string; message: string } }> {
+  const { choice, changed } = await askedFeeRefund(trx, payload);
+  if (changed || "refuse" in choice) return { rejectApproval: { reason: REFUND_CHANGED, message: changed ?? "payment" } };
+  await claimOp(trx, { key: `approval:${approvalKey}`, kind: FEE_REFUND_OP, ref: payload.riderId, payload: { ...payload, paymentIntentId: choice.pay.paymentIntentId, amountMinor: choice.pay.amountMinor } }, now);
   return { queued: approvalKey };
 }
 
@@ -119,7 +134,9 @@ export async function sendApprovedFeeRefunds(db: Db, now: Date): Promise<number>
       await db.transaction().execute(async (trx) => {
         const still = await trx.selectFrom("card_ops").select("status").where("op_key", "=", op.op_key).forUpdate().executeTakeFirst();
         if (still?.status !== "pending") return;
-        await refundFeePayment(trx, stripe, who, p.riderId, p.tripId, { reason: p.reason }, now);
+        const { choice, changed } = await askedFeeRefund(trx, p);
+        if (changed && "pay" in choice) throw new ApiError("conflict", changed, { reason: REFUND_CHANGED });
+        await refundFeePayment(trx, stripe, who, p.riderId, p.tripId, { reason: p.reason }, choice, now);
         await recordOp(trx, op.op_key, { id: op.op_key, ok: true }, now);
       });
       await noteSuccess(db, op.op_key, now);
@@ -128,7 +145,7 @@ export async function sendApprovedFeeRefunds(db: Db, now: Date): Promise<number>
       if (error instanceof ApiError && (error.options.reason === "no_stripe_payment" || error.status === 409)) {
         // Nothing left to refund (already refunded since): closed, never retried for ever. Fable S1: a second admin
         // approved money back and none moved, so one audit line and one card alert say so (same transaction).
-        const why = error.options.reason ?? "conflict";
+        const why = error.options.reason === FEE_PAYMENT_CHANGED ? "no_stripe_payment" : (error.options.reason ?? "conflict"); // the word this line always had for a payment given back since
         await db.transaction().execute(async (trx) => {
           await recordOp(trx, op.op_key, { id: op.op_key, ok: false, result: { reason: why } }, now);
           const trip = await trx.selectFrom("trips").select("zone_id").where("trip_id", "=", p.tripId).executeTakeFirst();
@@ -195,21 +212,20 @@ export async function secondApprovalRoutes(app: FastifyInstance, deps: { db: Db;
  * POST /admin/riders/{riderId}/fees/{tripId}/stripe-refund (Fable Part A route 5): the refund of a fee's card payment
  * over the maximum is filed for a second admin (answer 202) or self-approved with a fresh code; null = go on as before.
  */
-export async function feeRefundGate(trx: Trx, who: Principal, riderId: string, tripId: string, body: { reason: string; secondFactor?: SecondFactorProof | undefined; approvalAware?: boolean | undefined }, now: Date): Promise<{ status: number; body: unknown } | null> {
+export async function feeRefundGate(trx: Trx, who: Principal, riderId: string, tripId: string, body: { reason: string; secondFactor?: SecondFactorProof | undefined; approvalAware?: boolean | undefined }, choice: FeeRefundChoice, now: Date): Promise<{ status: number; body: unknown } | null> {
   const trip = await trx.selectFrom("trips").select(["zone_id"]).where("trip_id", "=", tripId).where("rider_id", "=", riderId).executeTakeFirst();
   if (!trip || !adminCoversZone(who, trip.zone_id)) return null; // the refund itself answers (404 / 403) as before
-  const paid = await trx.selectFrom("stripe_payments").selectAll().where("purpose", "=", "rider_fee").where("ref_id", "=", tripId).where("subject_id", "=", riderId).where("status", "=", "succeeded").orderBy("paid_twice", "desc").orderBy("created_at").executeTakeFirst();
-  if (!paid) return null;
-  const back = refundMinorOf(paid as unknown as Parameters<typeof refundMinorOf>[0]);
+  if ("refuse" in choice) return null;
+  const { paymentIntentId, amountMinor: back, currency } = choice.pay;
   const waiting = await trx.selectFrom("approvals").select((eb) => eb.fn.coalesce(eb.fn.sum<string>("amount_minor"), eb.val("0")).as("n")).where("action", "=", FEE_REFUND_ACTION).where("target_id", "=", tripId).where("status", "=", "pending_approval").where("expires_at", ">", now).executeTakeFirstOrThrow();
-  const money: MoneyGate = { amountMinor: back, currency: paid.currency, totalMinor: back + Number(waiting.n), aware: body.approvalAware === true, secondFactor: body.secondFactor };
+  const money: MoneyGate = { amountMinor: back, currency, totalMinor: back + Number(waiting.n), aware: body.approvalAware === true, secondFactor: body.secondFactor };
   const decision = await moneyGate(trx, who, "approval.decide", trip.zone_id, money, now);
   if (decision === "run") return null;
   if (decision === "self_approved") {
-    await audit(trx, { adminId: who.subjectId, action: `${FEE_REFUND_ACTION}.self_approved_2fa`, targetType: "rider", targetId: riderId, zoneId: trip.zone_id, detail: { tripId, amountMinor: back, currency: paid.currency }, at: now });
+    await audit(trx, { adminId: who.subjectId, action: `${FEE_REFUND_ACTION}.self_approved_2fa`, targetType: "rider", targetId: riderId, zoneId: trip.zone_id, detail: { tripId, amountMinor: back, currency }, at: now });
     return null;
   }
-  const payload: FeeRefundPayload = { riderId, tripId, reason: body.reason.trim(), requestedBy: who.subjectId, approvalId: newId("apr", now.getTime()) };
+  const payload: FeeRefundPayload = { riderId, tripId, reason: body.reason.trim(), requestedBy: who.subjectId, approvalId: newId("apr", now.getTime()), paymentIntentId, amountMinor: back };
   if (!payload.reason) throw new ApiError("invalid_request", "Write why the fee is refunded.", { reason: "reason_required" });
   const pending = await fileApproval(trx, who, { action: FEE_REFUND_ACTION, targetType: "rider", targetId: tripId, zoneId: trip.zone_id, payload, approvePermission: "approval.decide", money }, now);
   return { status: 202, body: pending };
