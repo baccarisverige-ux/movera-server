@@ -441,7 +441,7 @@ describe("the ride he is in", () => {
     try {
       const shown: string[] = [];
       const booked = { kind: "scheduled", scheduled_at: new Date(sim.clock.now.getTime() + 86_400_000) } as const;
-      for (const [set, open] of [
+      const rows = [
         [{ ...booked, status: "requested" }, true],
         [{ ...booked, status: "searching" }, true],
         [{ ...booked, status: "offered" }, true],
@@ -451,11 +451,16 @@ describe("the ride he is in", () => {
         [{ ...booked, status: "completed", ended_at: sim.clock.now }, false],
         [{ ...booked, status: "cancelled_by_rider", ended_at: sim.clock.now }, false],
         [{ status: "completed", ended_at: sim.clock.now }, false],
-      ] as const) {
+      ] as const;
+      // One ride at a time (v0.18.364): every ride is booked first, each parked as ended; their states are set after.
+      for (const _ of rows) {
         const { tripId } = await rider.book();
         made.push(tripId);
-        await sim.db.updateTable("trips").set(set).where("trip_id", "=", tripId).execute();
-        if (open) shown.unshift(tripId);
+        await sim.db.updateTable("trips").set({ status: "completed" }).where("trip_id", "=", tripId).execute();
+      }
+      for (const [i, [set, open]] of rows.entries()) {
+        await sim.db.updateTable("trips").set(set).where("trip_id", "=", made[i]!).execute();
+        if (open) shown.unshift(made[i]!);
       }
       const { tripId: theirs } = await other.book();
       made.push(theirs);
