@@ -64,7 +64,11 @@ export async function releaseDriver(trx: Trx, driverId: string | null, now: Date
     })
     .where("driver_id", "=", driverId)
     .execute();
-  if (blockedBy !== null) await markSetOffline(trx, driverId, blockedBy, {}, now);
+  if (blockedBy !== null) {
+    await markSetOffline(trx, driverId, blockedBy, {}, now);
+    // As every way offline: his open offers are closed and the booked rides he holds are looked at.
+    await scheduleTimer(trx, { kind: "withdraw_driver_offers", refId: driverId, dueAt: now, payload: {} });
+  }
   // Deep fix 2026-11-02 (g1-g3 H1): a document that expired during the trip takes him offline at its end.
   else await offlineIfDocumentsExpired(trx, now, driverId);
   // v0.18.33 (owner Q4 2026-11-05): a held booked ride whose time to drive has come (reservation.leaveAt reached)
