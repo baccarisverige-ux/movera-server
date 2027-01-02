@@ -76,7 +76,7 @@ export async function driverRoutes(app: FastifyInstance, deps: DriverDeps): Prom
     // On a trip and no trip: an older version left him so. Set right before he reads it.
     if (profile.onlineStatus === "on_trip" && !("activeTripId" in profile && profile.activeTripId)) {
       await deps.db.transaction().execute(async (trx) => {
-        await setCurrentTripRight(trx, driverId);
+        await setCurrentTripRight(trx, driverId, now());
         await freeIfOnNoTrip(trx, driverId, now());
       });
       profile = await getDriverProfile(deps.db, driverId, now());

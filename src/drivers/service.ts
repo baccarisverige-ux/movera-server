@@ -385,7 +385,7 @@ export async function setAvailability(trx: Trx, driverId: string, body: { expect
     const facts = await locationFacts(trx, driverId);
     if (facts) await storeFixes(trx, driverId, [body.location], undefined, now, facts);
   }
-  await setCurrentTripRight(trx, driverId);
+  await setCurrentTripRight(trx, driverId, now);
   let row = await loadDriver(trx, driverId, true);
   const refuse = async (message: string, reason: string) => new ApiError("invalid_transition", message, { reason, projection: await stale(row, trx)() });
   if (row.version !== body.expectedVersion) throw new ApiError("version_mismatch", "Your status changed since you last saw it.", { projection: await stale(row, trx)() });
