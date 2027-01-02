@@ -125,7 +125,7 @@ export async function runIdempotent<T>(
 export type Settled = { outcome: "ran"; status: number; answer: unknown } | { outcome: "never_ran" } | { outcome: "let_go" } | { outcome: "too_old" };
 
 /**
- * v0.18.371 (contract.json#settleRequestKey): what became of an earlier request of this person, by its key. The same claim
+ * v0.18.360 (contract.json#settleRequestKey): what became of an earlier request of this person, by its key. The same claim
  * as runIdempotent, so a request in flight is waited for and only one of the two ever gets the key:
  * - the key is taken: `ran` with the stored answer as it is, or `let_go` when an earlier settle took it;
  * - the key is free: it is taken by a mark with the settle command's own method and route, so a first request that

@@ -22,7 +22,7 @@ const RefreshBody = z.object({ refreshToken: z.string().min(1).max(512) });
 // contract v0.16.1 §9: the admin's own panel language; null clears it.
 const FirstName = z.string().trim().min(1).max(40).refine((v) => !v.includes("@"), "A first name, not an e-mail.");
 const MeBody = z.object({ language: z.enum(["en", "fr", "sv"]).nullable().optional(), firstName: FirstName.nullable().optional() }).strict().refine((b) => b.language !== undefined || b.firstName !== undefined, "language or firstName");
-// v0.18.371 (contract.json#settleRequestKey): a sentAgoMs that is missing or no whole number is answered too_old, never refused.
+// v0.18.360 (contract.json#settleRequestKey): a sentAgoMs that is missing or no whole number is answered too_old, never refused.
 const SettleKeyBody = z.object({ key: z.string(), sentAgoMs: z.unknown().optional() });
 const SETTLE_KEY_ROUTE = `${API_PREFIX}/admin/request-keys/settle`;
 /** A key may have been swept after IDEMPOTENCY_KEY_TTL_MS; an hour before that, "not there" no longer means "never ran". */
@@ -84,7 +84,7 @@ export async function adminAuthRoutes(app: FastifyInstance, deps: AdminDeps): Pr
     return result.body;
   });
 
-  // v0.18.371 (contract.json#settleRequestKey): what became of an earlier request of this admin, by its Idempotency-Key.
+  // v0.18.360 (contract.json#settleRequestKey): what became of an earlier request of this admin, by its Idempotency-Key.
   // Only the admin's own keys; no key of its own (asking again is safe); the audit line never holds the stored answer.
   app.post(SETTLE_KEY_ROUTE, async (request) => {
     const who = await authenticateAdmin(request, guard);
