@@ -18514,7 +18514,8 @@ paths:
       operationId: keepReservation
       summary: Answer the rider's change of a booked ride
       description: 'v0.18.17. POST /driver/reservations/{tripId}/keep { keep: boolean } → TripProjection: the driver''s answer
-        to the rider''s change (owner BL-Q6). No open question → 409 invalid_transition.'
+        to the rider''s change (owner BL-Q6). No open question → 409 invalid_transition. v0.18.361: keep true on a ride that
+        is his current trip (taken in its search, not kept for later) leaves it his current trip, and he starts it as one.'
       tags:
       - Driver · Offers
       x-actor:
@@ -42543,7 +42544,9 @@ components:
           type: integer
           minimum: 1
           maximum: 60
-          description: Only an OFFLINE driver loses the ride, this many minutes after Leave now; an online driver keeps it.
+          description: A ride kept for later is lost by a driver who is offline this many minutes after Leave now, or after
+            he goes offline later; a suspended driver loses it at once, also while he is on another trip. A current or started
+            trip is never taken by this timer.
           default: 5
         homePopupAfterMin:
           type: integer
@@ -56126,7 +56129,8 @@ components:
     ReservationKeepCommand:
       type: object
       description: 'v0.18.17: POST /driver/reservations/{tripId}/keep { keep: boolean } → TripProjection: the driver''s answer
-        to the rider''s change (owner BL-Q6). No open question → 409 invalid_transition.'
+        to the rider''s change (owner BL-Q6). No open question → 409 invalid_transition. v0.18.361: keep true on a ride that
+        is his current trip (taken in its search, not kept for later) leaves it his current trip, and he starts it as one.'
       required:
       - keep
       properties:
