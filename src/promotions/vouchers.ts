@@ -3,6 +3,7 @@ import type { Executor, Trx } from "../db/db.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { auditPromotion, promoId } from "./audit.js";
 import { requireMay } from "./roles.js";
+import { coversCountry, requireCountry } from "./scope.js";
 import { windowOf } from "./time.js";
 import { creditWallet } from "../riders/wallet.js";
 import { contract } from "../contract/contract.js";
@@ -61,22 +62,13 @@ type Money = { amountMinor: number; currency: string };
 export const VOUCHER_RULES = (contract as unknown as { promotions: { vouchers: { moneyRules: { maxPerRider: Record<string, Money>; secondAdminAbove: Record<string, Money>; approvalAction: string } } } }).promotions.vouchers.moneyRules;
 export const VOUCHER_APPROVAL_ACTION = VOUCHER_RULES.approvalAction;
 
-/** The admin may act in this country: all zones, or at least one of their zones is in it. */
-async function coversCountry(ex: Executor, who: Who, country: string): Promise<boolean> {
-  const zones = who.zones ?? [];
-  if (zones.includes("*")) return true;
-  if (zones.length === 0) return false;
-  const hit = await ex.selectFrom("zones").select("zone_id").where("zone_id", "in", [...zones]).where("country", "=", country).executeTakeFirst();
-  return hit !== undefined;
-}
-
 /**
  * Every rule a new voucher must pass before it is made or filed for a second admin (fault 3): the finance right, the
  * admin's own country, the country's wallet currency, the save rules, at most maxPerRider per rider.
  */
 export async function checkVoucher(ex: Executor, who: Who, input: VoucherInput): Promise<void> {
   requireMay(who, "voucher");
-  if (!(await coversCountry(ex, who, input.country))) throw new ApiError("forbidden", "This country is outside your scope.", { reason: "zone_out_of_scope" });
+  await requireCountry(ex, who, input.country);
   const currency = COUNTRY_WALLET_CURRENCY[input.country];
   if (!currency || input.currency !== currency) throw badRequest(`Vouchers in this country are in ${currency ?? "its own currency"}.`, "wallet_currency_mismatch");
   const problem = voucherProblem(input);
@@ -132,7 +124,7 @@ registerApprovalHandler(VOUCHER_APPROVAL_ACTION, async (trx, payload, approvedBy
   const who: Who = { subjectId: requestedBy, zones: _requester?.zones ?? [], ...(_requester?.role ? { role: _requester.role } : {}), ...(_requester?.perms ? { perms: _requester.perms } : {}) };
   await checkVoucher(trx, who, input);
   return createVoucher(trx, who, input, now);
-});
+}, { ofCountry: true });
 
 export async function createVoucher(trx: Trx, who: Who, input: VoucherInput, now: Date, chosenId?: string): Promise<VoucherRow> {
   requireMay(who, "voucher");
@@ -210,7 +202,7 @@ export async function voucherStep(trx: Trx, who: Who & { subjectId: string }, vo
   requireMay(who, "voucher");
   const v = (await sql<VoucherRow>`SELECT * FROM vouchers WHERE voucher_id = ${voucherId} FOR UPDATE`.execute(trx)).rows[0];
   if (v === undefined) throw new ApiError("not_found", "No such voucher.", { reason: "voucher_not_found" });
-  if (!(await coversCountry(trx, who, v.country))) throw new ApiError("forbidden", "This country is outside your scope.", { reason: "zone_out_of_scope" });
+  await requireCountry(trx, who, v.country);
   if (v.status === "ended") throw new ApiError("conflict", "This voucher has ended.", { reason: "voucher_ended" });
   if (v.version !== body.expectedVersion) throw new ApiError("version_mismatch", "The voucher changed since you last saw it.", {});
   const to = step === "pause" ? "paused" : step === "resume" ? "running" : "ended";
