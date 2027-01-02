@@ -387,10 +387,19 @@ export async function setAvailability(trx: Trx, driverId: string, body: { expect
   }
   await setCurrentTripRight(trx, driverId, now);
   let row = await loadDriver(trx, driverId, true);
-  const refuse = async (message: string, reason: string) => new ApiError("invalid_transition", message, { reason, projection: await stale(row, trx)() });
+  // A refusal shows him as he is stored: freeing him first is rolled back with it.
+  let stored: Awaited<ReturnType<typeof driverView>> | null = null;
+  const shown = async () => stored ?? stale(row, trx)();
+  const refuse = async (message: string, reason: string) => new ApiError("invalid_transition", message, { reason, projection: await shown() });
   if (row.version !== body.expectedVersion) throw new ApiError("version_mismatch", "Your status changed since you last saw it.", { projection: await stale(row, trx)() });
   // On a trip that is not there: free first, then what he asks.
-  if (row.online_status === "on_trip" && (await freeIfOnNoTrip(trx, driverId, now))) row = await loadDriver(trx, driverId, true);
+  if (row.online_status === "on_trip") {
+    const before = await stale(row, trx)();
+    if (await freeIfOnNoTrip(trx, driverId, now)) {
+      stored = before;
+      row = await loadDriver(trx, driverId, true);
+    }
+  }
   // v0.18.37 §61: on a trip, offline = after all his trips, online = undo (presence.ts).
   if (await availabilityOnTrip(trx, row, body.onlineStatus, now)) return driverView(trx, await loadDriver(trx, driverId), "driver", now);
   // On a trip the driver already counts as online; "online" must not turn on_trip into free.
@@ -412,7 +421,7 @@ export async function setAvailability(trx: Trx, driverId: string, body: { expect
     }
     // v0.18.0 (owner items 1 and 3): an expired required document keeps the driver offline while blockAtExpiry is on.
     const expired = await expiredBlockers(trx, row, now);
-    if (expired.length > 0) throw new ApiError("documents_not_approved", "A document has expired; upload a new one.", { reason: "documents_expired", details: expired, projection: await stale(row, trx)() });
+    if (expired.length > 0) throw new ApiError("documents_not_approved", "A document has expired; upload a new one.", { reason: "documents_expired", details: expired, projection: await shown() });
     // v0.18.0 (owner item 9): no car picked; a fleet with no car that can be picked says so.
     if (row.vehicle_id === null) {
       if (row.fleet_id !== null && (await pickableCars(trx, row.fleet_id, now, driverId)).length === 0) throw await refuse("Your fleet has no approved car yet.", "fleet_no_approved_car");
@@ -421,7 +430,7 @@ export async function setAvailability(trx: Trx, driverId: string, body: { expect
     const vehicle = await trx.selectFrom("vehicles").select(["vehicle_id", "status", "driver_id", "fleet_id"]).where("vehicle_id", "=", row.vehicle_id).executeTakeFirst();
     if (vehicle?.status !== "approved") throw await refuse("Your car is not approved.", "vehicle_not_approved");
     const carMissing = await vehicleDocumentBlockers(trx, vehicle, now, driverId);
-    if (carMissing.length > 0) throw new ApiError("documents_not_approved", "Your car's documents are not all approved.", { reason: "vehicle_documents_not_approved", details: carMissing, projection: await stale(row, trx)() });
+    if (carMissing.length > 0) throw new ApiError("documents_not_approved", "Your car's documents are not all approved.", { reason: "vehicle_documents_not_approved", details: carMissing, projection: await shown() });
     if (vehicle.fleet_id !== null && vehicle.driver_id !== driverId) throw await refuse("Another driver has this car now; pick a car again.", "vehicle_in_use");
     if (row.category_ids.length === 0) throw await refuse("No car type is chosen.", "no_category");
     // v0.10.0 §19 Legal: terms never stop going online while the terms block is off (owner 26 Dec 2026, legal/termsBlock.ts).
@@ -439,7 +448,7 @@ export async function setAvailability(trx: Trx, driverId: string, body: { expect
       throw new ApiError("conflict", "You reached the driving-time limit. Rest offline before driving again.", {
         reason: "driving_limit_reached",
         details: [`drivenMinutes:${time.drivenMinutes}`, `maxMinutes:${time.maxMinutes}`, ...(time.canDriveAt ? [`canDriveAt:${time.canDriveAt}`] : [])],
-        projection: await stale(row, trx)(),
+        projection: await shown(),
       });
     }
   } else if (await activeTripOf(trx, driverId)) {

@@ -499,6 +499,20 @@ async function lockStored(trx: Trx, tripId: string): Promise<TripRow> {
 
 const lockScheduled = async (trx: Trx, tripId: string, now: Date): Promise<TripRow> => asItIs(trx, await lockStored(trx, tripId), now);
 
+/**
+ * What a door does with the ride as it is (asItIs). When the door refuses, the settling is rolled back with it: the refusal
+ * then shows the ride as it is stored, never a version or a sequence that is not there when the call has ended.
+ */
+async function onSettled(trx: Trx, stored: TripRow, viewer: "driver" | "rider" | "admin", now: Date, door: (trip: TripRow) => Promise<TripRow>): Promise<TripRow> {
+  const trip = await asItIs(trx, stored, now);
+  try {
+    return await door(trip);
+  } catch (error) {
+    if (trip === stored || !(error instanceof ApiError) || error.options.projection === undefined) throw error;
+    throw new ApiError(error.code, error.message, { ...error.options, projection: tripProjection(stored, viewer) });
+  }
+}
+
 /** POST /driver/reservations/{tripId}/accept: the first tap wins (contract.json#bookLater.driver.accept). */
 export async function acceptReservation(trx: Trx, driverId: string, tripId: string, expectedVersion: number | undefined, now: Date): Promise<TripRow> {
   const trip = await lockScheduled(trx, tripId, now);
@@ -626,7 +640,11 @@ export async function startReservation(trx: Trx, driverId: string, tripId: strin
   const stored = await lockStored(trx, tripId);
   if (stored.driver_id !== driverId) throw new ApiError("not_found", "No such booked ride.", { reason: "reservation_not_open" });
   if (expectedVersion !== undefined) expectVersion(stored, expectedVersion, "driver");
-  const trip = await asItIs(trx, stored, now);
+  return onSettled(trx, stored, "driver", now, (trip) => startAsItIs(trx, driverId, trip, now));
+}
+
+async function startAsItIs(trx: Trx, driverId: string, trip: TripRow, now: Date): Promise<TripRow> {
+  const tripId = trip.trip_id;
   // His current trip (taken in its search, not kept for later): he is on his way already, as on the trip's own door.
   if (trip.status === "accepted" && (await currentTripOf(trx, driverId))?.trip_id === tripId) return applyCommand(trx, trip, { command: "head_to_pickup", actor: "driver", now });
   const s = await settingsFor(trx, trip.zone_id);
@@ -708,7 +726,11 @@ export async function rescheduleTrip(trx: Trx, riderId: string, tripId: string, 
   const found = await lockTrip(trx, tripId).catch(() => undefined);
   if (!found || found.rider_id !== riderId) throw new ApiError("not_found", "No such trip.", { reason: "trip_not_found" });
   expectVersion(found, body.expectedVersion, "rider");
-  const trip = await asItIs(trx, found, now);
+  return onSettled(trx, found, "rider", now, (trip) => rescheduleAsItIs(trx, riderId, trip, body, now, contractVersion, hold));
+}
+
+async function rescheduleAsItIs(trx: Trx, riderId: string, trip: TripRow, body: RescheduleBody, now: Date, contractVersion: unknown, hold: PreparedExtra | null): Promise<TripRow> {
+  const tripId = trip.trip_id;
   const checked = await checkedReschedule(trx, riderId, trip, { ...body, expectedVersion: trip.version }, now, true);
   const { s, quote } = checked;
   // The discount of the new time's price, held now; also while a driver holds the ride (contract 0.18.247, R16 d).
@@ -760,8 +782,13 @@ async function changeRefused(trx: Trx, trip: TripRow, now: Date): Promise<TripRo
 
 /** POST /driver/reservations/{tripId}/keep (owner BL-Q6). */
 export async function keepReservation(trx: Trx, driverId: string, tripId: string, keep: boolean, now: Date): Promise<TripRow> {
-  const trip = await lockScheduled(trx, tripId, now);
-  if (trip.driver_id !== driverId) throw new ApiError("not_found", "No such booked ride.", { reason: "reservation_not_open" });
+  const stored = await lockStored(trx, tripId);
+  if (stored.driver_id !== driverId) throw new ApiError("not_found", "No such booked ride.", { reason: "reservation_not_open" });
+  return onSettled(trx, stored, "driver", now, (trip) => keepAsItIs(trx, driverId, trip, keep, now));
+}
+
+async function keepAsItIs(trx: Trx, driverId: string, trip: TripRow, keep: boolean, now: Date): Promise<TripRow> {
+  const tripId = trip.trip_id;
   const state = stateOf(trip);
   if (trip.status !== "accepted" || !state?.changeAsk) throw new ApiError("invalid_transition", "There is no question to answer now.", { projection: tripProjection(trip, "driver") });
   await cancelTimer(trx, TIMER.changeAsk, tripId);
@@ -869,8 +896,13 @@ export async function reassignHeldBooked(trx: Trx, trip: TripRow, now: Date): Pr
 }
 
 export async function adminDispatchNow(trx: Trx, who: { subjectId: string }, tripId: string, body: { expectedVersion: number; reason?: string }, now: Date): Promise<TripRow> {
-  const trip = await lockScheduled(trx, tripId, now);
-  expectVersion(trip, body.expectedVersion, "admin");
+  const stored = await lockStored(trx, tripId);
+  expectVersion(stored, body.expectedVersion, "admin");
+  return onSettled(trx, stored, "admin", now, (trip) => dispatchAsItIs(trx, who, trip, body, now));
+}
+
+async function dispatchAsItIs(trx: Trx, who: { subjectId: string }, trip: TripRow, body: { reason?: string }, now: Date): Promise<TripRow> {
+  const tripId = trip.trip_id;
   if (trip.status !== "requested") throw new ApiError("invalid_transition", "Only a booked ride without a driver can be sent now.", { projection: tripProjection(trip, "admin") });
   const sent = await startSearchNow(trx, trip, now);
   await cancelTimer(trx, TIMER.dispatch, tripId);
