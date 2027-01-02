@@ -590,7 +590,7 @@ export async function riderCancel(
   expectVersion(trip, body.expectedVersion, "rider");
   // Only a row of the transition table may charge; anything else is refused by applyCommand below.
   const charged = nextStatus(trip.status as never, "cancel", "rider", trip.kind) === null ? null : await riderCancelFee(trx, trip, now);
-  // v0.18.370 (contract.json#priceDisplay.cancelPreview.shownFee): never more than the fee the rider was shown.
+  // v0.18.359 (contract.json#priceDisplay.cancelPreview.shownFee): never more than the fee the rider was shown.
   if (charged && body.shownFee) expectShownFee(trip, charged, body.shownFee, now);
   // v0.18.7 (Q2, Q6): feeKind says which rule charged (a cancel after the driver arrived may count as a no-show) and
   // driverShare is the driver's part, so both apps show the amount at once.
