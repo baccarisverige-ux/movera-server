@@ -397,12 +397,21 @@ describe("the released trip", () => {
     const held = booked.body["tripId"] as string;
     ok(await a.post(`/driver/reservations/${held}/accept`, { expectedVersion: booked.body["version"] }));
     const cur = await onBoard();
+    await sim.advance(60);
+    await a.moveTo(PLACES.medborgar);
     // The time to leave for the booked pickup has come.
     const { reservation } = await sim.db.selectFrom("trips").select("reservation").where("trip_id", "=", held).executeTakeFirstOrThrow();
     await sim.db.updateTable("trips").set({ reservation: JSON.stringify({ ...(reservation as Json), leaveAt: sim.clock.now.toISOString() }) }).where("trip_id", "=", held).execute();
+    // His trip ends in the moment of the suspension, before the job that takes his booked rides has run.
     await setAccount("suspended");
-    await complete(cur);
-    expect((await row(held)).status).toBe("accepted");
+    expect((await a.command(cur, "complete")).body["status"]).toBe("completed");
+    await sim.tick();
+    // The suspension takes it from him; at no moment did it start for him.
+    expect(await row(held)).toMatchObject({ status: "requested", driver_id: null });
+    const events = await sim.db.selectFrom("trip_events").select("projection").where("trip_id", "=", held).orderBy("sequence").execute();
+    expect(events.map((e) => (e.projection as Json)["status"])).not.toContain("driver_to_pickup");
+    const after = await sim.db.selectFrom("trips").select("reservation").where("trip_id", "=", held).executeTakeFirstOrThrow();
+    expect(after.reservation, "no start was tried for him").not.toHaveProperty("startFailedAt");
     expect((await driverRow(a)).online_status).toBe("offline");
   });
 });

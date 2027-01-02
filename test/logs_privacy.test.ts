@@ -6,6 +6,7 @@ import { readEnv } from "../src/env.js";
 import { seedTestPhones, TEST_PHONES } from "../src/auth/testPhones.js";
 import { scrubLogError } from "../src/telemetry/scrub.js";
 import { freshDatabase, type TestDatabase } from "./support/db.js";
+import { openTestRoad } from "./support/testRoad.js";
 import { signIn } from "./support/world.js";
 
 /** Audit Phase 4 (P4-7): what the server writes to its log never holds a phone number, e-mail or token. */
@@ -65,6 +66,7 @@ describe("server log privacy", () => {
   it("B1.27: a 500 log is scrubbed and keeps no error properties", async () => {
     const log = await logOf(
       async (app) => {
+        openTestRoad("GET /api/v1/test-only/boom");
         const res = await app.inject({ method: "GET", url: "/api/v1/test-only/boom" });
         expect(res.statusCode).toBe(500);
       },
@@ -84,6 +86,7 @@ describe("server log privacy", () => {
   it("B1.27: a 'database busy' log is scrubbed", async () => {
     const log = await logOf(
       async (app) => {
+        openTestRoad("GET /api/v1/test-only/busy");
         const res = await app.inject({ method: "GET", url: "/api/v1/test-only/busy" });
         expect(res.statusCode).toBe(503);
       },
