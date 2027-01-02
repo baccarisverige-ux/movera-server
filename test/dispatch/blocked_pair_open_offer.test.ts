@@ -3,7 +3,7 @@ import { buildApp } from "../../src/app.js";
 import { bookAndAccept, drive, fakeOsrm, newKey, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 
 /**
- * Contract v0.18.357 (contract.json#blockedPairs.dispatch): a rider and a driver are blocked while an offer of a ride of
+ * Contract v0.18.371 (contract.json#blockedPairs.dispatch): a rider and a driver are blocked while an offer of a ride of
  * hers is already open on his phone. An offer an automatic way sent is taken back and cannot be accepted any more;
  * what staff sent by hand stays (owner 2026-11-06), a booked ride he holds stays (owner 2026-12-29), nobody is told.
  */

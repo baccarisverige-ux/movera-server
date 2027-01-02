@@ -41,7 +41,7 @@ export async function acceptOffer(trx: Trx, driverId: string, offerId: string, e
     const status = offer.status === "open" ? "expired" : offer.status;
     throw new ApiError("conflict", status === "claimed_elsewhere" ? "Another driver took this ride." : "This offer is no longer open.", { reason: `offer_${status}`, projection: offerView({ ...offer, status }, trip) });
   }
-  // v0.18.357 (contract.json#blockedPairs.dispatch): the pair is read again under the ride's lock. An offer an automatic
+  // v0.18.371 (contract.json#blockedPairs.dispatch): the pair is read again under the ride's lock. An offer an automatic
   // way sent is over for a blocked pair, with the everyday answer of an offer taken back; one staff sent is not touched.
   if (offer.source === "system" && (await blockedDriversFor(trx, trip.rider_id, [driverId])).has(driverId)) {
     throw new ApiError("conflict", "This offer is no longer open.", { reason: "offer_withdrawn", projection: offerView({ ...offer, status: "withdrawn" }, trip) });
