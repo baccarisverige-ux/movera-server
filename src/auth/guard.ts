@@ -27,6 +27,19 @@ function bearer(request: FastifyRequest): string | undefined {
 }
 
 /**
+ * TEN OF TEN, point 5: what the common check (commonCheck.ts) has just read for this very request, so the road's own
+ * check right after it does not read the same rows again. Kept by the request object itself (never by token, never for
+ * another request), only when the sign-in was good, and taken once: a later check in the same request reads again.
+ */
+const justRead = new WeakMap<FastifyRequest, { sessionId: string; session: SessionState }>();
+
+function takeJustRead(request: FastifyRequest, sessionId: string): SessionState | undefined {
+  const read = justRead.get(request);
+  justRead.delete(request);
+  return read?.sessionId === sessionId ? read.session : undefined;
+}
+
+/**
  * 401 unauthenticated when the token is missing, wrong, expired, or its session was ended (sign-out takes effect
  * at once, not after the token's 15 minutes); 403 forbidden when this actor may not call the operation.
  */
@@ -34,7 +47,7 @@ export async function authenticate(
   request: FastifyRequest,
   deps: GuardDeps,
   actors: readonly Actor[],
-  options: { allowEndedSession?: boolean } = {},
+  options: { allowEndedSession?: boolean; /** Only the common check. */ forOwnCheck?: true } = {},
 ): Promise<Principal> {
   const token = bearer(request);
   if (token === undefined) throw new ApiError("unauthenticated", "Please sign in.", { reason: "token_missing" });
@@ -54,7 +67,8 @@ export async function authenticate(
     noteStreamOwner(request, { sessionId: claims.sid, actor: claims.actor, previewEndsAt: claims.exp * 1000 });
     return { actor: claims.actor, subjectId: claims.sub, sessionId: claims.sid, zones: claims.zones, preview: true };
   }
-  const session = options.allowEndedSession === true ? "full" : await sessionActive(deps.db, request, claims, now);
+  const read = options.allowEndedSession === true ? undefined : takeJustRead(request, claims.sid);
+  const session = options.allowEndedSession === true ? "full" : read ?? await sessionActive(deps.db, request, claims, now);
   if (session === false) {
     // v0.18.14 (one phone at a time) and v0.18.149 (admin sign-out): the phone hears why.
     const ended = await deps.db.selectFrom("auth_sessions").select("revoked_reason").where("session_id", "=", claims.sid).executeTakeFirst();
@@ -64,7 +78,8 @@ export async function authenticate(
   if (claims.actor === "rider" && options.allowEndedSession === true && !openWhileBlocked(request)) await assertOpenToRider(deps.db, request, claims.sub, await moderationOf(deps.db, claims.sub), now);
   // Step 38 (owner Q42): an admin's rights live in the token, so a role change or a deactivation ends every session
   // of that admin at once, however the row was changed (route, CLI or hand); one select by primary key.
-  if (claims.actor === "admin" && options.allowEndedSession !== true) await assertAdminUnchanged(deps.db, claims.sub, claims.role, now);
+  if (claims.actor === "admin" && options.allowEndedSession !== true && read === undefined) await assertAdminUnchanged(deps.db, claims.sub, claims.role, now);
+  if (options.forOwnCheck === true && options.allowEndedSession !== true) justRead.set(request, { sessionId: claims.sid, session });
   // B1.15 (Q76): a stream opened by this request is re-checked against this session row (and admin role) while open.
   noteStreamOwner(request, { sessionId: claims.sid, actor: claims.actor, ...(claims.role !== undefined ? { role: claims.role } : {}), ...rideStream(request, claims.actor, claims.sub) });
   return {

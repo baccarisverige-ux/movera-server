@@ -8,6 +8,7 @@ import { MAX_EVENTS_PER_GROUP, fingerprint, normalizeMessage, topFrame } from ".
 import { ADMIN_ROLES } from "../../src/admin/permissions.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
+import { openTestRoad } from "../support/testRoad.js";
 
 /**
  * Contract v0.16.0 §11 (owner 2026-10-29, Crashes & errors): optional crash report fields, grouping by fingerprint,
@@ -178,6 +179,7 @@ describe("PATCH /admin/errors/{errorId}", () => {
 
 describe("the server's own errors", () => {
   it("an unhandled 5xx is recorded as app server, scrubbed, grouped by route", async () => {
+    openTestRoad("GET /api/v1/test-only/boom/:id");
     const res = await app.inject({ method: "GET", url: "/api/v1/test-only/boom/1" });
     expect(res.statusCode).toBe(500);
     await app.inject({ method: "GET", url: "/api/v1/test-only/boom/2" });
