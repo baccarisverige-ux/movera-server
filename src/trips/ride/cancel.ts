@@ -101,7 +101,7 @@ export async function riderCancelFee(ex: Executor, trip: TripRow, now: Date): Pr
 }
 
 /**
- * v0.18.370 (contract.json#priceDisplay.cancelPreview.shownFee): the fee the rider was shown is only a ceiling. A higher fee
+ * v0.18.358 (contract.json#priceDisplay.cancelPreview.shownFee): the fee the rider was shown is only a ceiling. A higher fee
  * of now, or one in another currency, refuses the cancel with the ride and that fee, so the app asks again. The preview is
  * read from the trip alone and may be absent or older than the zone's settings: the answer always carries the fee charged.
  */
