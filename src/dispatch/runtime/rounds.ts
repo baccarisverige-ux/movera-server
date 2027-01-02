@@ -3,7 +3,7 @@ import type { Trx } from "../../db/db.js";
 import { newId } from "../../ids.js";
 import { scheduleTimer, type TimerHandler } from "../../jobs/timers.js";
 import { liveDocument } from "../../config/service.js";
-import { pickupPayMinor, type PickupPayRate } from "../../rules/pickupPay.js";
+import { pickupPayMinor, rateIn, type PickupPayRate } from "../../rules/pickupPay.js";
 import { applyCommand } from "../../trips/commands.js";
 import { sql } from "kysely";
 import { certainWait, farDoc, farReachKm, maxPickupKm, newSearch, nobodyNew, planRound, rank, reaskLimitOf, startOf, type DispatchDoc, type SearchState } from "../engine.js";
@@ -176,7 +176,7 @@ export async function runRound(trx: Trx, tripId: string, now: Date, queue: FeedQ
   const expiryOf = (kind: "radar" | "exclusive") => new Date(Math.min(now.getTime() + positiveSeconds(doc[kind].seconds, 15) * 1000, search.end_at.getTime()));
   const expiresAt = queueOk ? new Date(Math.min(now.getTime() + queued.offerSeconds * 1000, search.end_at.getTime())) : expiryOf(round.kind);
   const driverDoc = await liveDocument<{ pickupPay?: { offers?: Record<string, boolean>; byCategory?: Record<string, PickupPayRate> } }>(trx, "driver_app_config", trip.zone_id);
-  const rate = driverDoc?.document.pickupPay?.byCategory?.[trip.category_id];
+  const rate = rateIn(driverDoc?.document.pickupPay?.byCategory?.[trip.category_id], trip.currency);
   const kinds = driverDoc?.document.pickupPay?.offers ?? {};
   const riderRating = await riderRatingForOffer(trx, trip);
   // v0.18.9 start "both": the Exclusive offer and a Radar round to the next drivers go out together; the first accept

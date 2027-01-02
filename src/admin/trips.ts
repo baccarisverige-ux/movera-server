@@ -86,8 +86,10 @@ async function bonusLimit(ex: Executor, trip: TripRow): Promise<number> {
   const live = await liveDocument<{ driverBonus?: { defaultLimit?: Money; hardMax?: Money } }>(ex, "driver_app_config", trip.zone_id);
   const zone = await ex.selectFrom("zones").select("country").where("zone_id", "=", trip.zone_id).executeTakeFirst();
   const fallback = C.configDefaults.countries[zone?.country ?? "SE"]?.driverBonus ?? C.configDefaults.countries["SE"]!.driverBonus;
-  const limit = live?.document.driverBonus?.defaultLimit?.amountMinor ?? fallback.defaultLimit.amountMinor;
-  const hardMax = live?.document.driverBonus?.hardMax?.amountMinor ?? fallback.hardMax.amountMinor;
+  const own = live?.document.driverBonus;
+  // A limit in another currency than the ride's counts as missing, as in the other limits (finish.ts payChangeMaxOf).
+  const limit = (own?.defaultLimit?.currency === trip.currency ? own.defaultLimit : fallback.defaultLimit).amountMinor;
+  const hardMax = (own?.hardMax?.currency === trip.currency ? own.hardMax : fallback.hardMax).amountMinor;
   return Math.min(limit, hardMax);
 }
 

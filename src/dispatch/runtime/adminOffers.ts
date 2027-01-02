@@ -10,7 +10,7 @@ import { scheduleTimer } from "../../jobs/timers.js";
 import { liveDocument } from "../../config/service.js";
 import { DISPATCH_FIX_MAX_AGE_SECONDS, STALE_AFTER_SECONDS } from "../../drivers/service.js";
 import { notSilentRow, positionCountsRow } from "../../drivers/fixAge.js";
-import { pickupPayMinor, type PickupPayRate } from "../../rules/pickupPay.js";
+import { pickupPayMinor, rateIn, type PickupPayRate } from "../../rules/pickupPay.js";
 import { dispatchKm, type DispatchDoc } from "../engine.js";
 import { ROUND, type Place, PICKUP_KMH } from "./shared.js";
 import { loadOffer, offerView, riderRatingForOffer, FeedQueue } from "./offers.js";
@@ -51,7 +51,7 @@ export async function sendAdminOffers(trx: Trx, trip: TripRow, driverIds: string
   // offline driver; the offer stays open until the ride's search would start, and he gets a notice.
   const aheadUntil = aheadOf(trip, now);
   const expiresAt = aheadUntil ?? new Date(Math.min(now.getTime() + seconds * 1000, end));
-  const rate = driverDoc?.document.pickupPay?.byCategory?.[trip.category_id];
+  const rate = rateIn(driverDoc?.document.pickupPay?.byCategory?.[trip.category_id], trip.currency);
   const kinds = driverDoc?.document.pickupPay?.offers ?? {};
   const groupId = kind === "radar" ? newId("grp", now.getTime()) : null;
   const riderRating = await riderRatingForOffer(trx, trip);

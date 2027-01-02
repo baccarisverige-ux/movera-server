@@ -118,16 +118,16 @@ export function highPriceProblems(document: unknown, live: unknown = null): stri
 }
 
 /**
- * The prices that are not in the document's own currency, wherever they stand, as "path: message". No exception for one
- * that is already live: the fare needs one currency. Kept out of pricingProblems for the reason cleaningFeeProblem gives.
+ * The money of a settings document (pricing, country rules, the rider's and the driver's app document) that is not in the
+ * document's own currency, wherever it stands: one document, one currency.
  */
-export function otherCurrencyProblems(document: unknown): string[] {
+export function otherCurrencyMoney(document: unknown): { path: string; money: Money }[] {
   const { currency } = document as { currency: string };
-  const problems: string[] = [];
+  const found: { path: string; money: Money }[] = [];
   const walk = (value: unknown, path: string): void => {
     if (value === null || typeof value !== "object") return;
     if (isMoney(value) && value.currency !== undefined) {
-      if (value.currency !== currency) problems.push(`${path}: must be in ${currency}`);
+      if (value.currency !== currency) found.push({ path, money: value });
       return;
     }
     for (const [key, inner] of Object.entries(value)) {
@@ -136,8 +136,14 @@ export function otherCurrencyProblems(document: unknown): string[] {
     }
   };
   walk(document, "");
-  return problems;
+  return found;
 }
+
+/**
+ * The same as "path: message". No exception for one that is already live: the fare needs one currency. Kept out of
+ * pricingProblems for the reason cleaningFeeProblem gives.
+ */
+export const otherCurrencyProblems = (document: unknown): string[] => otherCurrencyMoney(document).map(({ path }) => `${path}: must be in ${(document as { currency: string }).currency}`);
 
 /** Every problem that stops the document from being saved or published, as "path: message". */
 export function pricingProblems(document: unknown): string[] {
