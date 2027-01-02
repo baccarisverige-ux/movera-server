@@ -559,14 +559,14 @@ export async function acceptReservation(trx: Trx, driverId: string, tripId: stri
 
 /**
  * When the driver who holds a booked ride and has not started it loses it (contract.json#bookLater.driver.reminders), from
- * his present state: at once when his account is not active, offlineBackupAfterMin after he went offline (counted from
+ * his present state: at once when his account is suspended (on hold and pending: as any driver), offlineBackupAfterMin after he went offline (counted from
  * mustBeOnlineAt when he went offline before it), null while he may keep it. On another trip (on_trip) he is not offline.
  * While "Keep it at the new time?" is open being offline takes nothing from him: his answer or the end of the question decides.
  */
 async function holderLostAt(trx: Trx, trip: TripRow, s: ReservationSettings, now: Date): Promise<{ at: Date; blocked: boolean } | null> {
   const state = stateOf(trip);
   const driver = await trx.selectFrom("drivers").select(["online_status", "account_status", "went_offline_at"]).where("driver_id", "=", trip.driver_id!).executeTakeFirst();
-  if (state?.held === true && driver && driver.account_status !== "active") return { at: now, blocked: true };
+  if (state?.held === true && driver && driver.account_status === "suspended") return { at: now, blocked: true };
   if (state?.changeAsk) return null;
   if (driver && driver.online_status !== "offline" && driver.online_status !== "suspended") return null;
   const since = Math.max(state?.mustBeOnlineAt ? Date.parse(state.mustBeOnlineAt) : 0, driver?.went_offline_at?.getTime() ?? 0);
@@ -574,7 +574,7 @@ async function holderLostAt(trx: Trx, trip: TripRow, s: ReservationSettings, now
 }
 
 /**
- * The driver who holds this booked ride went offline after its go-online time, or his account is not active (at any time
+ * The driver who holds this booked ride went offline after its go-online time, or his account is suspended (at any time
  * before the pickup): the "is he online?" check is planned again, never later than one already planned. Before the go-online
  * time the first check does the work for a driver who is offline. The trip row is locked.
  */
@@ -743,6 +743,8 @@ export async function rescheduleTrip(trx: Trx, riderId: string, tripId: string, 
       await stopEta(trx, tripId);
       await releaseDriver(trx, trip.driver_id, now);
     }
+    // The timers of the old time are gone, and with them a check planned for a suspended driver.
+    await planHolderCheck(trx, changed, now);
     return changed;
   }
   const changed = await applyCommand(trx, trip, { command: "reschedule", actor: "rider", now, set: money });
@@ -771,6 +773,8 @@ export async function keepReservation(trx: Trx, driverId: string, tripId: string
   const kept = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
   await planRiderTimers(trx, tripId, now);
   await afterHeldAccept(trx, kept, now);
+  // That planned the check of the new time; for a driver who was suspended meanwhile it is now.
+  await planHolderCheck(trx, kept, now);
   await tellDriverFound(trx, kept, now);
   return trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
 }
