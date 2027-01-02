@@ -63,10 +63,34 @@ vi.mock("../../src/auth/commonCheck.js", async (original) => {
       let check: (request: FastifyRequest) => Promise<void>;
       real.registerCommonCheck({ addHook: (name: string, hook: typeof check) => void (expect(name).toBe("preHandler"), (check = hook)) } as unknown as FastifyInstance, deps);
       app.addHook("preHandler", async (request) => {
+        note(request, "common check");
         if (ON.on) await check(request);
       });
     },
   };
+});
+/** The app's other preHandlers, each noted when it runs. */
+const noted = vi.hoisted(() => ({ hooks: [] as string[] }));
+function note(request: FastifyRequest, hook: string): void {
+  if (request.headers["x-note-hooks"] === "1") noted.hooks.push(hook);
+}
+function noting(app: FastifyInstance, hook: string): FastifyInstance {
+  const addHook = (name: string, run: (this: unknown, request: FastifyRequest, reply: unknown) => Promise<unknown>) => {
+    if (name !== "preHandler") return app.addHook(name as "onRequest", run as never);
+    return app.addHook("preHandler", async function (this: unknown, request, reply) {
+      note(request, hook);
+      await run.call(this, request, reply);
+    });
+  };
+  return Object.create(app, { addHook: { value: addHook } }) as FastifyInstance;
+}
+vi.mock("../../src/http/shed.js", async (original) => {
+  const real = await original<{ registerLoadShedding: (app: FastifyInstance, options: never) => () => void }>();
+  return { ...real, registerLoadShedding: (app: FastifyInstance, options: never) => real.registerLoadShedding(noting(app, "shedding"), options) };
+});
+vi.mock("../../src/http/rateLimit.js", async (original) => {
+  const real = await original<{ registerWriteLimit: (app: FastifyInstance, limits: never, deps: never) => unknown }>();
+  return { ...real, registerWriteLimit: (app: FastifyInstance, limits: never, deps: never) => real.registerWriteLimit(noting(app, "write limit"), limits, deps) };
 });
 
 type Answer = { status: number; body: string; reason: unknown };
@@ -79,8 +103,8 @@ const tokens = {} as Record<"rider" | "driver" | "admin" | "expiredRider" | "exp
 let adminWithout: (permission: string) => string;
 
 beforeAll(async () => {
-  // The write limit off: thousands of calls in one minute must all be answered by the road.
-  sim = await Sim.start({ env: { LOAD_COUNTERS: "true", RATE_LIMIT_WRITES_PER_USER_PER_MINUTE: "0", RATE_LIMIT_WRITES_PER_ADDRESS_PER_MINUTE: "0" } });
+  // The write limit far away, not off (N11): thousands of calls in one minute must all be answered by the road.
+  sim = await Sim.start({ env: { LOAD_COUNTERS: "true", RATE_LIMIT_WRITES_PER_USER_PER_MINUTE: "100000", RATE_LIMIT_WRITES_PER_ADDRESS_PER_MINUTE: "100000" } });
   const secret = sim.env.JWT_SECRET!;
   const rider = await sim.rider(0);
   const driver = await sim.driver(0, PLACES.nearSergels);
@@ -160,6 +184,23 @@ describe("a road that forgets to ask who calls", () => {
   it("N1: also when the road is made inside a plugin", async () => {
     expect(await send(true, "GET", FORGOTTEN.plugin, undefined)).toMatchObject({ status: 401, reason: "token_missing" });
     expect(await send(true, "GET", FORGOTTEN.plugin, tokens.rider)).toMatchObject({ status: 403, reason: "wrong_actor" });
+  });
+});
+
+describe("where the common check stands", () => {
+  it("N11: once on every road, a road inside a plugin and every HEAD road too, after the write limit and the look whether the caller is still there", async () => {
+    const roads = [...real().map(([method, path]) => [method, path] as const), ["GET", FORGOTTEN.plugin] as const];
+    const seen = new Map<string, string[]>();
+    const all = [...roads, ...roads.filter(([method]) => method === "GET").map(([, path]) => ["HEAD", path] as const)];
+    for (const [method, path] of all) {
+      noted.hooks.length = 0;
+      const body = method === "GET" || method === "HEAD" ? {} : { payload: "{}", headers: { "content-type": "application/json" } };
+      await sim.app.inject({ method: method as Method, url: fill(path), ...body, headers: { ...body.headers, "x-note-hooks": "1" } });
+      const order = noted.hooks.join(", ");
+      seen.set(order, [...(seen.get(order) ?? []), `${method} ${path}`]);
+    }
+    expect([...seen].map(([hooks, at]) => [hooks, at.length])).toEqual([["write limit, shedding, common check", all.length]]);
+    expect(all.length).toBeGreaterThan(800);
   });
 });
 
