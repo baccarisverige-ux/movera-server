@@ -320,6 +320,35 @@ describe("T5: a refund that waits for a second admin", () => {
     expect(alerts).toEqual(approvedBefore ? [expect.stringContaining("refund_changed")] : []);
   });
 
+  for (const what of ["its row has no amount", "it does not name its row"] as const) for (const approvedBefore of [false, true]) it(`T5 a request ${approvedBefore ? "approved" : "filed"} before this version, one payment, ${what}: nobody can say what was asked, so nothing is sent`, async () => {
+    const { real } = await fee([{ id: "real", amount: 20000 }]);
+    await setting(true);
+    const id = await ask(undefined);
+    if (approvedBefore) await decide(id);
+    await oldShape();
+    if (what === "its row has no amount") await db().updateTable("approvals").set({ amount_minor: null }).where("approval_id", "=", id).execute();
+    else {
+      await sql`update approvals set payload = payload::jsonb - 'approvalId' where approval_id = ${id}`.execute(db());
+      await sql`update card_ops set payload = payload::jsonb - 'approvalId' where kind = 'approved_fee_refund' and status = 'pending'`.execute(db());
+    }
+    await db().deleteFrom("card_alerts").where("alert_key", "like", "approved_fee_refund_not_sent:%").execute();
+    const notSent = async () => (await db().selectFrom("admin_audit").select("detail").where("action", "=", "rider.fee_stripe_refund.approved_not_sent").execute()).length;
+    const before = await notSent();
+    if (approvedBefore) {
+      expect(await pending()).toBe(1);
+      expect(await sendApprovedFeeRefunds(db(), sim.clock.now)).toBe(0);
+    } else {
+      const r = await approve(id);
+      expect([r.status, r.body["status"], r.body["decisionNote"]]).toEqual([200, "rejected", "refund_changed: amount"]);
+    }
+    expect(sent).toEqual([]);
+    expect(await statusOf(real!)).toBe("succeeded");
+    expect(await pending()).toBe(0);
+    expect((await notSent()) - before).toBe(approvedBefore ? 1 : 0);
+    const alerts = (await db().selectFrom("card_alerts").select("detail").where("alert_key", "like", "approved_fee_refund_not_sent:%").execute()).map((a) => a.detail);
+    expect(alerts).toEqual(approvedBefore ? [expect.stringContaining("refund_changed")] : []);
+  });
+
   it("a request without a name for the one payment of a fee names it from then on", async () => {
     const { real } = await fee([{ id: "real", amount: 20000 }]);
     await setting(true);
