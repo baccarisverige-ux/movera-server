@@ -134,17 +134,47 @@ export const riderFeeUse: StripeUse = {
 /** What the admin's Refund gives back: the overpaid part of a paid-twice payment, else the whole payment. */
 export const refundMinorOf = (row: { paid_twice: boolean; overpaid_minor: string | number; amount_minor: string | number }) => (row.paid_twice && Number(row.overpaid_minor) > 0 ? Number(row.overpaid_minor) : Number(row.amount_minor));
 
-export const StripeRefundBody = z.object({ reason: z.string().max(300).optional().default("") });
+export const StripeRefundBody = z.object({ reason: z.string().max(300).optional().default(""), paymentIntentId: z.string().min(1).max(255).optional() });
 
-/** POST /admin/riders/{riderId}/fees/{tripId}/stripe-refund: the full amount of the fee's succeeded payment. */
-export async function refundFeePayment(trx: Trx, stripeOrNull: StripeApi | null | undefined, who: Principal, riderId: string, tripId: string, body: { reason: string }, now: Date) {
+/**
+ * v0.18.362 (contract.json#stripeFees.refund): which card payment of the fee the refund is for, and what goes back of
+ * it. Chosen ONCE per request: the limit, the request for a second admin and the refund itself all use this one choice.
+ */
+export type FeeRefundChoice = { pay: { paymentIntentId: string; amountMinor: number; currency: string } } | { refuse: FeeRefundRefusal };
+export const FEE_PAYMENT_NOT_NAMED = "fee_payment_not_named";
+export const FEE_PAYMENT_CHANGED = "fee_payment_changed";
+type FeeRefundRefusal = "no_stripe_payment" | typeof FEE_PAYMENT_NOT_NAMED | typeof FEE_PAYMENT_CHANGED;
+/** A payment that took money once, whatever happened to it since. */
+const EVER_PAID = ["succeeded", "refund_pending", "refunded"] as const;
+
+export async function feeRefundChoice(ex: Executor, riderId: string, tripId: string, named?: string): Promise<FeeRefundChoice> {
+  const ever = await ex.selectFrom("stripe_payments").selectAll().where("purpose", "=", "rider_fee").where("ref_id", "=", tripId).where("subject_id", "=", riderId).where("status", "in", EVER_PAID).execute();
+  const row = named === undefined ? ever.find((p) => p.status === "succeeded") : ever.find((p) => p.payment_intent_id === named);
+  if (!row) return { refuse: "no_stripe_payment" };
+  // The named payment is this fee's, and its money is on its way back or given back already.
+  if (row.status !== "succeeded") return { refuse: FEE_PAYMENT_CHANGED };
+  // No name and more than one payment ever paid: the server cannot know which row the admin saw, so it never picks one.
+  if (named === undefined && ever.length > 1) return { refuse: FEE_PAYMENT_NOT_NAMED };
+  return { pay: { paymentIntentId: row.payment_intent_id, amountMinor: refundMinorOf(row as Row), currency: row.currency } };
+}
+
+const feeRefundRefused = (reason: FeeRefundRefusal): ApiError =>
+  reason === "no_stripe_payment"
+    ? new ApiError("invalid_transition", "No card payment of this fee to refund.", { reason })
+    : new ApiError("version_mismatch", "The rider changed since you last saw them.", { reason });
+
+/** POST /admin/riders/{riderId}/fees/{tripId}/stripe-refund: the full amount of the chosen payment of the fee, and no other one. */
+export async function refundFeePayment(trx: Trx, stripeOrNull: StripeApi | null | undefined, who: Principal, riderId: string, tripId: string, body: { reason: string }, choice: FeeRefundChoice, now: Date) {
   const reason = body.reason.trim();
   if (!reason) throw new ApiError("invalid_request", "Write why the fee is refunded.", { reason: "reason_required" });
   await lockRider(trx, riderId);
   const trip = await trx.selectFrom("trips").select(["zone_id"]).where("trip_id", "=", tripId).where("rider_id", "=", riderId).executeTakeFirst();
   if (trip && !adminCoversZone(who, trip.zone_id)) throw new ApiError("forbidden", "This trip is outside your zones.", { reason: "zone_out_of_scope" });
-  const paid = trip ? await trx.selectFrom("stripe_payments").selectAll().where("purpose", "=", "rider_fee").where("ref_id", "=", tripId).where("subject_id", "=", riderId).where("status", "=", "succeeded").orderBy("paid_twice", "desc").orderBy("created_at").forUpdate().executeTakeFirst() : undefined;
-  if (!paid) throw new ApiError("invalid_transition", "No card payment of this fee to refund.", { reason: "no_stripe_payment" });
+  if (!trip) throw feeRefundRefused("no_stripe_payment");
+  if ("refuse" in choice) throw feeRefundRefused(choice.refuse);
+  // Read again under the lock: this payment, still paid, and the same amount; never the next one.
+  const paid = await trx.selectFrom("stripe_payments").selectAll().where("payment_intent_id", "=", choice.pay.paymentIntentId).where("purpose", "=", "rider_fee").where("ref_id", "=", tripId).where("subject_id", "=", riderId).where("status", "=", "succeeded").forUpdate().executeTakeFirst();
+  if (!paid || refundMinorOf(paid as Row) !== choice.pay.amountMinor) throw feeRefundRefused(FEE_PAYMENT_CHANGED);
   const stripe = needStripe(stripeOrNull); // after the zone check (route matrix)
   // Money review of 0203ebb8 (MUST 1): a payment that took part of a debt off gives back only its overpaid part; the part
   // that settled the fee stays paid. A full payment (or a fully paid-twice one) is refunded whole.
@@ -153,7 +183,7 @@ export async function refundFeePayment(trx: Trx, stripeOrNull: StripeApi | null 
   // instead of giving back the failed one; pressing again while this one is on its way finds no paid payment (409).
   const refund = await stripe.refund({ paymentIntentId: paid.payment_intent_id, idempotencyKey: `refund:${paid.payment_intent_id}:${back}${paid.refund_id ? `:after:${paid.refund_id}` : ""}`, ...(back < Number(paid.amount_minor) ? { amountMinor: back } : {}) });
   const row = await trx.updateTable("stripe_payments").set({ status: "refund_pending", refund_id: refund.id }).where("payment_intent_id", "=", paid.payment_intent_id).returningAll().executeTakeFirstOrThrow();
-  await audit(trx, { adminId: who.subjectId, action: "rider.fee_stripe_refund", targetType: "rider", targetId: riderId, zoneId: trip!.zone_id, detail: { tripId, paymentIntentId: paid.payment_intent_id, amountMinor: back, currency: paid.currency, reason }, at: now });
+  await audit(trx, { adminId: who.subjectId, action: "rider.fee_stripe_refund", targetType: "rider", targetId: riderId, zoneId: trip.zone_id, detail: { tripId, paymentIntentId: paid.payment_intent_id, amountMinor: back, currency: paid.currency, reason }, at: now });
   return feePaymentView(row as Row, null);
 }
 
