@@ -34783,7 +34783,9 @@ components:
             server counts accuracy 0 as unknown, which is wide: never as a precise fix, so it passes no limit that asks for
             a small width (for example accuracy ≤ 50 m for the driven path and the long stop, or the arrive and auto-arrive
             limits). This holds for a position that carries ageAtSendMs. A position without it (a driver app from before the
-            age at sending) with accuracy 0 counts as it did before this rule: not wide.'
+            age at sending) with accuracy 0 counts as it did before this rule: not wide. Under the exception of widePlace
+            (a ride that ends early with only wide positions since boarding) accuracy 0 with ageAtSendMs is a wide position
+            like any other.'
         heading:
           type: number
           minimum: 0
@@ -46554,7 +46556,8 @@ components:
             the driver''s latest fix within the limit (or no fix) the trip is a normal finish (booked fare + stop waiting,
             endedEarly false, drop-off airport fee charged); farther than the limit it is the driver early end as before (finish.earlyEnd.driver,
             repriceOverKm / repriceOverMin unchanged). The limit is kept at booking time in bookingSnapshot.earlyEnd; a trip
-            booked before v0.18.58 uses 300 / 1000.'
+            booked before v0.18.58 uses 300 / 1000. Which fix counts: sendAge.widePlace (a wide one only when the phone gave
+            only wide ones since boarding).'
         fareLines:
           type: array
           items:
@@ -54544,7 +54547,8 @@ components:
             and GET /driver/trips/{tripId}/complete-preview: with the driver''s latest fix within the limit (or no fix) the
             trip is a normal finish (booked fare + stop waiting, endedEarly false, drop-off airport fee charged); farther
             than the limit it is the driver early end as before (finish.earlyEnd.driver, repriceOverKm / repriceOverMin unchanged).
-            The limit is kept at booking time in bookingSnapshot.earlyEnd; a trip booked before v0.18.58 uses 300 / 1000.'
+            The limit is kept at booking time in bookingSnapshot.earlyEnd; a trip booked before v0.18.58 uses 300 / 1000.
+            Which fix counts: sendAge.widePlace (a wide one only when the phone gave only wide ones since boarding).'
           default: 300
         airportArrivedWithinMeters:
           type: integer

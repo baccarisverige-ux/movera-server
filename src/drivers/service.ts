@@ -581,7 +581,7 @@ function storedPlaceSet(latest: Placed, good: Placed | undefined) {
   return {
     lat: pick<number>(at, "lat"), lng: pick<number>(at, "lng"), heading: pick<number | null>(at, "heading"), speed_mps: pick<number | null>(at, "speed_mps"), moving: pick<boolean>(at, "moving"),
     measured_at: pick<Date>(at, "measured_at"), zone_id: pick<string | null>(at, "zone_id"), resent_at: pick<Date | null>(at, "resent_at"), stale_until: pick<Date | null>(at, "stale_until"),
-    // Owner 26 Dec: the newest heard place, wide or not, for offers only (fixAge.ts offerPlace).
+    // Owner 26 Dec: the newest heard place, wide or not, for offers (fixAge.ts offerPlace) and a ride that ends early with only rough places since boarding (trips/ride/settings.ts roughSinceBoarding).
     heard_lat: pick<number | null>(heard, "heard_lat"), heard_lng: pick<number | null>(heard, "heard_lng"), heard_measured_at: pick<Date | null>(heard, "heard_measured_at"), heard_zone_id: pick<string | null>(heard, "heard_zone_id"),
     accuracy: pick<number>(heard, "accuracy"), received_at: pick<Date>(heard, "received_at"), silent_after: pick<Date | null>(heard, "silent_after"), silent_push_due: pick<Date | null>(heard, "silent_push_due"), heard_at: pick<Date | null>(heard, "heard_at"), wide: pick<boolean>(heard, "wide"),
     // The same place sent again keeps its first time. A row from before 0261 gets its own when a wide position follows it.
@@ -625,7 +625,7 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
   // of a place it marks as sent again (one phone clock), and how much older it is than the batch's newest one.
   const goodAt = good === undefined ? null : (good.heard ?? new Date(now.getTime() - resendAgeMs(latest.fix) - Math.max(0, latest.at.getTime() - good.at.getTime())));
   const zone = await zoneAt(trx, place.fix);
-  // Owner 26 Dec (answers.md:15, :17): the newest heard place, rough or not, is kept for offers only.
+  // Owner 26 Dec (answers.md:15, :17): the newest heard place, rough or not, is kept for offers, and for a ride that ends early with only rough places (owner 27 Dec).
   const heardZone = latest === place ? zone : await zoneAt(trx, latest.fix);
   const values = {
     driver_id: driverId,

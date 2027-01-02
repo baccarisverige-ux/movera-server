@@ -59,8 +59,9 @@ export function positionCounts(now: Date): RawBuilder<boolean> {
  * a driver whose newest position is wide keeps getting OFFERS, and the offer's distance and pickup pay come from that newest
  * rough place, as before LOC-5. It counts for offers when the good place does not (positionCounts), the driver is not silent,
  * and it was heard in the last POSITION_FRESH_SECONDS: by its age at sending (heard_at, the server's clock), else by its measured
- * time (the phone's date, the rule of before). Read ONLY where offers are made; the price, the trip's events, the arrival and
- * the driven distance never read it.
+ * time (the phone's date, the rule of before). Read where offers are made; the trip's events, the arrival and the driven
+ * path never read it. A price reads the newest rough place only when a ride ends early with ONLY rough places since boarding
+ * (owner 27 Dec; trips/ride/settings.ts roughSinceBoarding).
  */
 export function heardCounts(now: Date): RawBuilder<boolean> {
   const after = new Date(now.getTime() - POSITION_FRESH_SECONDS * 1000);

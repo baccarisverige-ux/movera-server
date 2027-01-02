@@ -100,7 +100,7 @@ export interface DriverLocationsTable {
   good_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** LOC-5: the last good place's own width (accuracy is the newest heard one's). */
   good_accuracy: ColumnType<number | null, number | null | undefined, number | null>;
-  /** Owner 26 Dec (migration 0261): the newest position heard, wide or not: its place, its measured time (the phone's date) and its zone. Read only to make offers (fixAge.ts offerPlace). */
+  /** Owner 26 Dec (migration 0261): the newest position heard, wide or not: its place, its measured time (the phone's date) and its zone. Read to make offers (fixAge.ts offerPlace) and to price a ride that ends early with only rough places since boarding (trips/ride/settings.ts roughSinceBoarding). */
   heard_lat: ColumnType<number | null, number | null | undefined, number | null>;
   heard_lng: ColumnType<number | null, number | null | undefined, number | null>;
   heard_measured_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
