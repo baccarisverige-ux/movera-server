@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.351",
+  "version": "0.18.357",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -984,7 +984,7 @@
       "code": "1234"
     },
     "devices": {
-      "note": "POST /push/devices { token, provider, platform, appVersion?, locale? } registers the device for push, keyed by token and actor; POST /push/devices/unregister { token } on sign-out. The same for rider and driver.",
+      "note": "POST /push/devices { token, provider, platform, appVersion?, locale? } registers the device for push, keyed by token and actor; POST /push/devices/unregister { token } on sign-out. The same for rider and driver. v0.18.354: a push goes only to a phone whose sign-in is alive when it is sent; a sign-in ended by the server loses its push address. One exception: a phone whose sign-in was just ended by a sign-in on another phone or by a change of the phone number or e-mail still gets the notice about that one event (signed_in_elsewhere, phone_changed, email_changed), once, and nothing else.",
       "providers": [
         "fcm",
         "apns"
@@ -1381,6 +1381,7 @@
       "pricing",
       "dispatch"
     ],
+    "oneCurrency": "v0.18.357 (job TEN OF TEN, owner 2027-01-01, point 5: the server is the only judge): every money amount of country_rules, rider_app_config and driver_app_config is in the document's own currency, as every price of a pricing document is (pricing.priceMax). An admin's save, publish or restore with another one: 400 invalid_request, reason invalid_document, the message names the field, nothing saved (driverPayRequest.minAmount, moveraCredit.weeklyCapPerDriver and a switched-on driverOwesLimit keep their own reasons). One that is already live and unchanged may stay only where a ride ignores it (tip buttons, raise steps and waiting terms); anywhere else it is refused until it is corrected. The server's own rewrites never stop on it. A ride never uses such an amount from a document of before: a cancel rule with a limit in another currency is read as no rule (no cancel fee), a pickup pay rate as none (no pickup pay), a staff bonus limit as missing (the country's default).",
     "mustMatch": [
       "RiderAppConfig.waiting.byCategory and DriverAppConfig.waiting.byCategory = pricing.categories[].waiting",
       "RiderAppConfig.pickupFee.byCategory and DriverAppConfig.pickupPay.byCategory[].riderFee = pricing.categories[].riderPickupFee",
@@ -1491,6 +1492,93 @@
       "maxMinor": {
         "SEK": 200000,
         "EUR": 15000
+      }
+    },
+    "priceMax": {
+      "note": "v0.18.355 (job TEN OF TEN, owner 2027-01-01, point 5: the server is the only judge): the highest prices of a zone's or a country standard's pricing document, by its currency, in minor units. They are the admin Pricing page's own numbers, there against a typing mistake, and not new ones. An admin's save, publish or restore with a higher price: 400 invalid_request, reason invalid_document, the message names each field, nothing saved. A higher price that is already live in the zone (or in the standard the zone uses) may stay as it is, so its other prices can still be changed; only a new or changed price above the highest is refused; a fixed route counts as live only as the same route (id, from, to, places, car type, price), and as often as it is live. Every price of the document is in the document's own currency, also one that is already live: else the same 400 invalid_document. The server's own rewrites (a car type archived in every zone) never stop on it. The cleaning fee has its own maximum, cleaningFeeMax.",
+      "maxMinor": {
+        "SEK": {
+          "categories": {
+            "base": 100000,
+            "perKm": 10000,
+            "perMin": 5000,
+            "stopWaitPerMin": 5000,
+            "extraStopFee": 50000,
+            "childSeatFee": 50000,
+            "minimum": 200000,
+            "maximum": 5000000,
+            "waiting": {
+              "perMin": 5000,
+              "noShowFee": 100000
+            }
+          },
+          "fees": {
+            "airportPickup": 100000,
+            "airportDropoff": 100000,
+            "reservationFee": 100000
+          },
+          "fixedRoute": 2000000
+        },
+        "EUR": {
+          "categories": {
+            "base": 9500,
+            "perKm": 950,
+            "perMin": 475,
+            "stopWaitPerMin": 475,
+            "extraStopFee": 4750,
+            "childSeatFee": 4750,
+            "minimum": 19000,
+            "maximum": 475000,
+            "waiting": {
+              "perMin": 475,
+              "noShowFee": 9500
+            }
+          },
+          "fees": {
+            "airportPickup": 9500,
+            "airportDropoff": 9500,
+            "reservationFee": 9500
+          },
+          "fixedRoute": 190000
+        },
+        "TND": {
+          "categories": {
+            "base": 300000,
+            "perKm": 30000,
+            "perMin": 15000,
+            "stopWaitPerMin": 15000,
+            "extraStopFee": 150000,
+            "childSeatFee": 150000,
+            "minimum": 600000,
+            "maximum": 15000000,
+            "waiting": {
+              "perMin": 15000,
+              "noShowFee": 300000
+            }
+          },
+          "fees": {
+            "airportPickup": 300000,
+            "airportDropoff": 300000,
+            "reservationFee": 300000
+          },
+          "fixedRoute": 6000000
+        }
+      }
+    },
+    "tipAndRaiseMax": {
+      "note": "v0.18.356 (job TEN OF TEN, owner 2027-01-01, point 5: the server is the only judge): the limits of the tip buttons and the raise-offer steps, in the country rules and in the rider app document, as the admin's Tips & limits page has them: at most maxAmounts amounts in a list, each above 0 and at most the highest of its currency (minor units), no two active ones the same. An admin's save, publish or restore outside them: 400 invalid_request, reason invalid_document, the message names the field, nothing saved. An amount that is already live in the zone (or in the standard the zone uses), and a live list that is not changed, may stay; only what is new or changed is refused. The server's own rewrites (publishing country rules into the app documents, back to the standard) never stop on it. What a rider pays is unchanged: a button that is live is charged as it is.",
+      "maxAmounts": 8,
+      "maxMinor": {
+        "tips": {
+          "SEK": 100000,
+          "EUR": 9500,
+          "TND": 300000
+        },
+        "raiseSteps": {
+          "SEK": 50000,
+          "EUR": 4750,
+          "TND": 150000
+        }
       }
     },
     "fixedRoutePlaces": "v0.18.343 (money check of 2026-12-29; additive; X-Api-Version stays 0.5): a fixed route is the server's own choice: it applies when the ride's pickup lies inside the route's fromPlace and its drop-off inside its toPlace (each a point lat, lng with radiusMeters 50 to 5000; distance on the earth's surface). The rider no longer chooses it: an id the app sends (fixedRouteId) is ignored for the price. A route without both places is never applied. The admin names the places on a map (a design job; the owner sees the picture first)."
@@ -1832,7 +1920,7 @@
       "since": "0.18.161",
       "note": "v0.18.161 (owner 2026-11-25 \"Yes, fix it\": the admin mixed French and Swedish cars; Rule 0; X-Api-Version stays `0.5`; additive; no migration; follows v0.18.160): GET /admin/vehicles and GET /admin/fleets take zoneId, zoneIds and country like the other lists (rules above), and their total counts under the same filter.",
       "carZone": "The zone of a car (Vehicle.zoneId): its fleet's zone; else (a car with no fleet) its driver's first zone (drivers.zoneIds[0]); else none (null). The same rule judges the admin's own zones, zoneId / zoneIds / country, the page and its total, and POST /admin/vehicles/{vehicleId}/review.",
-      "noZone": "A car with no zone is in no zone: it is left out as soon as zoneId, zoneIds or country is given, and is seen only by an all-zones admin with no filter (as before). v0.18.351 (job TEN OF TEN, owner 2027-01-01): a driver with no zone follows the same rule for his money: his payouts, payout adjustments, payout pause, what he owes Movera and his bank details are read and changed only by an all-zones admin (else 403 zone_out_of_scope), and a request about his money, or a wallet credit of a rider with no zone, that waits for a second admin is listed for and decided by all-zones admins only; the admin who asked still sees his own. From the moment the driver has a zone its admins act as for any driver, also on a payout or a waiting request made before. Changing the country of a driver with no zone stays as driverCountryFirst.adminSet says.",
+      "noZone": "A car with no zone is in no zone: it is left out as soon as zoneId, zoneIds or country is given, and is seen only by an all-zones admin with no filter (as before). v0.18.351 (job TEN OF TEN, owner 2027-01-01): a driver with no zone follows the same rule for his money: his payouts, payout adjustments, payout pause, what he owes Movera and his bank details are read and changed only by an all-zones admin (else 403 zone_out_of_scope), and a request about his money, or a wallet credit of a rider with no zone, that waits for a second admin is listed for and decided by all-zones admins only; the admin who asked still sees his own. From the moment the driver has a zone its admins act as for any driver, also on a payout or a waiting request made before. Changing the country of a driver with no zone stays as driverCountryFirst.adminSet says. v0.18.352 (job TEN OF TEN, owner 2027-01-01): exactly: a call that changes something answers 403 zone_out_of_scope; what is only read is not shown: a list leaves it out, and one payout by its id answers 404 (payoutById). The approval of a payout run (payoutMode.approveGuard) counts a payout that has no zone by its driver's first zone, as the list does, so the run's card and its approval hold the same payouts; while the driver has no zone only an all-zones admin counts it.",
       "fleetZone": "The zone of a fleet is Fleet.zoneId (the zone of its city, set when the fleet is made; never null on a fleet). country also keeps only fleets whose Fleet.country is that country.",
       "existingZoneId": "zoneId on these two lists (already taken since v0.5.3) is the same one-zone filter as on the other lists: only that zone, inside the admin's zones; a zone outside them is now 403 forbidden (reason zone_out_of_scope), where an older server gave an empty page.",
       "fields": "Vehicle.zoneId (string or null): the car's zone by carZone. Vehicle.country (ISO 3166-1 alpha-2 or null): the car's country, its fleet's country, else its driver's country (the country whose car rules and documents apply), else null. Fleet.zoneId (string): the fleet's zone. Sent on every Vehicle and Fleet an admin reads; additive, absent from an older server.",
@@ -3441,7 +3529,7 @@
     "closeAtOnce": "v0.18.134: on the request, in the same transaction: every session of the account ends (the next call is 401 session_ended), push addresses are removed, a driver is set offline (offers withdrawn); from then on sign-in and refresh with that number or identity answer 403 forbidden reason account_closed until the erase is done. After the erase the number is free and signs up as a new account. Change of mind during the 30 days: not decided (owner question open); until then there is no way back.",
     "refused": "v0.18.134: never refused because of a debt (store rules: deletion must always be possible). Refused only during an open trip: searching, offered, accepted, arrived, on board or a booked ride not yet done (409 conflict reason deletion_open_trip; the app says to finish or cancel the ride first).",
     "debt": "v0.18.134: when the account owes money at the request (a rider: unpaid fees, riders.outstanding; a driver: debtModel.driverOwes.owed > 0, i.e. drivers who owe Movera), one debt record is kept: name, phone number and amount with its currency and the trip or period it comes from. Its amount follows the live debt (the wallet and earnings rows stay after the erase): Mark as paid, Driver paid Movera, a payment in the car and every account_erase run bring it up to date, and at 0 it is settled (paid or written off); a settled record of an erased account goes with the next run. A request stored before v0.18.134 gets its record from the live debt just before the erase. It is never sent to an app.",
-    "erase": "v0.18.134: 30 days after the request (CountryRules.accountDeletion.eraseAfterDays, never less than 30) the job erases the account: the person row is emptied in place (phone replaced by a unique placeholder so the number is free, first name / e-mail / language / consents / moderation reason emptied, erased_at set), and the rows that hang off it are deleted: saved places, emergency contacts, favourite drivers, sessions and sign-in links, push addresses, notifications, Apple / Google links, e-mail changes, driver phone data and last position, document rows and their stored files (identity and licence photos are stored in the database and go with them). His own cars (no fleet) are anonymised in place: the plate becomes 'ERASED-<vehicleId>' (so the plate is free for a new account), make, model and colour are emptied and the car is blocked; trips keep their vehicle id. A fleet's car stays the fleet's; he is only taken off it. Whether trip records must keep the plate is for the lawyer (FLAGGED). No bank details are stored by the server. Chat, GPS traces and share links go by their own timed clean-ups (90 / 30 / 30 days). v0.18.322 (owner 2026-12-25 'Yes, 30 days'): the same run also removes the phone numbers and e-mails the person had before, and a number typed for a change and never confirmed; only the person's own rows: rows of whoever has the number now, or had it earlier and still has an account, stay. What accountDeletion.kept lists stays as it is.",
+    "erase": "v0.18.134: 30 days after the request (CountryRules.accountDeletion.eraseAfterDays, never less than 30) the job erases the account: the person row is emptied in place (phone replaced by a unique placeholder so the number is free, first name / e-mail / language / consents / moderation reason emptied, erased_at set), and the rows that hang off it are deleted: saved places, emergency contacts, favourite drivers, sessions and sign-in links, push addresses, notifications, Apple / Google links, e-mail changes, driver phone data and last position, document rows and their stored files (identity and licence photos are stored in the database and go with them). His own cars (no fleet) are anonymised in place: the plate becomes 'ERASED-<vehicleId>' (so the plate is free for a new account), make, model and colour are emptied and the car is blocked; trips keep their vehicle id. A fleet's car stays the fleet's; he is only taken off it. Whether trip records must keep the plate is for the lawyer (FLAGGED). No bank details are stored by the server. Chat, GPS traces and share links go by their own timed clean-ups (90 / 30 / 30 days). v0.18.322 (owner 2026-12-25 'Yes, 30 days'): the same run also removes the phone numbers and e-mails the person had before, and a number typed for a change and never confirmed; only the person's own rows: rows of whoever has the number now, or had it earlier and still has an account, stay. What accountDeletion.kept lists stays as it is. v0.18.353 (job TEN OF TEN, owner 2027-01-01): the rider's first name and her guests' names are also emptied in the stored pictures of her rides, in the driver's 'time to drive' notice and in the staff alerts about her (each as it is written for a rider without a name); text messages sent to a driver's emergency contacts are deleted.",
     "kept": "v0.18.134: kept, linked only to the emptied account id: trips with price, times, zone and fare lines, rider fees, wallet entries, refunds, earnings entries, payouts, ratings (stars only), admin audit rows and the debt record. Swedish bookkeeping law keeps money records for 7 years; how long exactly for each table, and whether trip addresses and the driver's name on money records may go, is for the lawyer (FLAGGED, not decided; owner privacy Q2 + Q5 open). Until decided: nothing in this list is erased, the driver's first and last name stay on his row for the money records.",
     "job": "v0.18.134: account_erase: one recurring housekeeping timer (hourly, own kind, so it has a heartbeat in system health), at most 10 accounts per run, one transaction per account, idempotent (erased_at set last in the same transaction; a second run finds nothing; a run that fails undoes only its own account). Accounts blocked by an open trip or an open safety case are left out of the batch in the query (they wait and show as waiting; they never hold back the others). While CountryRules.accountDeletion.eraseEnabled is false (default) it only counts: the admin list shows the accounts that would be erased, nothing is erased. One admin audit row per erased account (account.erase) with table counts, no personal data.",
     "setting": "v0.18.134: CountryRules.accountDeletion { eraseEnabled (default false = count only), eraseAfterDays (default 30, minimum 30) } on the country standard in Admin Pricing; a zone's own value is ignored. The account's country: a driver's country, else SE.",
@@ -8125,6 +8213,29 @@
       },
       "stops": "Free wait at each stop (owner re-check 2026-11-01): DriverAppConfig.waiting.stopFreeWaitMin (default 0 = no free minutes, as v0.7.1). stop_waiting charges, per stop, only the seconds after the first stopFreeWaitMin minutes of that stop (Σ max(0, (leftAt − arrivedAt) − stopFreeWaitMin × 60) / 60 × stopWaitPerMin). v0.18.108 (job C9b, contract.json#stopWaits.charge): per stop, (leftAt − arrivedAt) becomes (min(until, away.since while away) − arrivedAt) − pausedSeconds (time away from the stop is never charged; until = leftAt, else now / complete); the free minutes are taken off after that, as before.",
       "stopsBefore0_18_108": "Free wait at each stop (owner re-check 2026-11-01): DriverAppConfig.waiting.stopFreeWaitMin (default 0 = no free minutes, as v0.7.1). stop_waiting charges, per stop, only the seconds after the first stopFreeWaitMin minutes of that stop (Σ max(0, (leftAt − arrivedAt) − stopFreeWaitMin × 60) / 60 × stopWaitPerMin).",
+      "limits": {
+        "note": "v0.18.356 (job TEN OF TEN, owner 2027-01-01, point 5): the ranges of the extra waiting rules (far pickup, booked, airport, event) in the driver app document, as the admin's Waiting at pickup page has them: the lowest and the highest value, both allowed; money in whole units of the zone's own currency, the same number in every currency. A new or changed price in another currency is refused the same way. noShowAfterMin may not be before freeWaitMin, except for rideTypes.scheduled, whose free wait is the reservation policy's (the later of the two counts). Only a rule that is on is checked. An admin's save, publish or restore outside them: 400 invalid_request, reason invalid_document, the message names the field, nothing saved. A value that is already live in a rule that is on may stay; only a new or changed one is refused. A ride uses the live rule as it is.",
+        "freeWaitMin": [
+          0,
+          60
+        ],
+        "perMin": [
+          0,
+          1000
+        ],
+        "noShowAfterMin": [
+          1,
+          60
+        ],
+        "noShowFee": [
+          0,
+          1000
+        ],
+        "farPickupKm": [
+          0.5,
+          50
+        ]
+      },
       "defaults": {
         "note": "Used when the driver document lacks the field: the admin panel's own defaults (Dispatch › Waiting at pickup). Money defaults per currency; another currency: the category's fee.",
         "farPickup": {
@@ -13498,7 +13609,7 @@
       "note": "Owner answers 2026-12-17 (via the orchestrator): Q-A Tunisia maximum 600 TND; Q-B1 for payouts the second approval sits on the two DECISIONS (approving the weekly payout run: ONE approval when the run total is over the maximum; creating a payout by hand over the maximum), mark as paid needs none; Q-B2 YES, all: rider wallet credit, payout adjustments, changing a trip's driver pay, driver bonus on a trip, a no-show reversal (taking back a share), card debt write-off (there is no write-off route: a debt is only lowered by a trip refund, which counts with its whole amount).",
       "actions": {
         "walletCredit": "POST /admin/riders/{riderId}/wallet-credit (approval action money.wallet_credit): the credited amount; the credits to one rider in the last 24 hours add up (done + waiting + this); zone = the rider's place (last trip, else home zone).",
-        "payoutByHand": "POST /admin/payouts (money.payout_create): the payout(s) it would create, each currency against its own maximum, one approval; the payouts of one driver in the last 24 hours add up; zone = the driver's zone. The amounts asked are kept and computed again at approval: different = the approval is rejected with payout_changed, never a different amount.",
+        "payoutByHand": "POST /admin/payouts (money.payout_create): the payout(s) it would create, each currency against its own maximum, one approval; the payouts of one driver in the last 24 hours add up; zone = the driver's zone. The amounts asked are kept and computed again at approval: different = the approval is rejected with payout_changed, never a different amount. v0.18.352 (job TEN OF TEN, owner 2027-01-01): when the driver's money changes twice in the instant a payout is made, the answer is 503 unavailable, reason server_busy, and nothing is made.",
         "payoutRun": "POST /admin/payouts/runs/approve (money.payout_run): the run's total per currency, one approval for the run when any currency is over its maximum; the queue row shows the count and the total per currency; no window (one run is one decision); no zone (several zones): only admins of every zone can approve. A run that changed before approval is rejected with run_changed.",
         "payoutAdjustment": "POST /admin/drivers/{driverId}/payout-adjustments (money.payout_adjustment): the absolute amount (adding or taking money); the adjustments to one driver in the last 24 hours add up; zone = the driver's zone.",
         "driverPay": "POST /admin/trips/{tripId}/driver-pay (money.driver_pay) and the driver pay of POST /admin/trips/{tripId}/adjust (trip.adjust): the absolute change (both ways); all pay changes of one trip add up; zone = the trip's zone.",
@@ -13510,7 +13621,7 @@
       "approve": "The approval is the request; the approver's transaction runs it once, checking the target again (a second admin's later approval reads the target's current version; a run at once or a self-approval keeps the version the admin saw, so a second click is still refused).",
       "notCounted": "Not counted: mark a payout as paid, the driver's \"paid Movera\" (money in), a rider fee marked paid (money in), creating a bonus campaign, a fee waiver of trip.adjust.",
       "releaseNote": "Deploy list: between the server deploy and the admin merge, amounts over the limit on these actions (and refunds) are refused with \"reload the panel\"; nothing is shown as done.",
-      "queueRun": "GET /admin/approvals: a weekly payout run's row carries run { count, total [Money] } (the count of payouts and the total per currency, never added); amount stays the currency most over its maximum."
+      "queueRun": "GET /admin/approvals: a weekly payout run's row carries run { count, total [Money] } (the count of payouts and the total per currency, never added); amount stays the currency most over its maximum. v0.18.352 (job TEN OF TEN, owner 2027-01-01): a payout by hand that makes more than one payout (one per currency) carries run too: every amount its approval makes; one payout: no run, amount says it."
     }
   },
   "driverOneStreamFallback": {
