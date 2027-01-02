@@ -1,4 +1,6 @@
-# Movera shared contract v0.18.374
+# Movera shared contract v0.18.375
+
+v0.18.375 (VOUCHER REQUESTS AND RIDER GROUPS FOLLOW THE ADMIN'S COUNTRIES, words only; job TEN OF TEN, the owner's order of 2027-01-01; Rule 0; X-Api-Version stays `0.5`; no new field, call, status, reason, setting or text, nothing removed or renamed, no database step; working number, the real number is set at merge time by the release order; follows v0.18.374; Rule 25: two paragraphs of §10 joined, no word changed): `contract.json#promotions.vouchers.secondApproval` says that a voucher code waiting for a second admin is listed only for the admins of its country and the one who asked, and that reject follows the same scope as approve; `contract.json#riderGroups.inUse` and `promotions.onePerRider.groupHeldByPromotions` say that a rider group names only promotions of the admin's countries. The apps and the admin page change nothing.
 
 v0.18.374 (PROMOTIONS FOLLOW THE ADMIN'S COUNTRIES, words only; job TEN OF TEN, the owner's order of 2027-01-01; Rule 0; X-Api-Version stays `0.5`; no new field, call, status, reason, setting or text, nothing removed or renamed, no database step; working number, the real number is set at merge time by the release order; follows v0.18.360, 0.18.361 to 0.18.373 are held for other jobs; Rule 25: two paragraphs of §7 joined, no word changed): `contract.json#promotions.rolesNote` says that every admin call of a promotion follows the admin's countries as vouchers do: changes and single reads answer `403 zone_out_of_scope` for another country, and the lists of promotions and of voucher codes and the promotion cost leave other countries out. The apps and the admin page change nothing.
 
@@ -595,9 +597,7 @@ v0.5.1: maps `POST /locations/autocomplete`, `/locations/geocode`, `/locations/r
 
 ## 10. Locations and routes (v0.5.1)
 
-`contract.json#maps`, owner decision 4 (2026-10-24): address search goes through the server (Google Places / Geocoding; the server keeps the provider's session tokens and a cache), routes, distances and arrival times come from Movera's own OSRM. All of these are read-only: no `Idempotency-Key`.
-
-v0.18.4 (extended): owner decision G3-D3 ("Search + his recent"): the driver app's destination mode searches any address, so `POST /locations/autocomplete` and `/locations/geocode` take the `driver` actor as well as `rider` (same rate limits; `/locations/reverse-geocode` already took both). Provider session tokens are kept per actor and account.
+`contract.json#maps`, owner decision 4 (2026-10-24): address search goes through the server (Google Places / Geocoding; the server keeps the provider's session tokens and a cache), routes, distances and arrival times come from Movera's own OSRM. All of these are read-only: no `Idempotency-Key`. v0.18.4 (extended): owner decision G3-D3 ("Search + his recent"): the driver app's destination mode searches any address, so `POST /locations/autocomplete` and `/locations/geocode` take the `driver` actor as well as `rider` (same rate limits; `/locations/reverse-geocode` already took both). Provider session tokens are kept per actor and account.
 
 - `POST /locations/autocomplete { query, latitude?, longitude?, limit: 8 }` (rider, driver) → `{ suggestions: [{ title, subtitle?, latitude?, longitude?, placeId? }] }`; the point biases the search; an empty list means nothing was found. A suggestion without coordinates is resolved with geocode.
 - `POST /locations/geocode { query, placeId? }` (rider, driver) → `{ address?, name?, latitude?, longitude?, placeId? }`; no coordinates means no match (`200`, never `404`). v0.18.44 §67: a picked suggestion is resolved by its `placeId` and `name` is the place's own name.
