@@ -520,6 +520,7 @@ export const ROAD_ACCESS: Readonly<Record<string, RoadAccess>> = {
   "POST /api/v1/admin/refunds/card-failed/:failureId/given-back": admin("finance.edit"),
   "POST /api/v1/admin/refunds/card-failed/:failureId/let-rider-choose": admin("payments.refund"),
   "GET /api/v1/admin/refunds/payouts": admin("finance.read"),
+  "POST /api/v1/admin/request-keys/settle": adminInside("every signed-in admin: the own request keys"),
   "GET /api/v1/admin/reservations/policy": admin("trips.read"),
   "PUT /api/v1/admin/reservations/policy": admin("trips.intervene"),
   "GET /api/v1/admin/reviews/queue": admin("riders.read"),

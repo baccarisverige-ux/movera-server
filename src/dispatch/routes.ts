@@ -135,8 +135,9 @@ export async function dispatchRoutes(app: FastifyInstance, deps: DispatchDeps): 
     const body = parseBody(KeepWaitingBody, request.body);
     const result = await runIdempotent(deps.db, idem(request, who), async (trx) => {
       const trip = await keepWaiting(trx, who.subjectId, tripId, body.answer, now(), (current) =>
-        // Stop = the normal free rider cancel, reason wait_too_long (owner decision 24).
-        riderCancel(trx, who.subjectId, tripId, { expectedVersion: current.version, reasonCode: "wait_too_long" }, now()),
+        // Stop = the normal free rider cancel, reason wait_too_long (owner decision 24). It was shown free, so it never charges:
+        // when a fee applies (a booked ride inside its fee time) 409 cancel_fee_changed (cancelFreeAnyTime.keepWaitingStop).
+        riderCancel(trx, who.subjectId, tripId, { expectedVersion: current.version, reasonCode: "wait_too_long", shownFee: { amountMinor: 0, currency: current.currency } }, now()),
         body.expectedVersion,
       );
       return { status: 200, body: await withHoldSum(deps.db, tripProjection(trip, "rider")) };

@@ -1,11 +1,11 @@
-# Movera API v0.18.359 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.361 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.359
+  version: 0.18.361
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.359 in this folder; this file must agree with them.
+    v0.18.361 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.359
+  version: 0.18.361
   source: contract.json
 paths:
   /auth/otp/request:
@@ -12644,19 +12644,24 @@ paths:
         }: nothing else changes, the search goes on) and Cancel free (answer stop: the normal rider cancel, free because no
         driver has accepted). keep-waiting accepts searchStep.kind keep_waiting or no_driver_nearby, once per step for wait;
         v0.18.191: stop is always the free cancel while searching or offered (contract.json#cancelFreeAnyTime.keepWaitingStop).
-        No answer: the search goes on until the search limit (dispatch.searchStop). v0.18.232: a LIVE ride''s search ends
-        by itself after DispatchDocument.searchStopAfterMin minutes (default 15, contract.json#dispatch.searchStop). Until
-        then it goes on: radius.maxWaitMin and the busy step do not end it (busy is shown as a message only, never after no_driver_nearby;
-        keep_waiting is not shown after no_driver_nearby, which already asks). Before that the trip leaves the search only
-        when a driver accepts, the rider cancels, or an admin acts. A zone with no published dispatch rules still ends after
-        10 min (nobody can be dispatched). For live rides this replaces the ''search end'' and ''busy: the search ends'' rules
-        of contract.json#dispatch.rules. v0.18.191 (contract.json#cancelFreeAnyTime): POST /trips/{tripId}/keep-waiting {
-        answer: stop } (Cancel free) is ALWAYS the normal free rider cancel while the trip is searching or offered, even when
-        the current search step was already answered, is not a question, or there is none (before v0.18.191 it was 409 invalid_transition
-        "There is no question to answer now."). The once-per-step rule (409 invalid_transition) applies only to answer wait.
-        A trip that is no longer searching or offered: 409 invalid_transition with the projection, as before. No body change.
-        Rider app: if the stop answer still fails it falls back to POST /rides/{id}/cancel (the X › Cancel trip path), never
-        an error toast. v0.18.245: stays open for a blocked rider''s own going ride (contract.json#riderModeration.limitedSession.runningRide).'
+        v0.18.360: when a cancel fee would apply (a booked ride inside its fee time), the answer stop is refused with 409
+        cancel_fee_changed and the rider cancels through POST /trips/{tripId}/cancel, which shows the fee; nothing is cancelled
+        or charged. No answer: the search goes on until the search limit (dispatch.searchStop). v0.18.232: a LIVE ride''s
+        search ends by itself after DispatchDocument.searchStopAfterMin minutes (default 15, contract.json#dispatch.searchStop).
+        Until then it goes on: radius.maxWaitMin and the busy step do not end it (busy is shown as a message only, never after
+        no_driver_nearby; keep_waiting is not shown after no_driver_nearby, which already asks). Before that the trip leaves
+        the search only when a driver accepts, the rider cancels, or an admin acts. A zone with no published dispatch rules
+        still ends after 10 min (nobody can be dispatched). For live rides this replaces the ''search end'' and ''busy: the
+        search ends'' rules of contract.json#dispatch.rules. v0.18.191 (contract.json#cancelFreeAnyTime): POST /trips/{tripId}/keep-waiting
+        { answer: stop } (Cancel free) is ALWAYS the normal free rider cancel while the trip is searching or offered, even
+        when the current search step was already answered, is not a question, or there is none (before v0.18.191 it was 409
+        invalid_transition "There is no question to answer now."). The once-per-step rule (409 invalid_transition) applies
+        only to answer wait. v0.18.360: when a cancel fee would apply (a booked ride inside its fee time), the answer stop
+        is refused with 409 cancel_fee_changed and the rider cancels through POST /trips/{tripId}/cancel, which shows the
+        fee; nothing is cancelled or charged. A trip that is no longer searching or offered: 409 invalid_transition with the
+        projection, as before. No body change. Rider app: if the stop answer still fails it falls back to POST /rides/{id}/cancel
+        (the X › Cancel trip path), never an error toast; not for cancel_fee_changed: there the app asks with the fee first.
+        v0.18.245: stays open for a blocked rider''s own going ride (contract.json#riderModeration.limitedSession.runningRide).'
       tags:
       - Rider · Booking
       x-actor:
@@ -33985,6 +33990,68 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /admin/request-keys/settle:
+    post:
+      operationId: adminSettleRequestKey
+      summary: What became of an earlier request, by its key
+      description: 'v0.18.359 (contract.json#settleRequestKey): v0.18.359 (job TEN OF TEN; Rule 0; X-Api-Version stays 0.5;
+        additive; no migration; openapi part 3590): when the answer of a command did not arrive, the admin page asks the server
+        what became of it before it sends anything new. Any signed-in admin, no permission id, for the own keys only: a key
+        is bound to the admin who sent it, so the key of another admin is answered as one the server never saw, and that other
+        admin''s key stays as it is. A request that is still running with this key is waited for, as every repeat of a key
+        is: ran when it goes through, never_ran when it does not. No Idempotency-Key of its own. Asking again is safe and
+        never has a second effect: ran stays ran with the same answer, never_ran is let_go from the second time on. One admin
+        audit row per ran, never_ran or let_go: action admin.request_key.settled, target request_key / the key, detail { outcome,
+        method?, route? } (the first request''s, for ran); never the stored answer. too_old writes nothing. v0.18.360: this
+        call speaks only for a request to a road that keeps its Idempotency-Key. Those are the operations of openapi.yaml
+        with the Idempotency-Key parameter that an admin may call, except these, which take the key and do not keep it: DELETE
+        /admin/traces/switches/{actor}/{subjectId}, POST /admin/agents/{adminId}/setup-link, POST /admin/biometric-invite/send,
+        POST /admin/drivers/{driverId}/bank-details/reveal, POST /admin/drivers/{driverId}/reveal, POST /admin/fleets/{fleetId}/reveal,
+        POST /admin/incidents/{incidentId}/reveal-contacts, POST /admin/payments/card-alerts/{alertKey}/close, POST /admin/riders/{riderId}/reveal,
+        POST /admin/sentry/{app}/test, POST /admin/trips/{tripId}/reveal-contact, PUT /admin/sentry/settings, PUT /admin/traces/settings,
+        PUT /admin/traces/switches/{actor}/{subjectId}. For these, and for every operation without that parameter, the answer
+        says nothing about the request: it may have run although the answer is never_ran, and the key does not stop it when
+        it arrives later. The page never asks this call about such a road. v0.18.360: three roads keep no body although their
+        first answer had one: PUT /admin/maps/cars-on-roads, PUT /admin/payments/second-approval, PUT /admin/security/two-factor.
+        For them ran has answer null, and the page reads the state again with the GET of the same path.'
+      tags:
+      - Admin · Auth
+      x-actor:
+      - admin
+      x-idempotency: none, asking again is safe
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettleRequestKeyRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettledRequestKey'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -45881,9 +45948,11 @@ components:
         Keep waiting (POST /trips/{tripId}/keep-waiting { answer: wait }: nothing else changes, the search goes on) and Cancel
         free (answer stop: the normal rider cancel, free because no driver has accepted). keep-waiting accepts searchStep.kind
         keep_waiting or no_driver_nearby, once per step for wait; v0.18.191: stop is always the free cancel while searching
-        or offered (contract.json#cancelFreeAnyTime.keepWaitingStop). No answer: the search goes on until the search limit
-        (dispatch.searchStop).) and no_driver_found (P17 (owner ''Q-P17 15 min after pickup past''): a booked ride with no
-        driver (requested, searching or offered) noDriverStopAfterMin minutes after its pickup time (DriverAppConfig.reservations.noDriverStopAfterMin,
+        or offered (contract.json#cancelFreeAnyTime.keepWaitingStop). v0.18.360: when a cancel fee would apply (a booked ride
+        inside its fee time), the answer stop is refused with 409 cancel_fee_changed and the rider cancels through POST /trips/{tripId}/cancel,
+        which shows the fee; nothing is cancelled or charged. No answer: the search goes on until the search limit (dispatch.searchStop).)
+        and no_driver_found (P17 (owner ''Q-P17 15 min after pickup past''): a booked ride with no driver (requested, searching
+        or offered) noDriverStopAfterMin minutes after its pickup time (DriverAppConfig.reservations.noDriverStopAfterMin,
         default 15, 1-240, per zone, Admin › Dispatch › Book later) is ended by the server: open offers withdrawn, system
         expire (status expired, ended_by_command expire), TripProjection.reservation.noDriverFound true, searchStep { kind
         no_driver_found, message ''No driver was found for your booked ride. You pay nothing.'' }. No fee. Nothing is charged
@@ -72805,3 +72874,52 @@ components:
         use all 10 + today''s as no. 1", locked phone too; set approved as heard at Rules 635e622a); it plays in the app and,
         through the offer push, on a locked phone. Radar offers stay quiet. The names are the same in every language (owner
         ~19:30 UTC 30 Dec "Same everywhere"); movera is shown as Movera.'
+    SettleRequestKeyRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - key
+      description: 'v0.18.359 (contract.json#settleRequestKey): { key, sentAgoMs }: key = the Idempotency-Key of the earlier
+        request (16 to 128 characters, else 400 idempotency_key_invalid); sentAgoMs = how long ago the page sent it, in whole
+        milliseconds, 0 or more: the page''s clock now minus the page''s clock then, so a clock that is wrong does not matter.
+        Never a clock time. A sentAgoMs that is missing, negative or no whole number is answered too_old, never refused.'
+      properties:
+        key:
+          type: string
+          minLength: 16
+          maxLength: 128
+          description: The Idempotency-Key of the earlier request.
+        sentAgoMs:
+          type: integer
+          minimum: 0
+          description: How long ago the page sent it, by the page's own clock.
+    SettledRequestKey:
+      type: object
+      additionalProperties: false
+      required:
+      - outcome
+      description: 'v0.18.359 (contract.json#settleRequestKey). ran: The request ran and is stored: status and answer are
+        its first answer as it was sent (answer null when it had no body). Nothing runs again. A 202 pending_approval is also
+        ran: the request waits for a second admin. v0.18.360: answer is also null on three roads whose answer had a body (answerNull).
+        never_ran: The request never ran, and now never will: the server takes the key in the same transaction, so that request
+        arriving later is 409 conflict, reason idempotency_key_reused. A request that was refused, or that failed, also never
+        ran: only 2xx answers are kept. v0.18.360: this is true only for a road that keeps its key (onlyFor). let_go: This
+        key was settled as never_ran before; nothing changes. too_old: The server keeps a key for 24 hours after its request.
+        One that is not there and whose sentAgoMs is more than 23 hours (82800000) may have been swept, so the server cannot
+        say: nothing is written and the key is not taken. A key that is still there is answered ran or let_go, whatever its
+        age.'
+      properties:
+        outcome:
+          type: string
+          enum:
+          - ran
+          - never_ran
+          - let_go
+          - too_old
+        status:
+          type: integer
+          minimum: 200
+          maximum: 299
+          description: 'Only with ran: the HTTP status of the first answer.'
+        answer:
+          description: 'Only with ran: the body of the first answer as it was sent, null when it had none.'
