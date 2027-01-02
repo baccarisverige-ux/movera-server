@@ -209,7 +209,7 @@ describe("every entry against the real server", () => {
   it("N3: the list and the registered roads are the same set", async () => {
     const list = Object.keys(await table()).sort();
     expect([...roads].sort()).toEqual(list);
-    expect(list).toHaveLength(582);
+    expect(list).toHaveLength(583);
   });
 
   it("N3: every road without a sign-in has its reason and is named in this test", async () => {

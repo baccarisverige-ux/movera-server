@@ -341,7 +341,7 @@ describe("no answer of a real road changes", () => {
     // Signing out ends the sign-in this test goes on with: last.
     const ends = (path: string) => /\/(auth\/sign-out|account\/deletion)$/.test(path);
     const roads = real().filter(([, , a]) => a.kind === "signedIn").sort(([, a], [, b]) => Number(ends(a)) - Number(ends(b)));
-    expect(roads).toHaveLength(556);
+    expect(roads).toHaveLength(557);
     for (const [method, path, a] of roads) {
       if (a.kind !== "signedIn") continue;
       const url = fill(path);
