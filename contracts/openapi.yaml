@@ -1,11 +1,11 @@
-# Movera API v0.18.358 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.359 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.358
+  version: 0.18.359
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.358 in this folder; this file must agree with them.
+    v0.18.359 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.358
+  version: 0.18.359
   source: contract.json
 paths:
   /auth/otp/request:
@@ -33973,6 +33973,57 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BankReviewPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/request-keys/settle:
+    post:
+      operationId: adminSettleRequestKey
+      summary: What became of an earlier request, by its key
+      description: 'v0.18.359 (contract.json#settleRequestKey): v0.18.359 (job TEN OF TEN; Rule 0; X-Api-Version stays 0.5;
+        additive; no migration; openapi part 3590): when the answer of a command did not arrive, the admin page asks the server
+        what became of it before it sends anything new. Any signed-in admin, no permission id, for the own keys only: a key
+        is bound to the admin who sent it, so the key of another admin is answered as one the server never saw, and that other
+        admin''s key stays as it is. A request that is still running with this key is waited for, as every repeat of a key
+        is: ran when it goes through, never_ran when it does not. No Idempotency-Key of its own. Asking again is safe and
+        never has a second effect: ran stays ran with the same answer, never_ran is let_go from the second time on. One admin
+        audit row per ran, never_ran or let_go: action admin.request_key.settled, target request_key / the key, detail { outcome,
+        method?, route? } (the first request''s, for ran); never the stored answer. too_old writes nothing.'
+      tags:
+      - Admin · Auth
+      x-actor:
+      - admin
+      x-idempotency: none, asking again is safe
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettleRequestKeyRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettledRequestKey'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -72805,3 +72856,50 @@ components:
         use all 10 + today''s as no. 1", locked phone too; set approved as heard at Rules 635e622a); it plays in the app and,
         through the offer push, on a locked phone. Radar offers stay quiet. The names are the same in every language (owner
         ~19:30 UTC 30 Dec "Same everywhere"); movera is shown as Movera.'
+    SettleRequestKeyRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - key
+      description: 'v0.18.359 (contract.json#settleRequestKey): { key, sentAgoMs }: key = the Idempotency-Key of the earlier
+        request (16 to 128 characters, else 400 idempotency_key_invalid); sentAgoMs = how long ago the page sent it, in whole
+        milliseconds, 0 or more: the page''s clock now minus the page''s clock then, so a clock that is wrong does not matter.
+        Never a clock time. A sentAgoMs that is missing, negative or no whole number is answered too_old, never refused.'
+      properties:
+        key:
+          type: string
+          minLength: 16
+          maxLength: 128
+          description: The Idempotency-Key of the earlier request.
+        sentAgoMs:
+          type: integer
+          minimum: 0
+          description: How long ago the page sent it, by the page's own clock.
+    SettledRequestKey:
+      type: object
+      additionalProperties: false
+      required:
+      - outcome
+      description: 'v0.18.359 (contract.json#settleRequestKey). ran: The request ran and is stored: status and answer are
+        its first answer as it was sent (answer null when it had no body). Nothing runs again. A 202 pending_approval is also
+        ran: the request waits for a second admin. never_ran: The request never ran, and now never will: the server takes
+        the key in the same transaction, so that request arriving later is 409 conflict, reason idempotency_key_reused. A
+        request that was refused, or that failed, also never ran: only 2xx answers are kept. let_go: This key was settled
+        as never_ran before; nothing changes. too_old: The server keeps a key for 24 hours after its request. One that is
+        not there and whose sentAgoMs is more than 23 hours (82800000) may have been swept, so the server cannot say: nothing
+        is written and the key is not taken. A key that is still there is answered ran or let_go, whatever its age.'
+      properties:
+        outcome:
+          type: string
+          enum:
+          - ran
+          - never_ran
+          - let_go
+          - too_old
+        status:
+          type: integer
+          minimum: 200
+          maximum: 299
+          description: 'Only with ran: the HTTP status of the first answer.'
+        answer:
+          description: 'Only with ran: the body of the first answer as it was sent, null when it had none.'
