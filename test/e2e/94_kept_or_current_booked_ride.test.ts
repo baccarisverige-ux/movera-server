@@ -520,6 +520,62 @@ describe("the same row with what belonged to its first new time still on it: set
   });
 });
 
+describe("a door that refuses such a row shows the ride as it is stored, and the next press gets the door's normal answer", () => {
+  type Refused = { status: number; body: Json };
+  const driverRow = () => sim.db.selectFrom("drivers").select("version").where("driver_id", "=", a.id).executeTakeFirstOrThrow();
+  const ofRider = (tripId: string) => rider.get(`/trips/${tripId}`);
+  const ofDriver = (tripId: string) => a.get(`/trips/${tripId}`);
+  const ofStaff = (tripId: string) => owner.get(`/admin/trips/${tripId}`);
+  /** Before its search, and less than an hour before its pickup. */
+  async function tooLateToMove(): Promise<string> {
+    const tripId = await keptForTomorrow();
+    await zone(30);
+    await sim.db.updateTable("trips").set({ scheduled_at: new Date(minutes(45)) }).where("trip_id", "=", tripId).execute();
+    return tripId;
+  }
+  const REFUSING: Record<string, { ride?: () => Promise<string>; press: (tripId: string, expectedVersion: number) => Promise<Refused>; read: (tripId: string) => Promise<Refused>; answer: Json }> = {
+    "he starts it through the trip's own door": { press: (id, expectedVersion) => a.post(`/trips/${id}/head-to-pickup`, { expectedVersion }), read: ofDriver, answer: { code: "conflict", reason: "reservation_too_early" } },
+    "he starts it through the booked ride's door": { press: (id, expectedVersion) => a.post(`/driver/reservations/${id}/start`, { expectedVersion }), read: ofDriver, answer: { code: "conflict", reason: "reservation_too_early" } },
+    "he answers Keep and nothing is asked": { press: (id) => a.post(`/driver/reservations/${id}/keep`, { keep: true }), read: ofDriver, answer: { code: "invalid_transition" } },
+    "the rider moves it too late": { ride: tooLateToMove, press: async (id, expectedVersion) => rider.post(`/trips/${id}/reschedule`, { quoteId: await quote(minutes(DAY)), expectedVersion }), read: ofRider, answer: { code: "conflict", reason: "change_too_late" } },
+    "staff tap Send now": { press: (id, expectedVersion) => owner.tripCommand(id, "reservation/dispatch-now", { expectedVersion, reason: "check" }), read: ofStaff, answer: { code: "invalid_transition" } },
+  };
+  for (const [what, door] of Object.entries(REFUSING)) {
+    it(what, async () => {
+      const tripId = await (door.ride ?? keptForTomorrow)();
+      const before = (await door.read(tripId)).body;
+      let version = before.version as number;
+      for (const press of ["first press", "second press, with the version the first one showed"]) {
+        const refused = await door.press(tripId, version);
+        expect([refused.status, refused.body], press).toMatchObject([409, door.answer]);
+        const shown = refused.body.projection;
+        const now = (await door.read(tripId)).body;
+        expect([shown.version, shown.sequence], press).toEqual([now.version, now.sequence]);
+        version = shown.version;
+      }
+    });
+  }
+
+  it("staff tap Send now with an older version: refused for the version, and nothing is settled", async () => {
+    const tripId = await keptForTomorrow();
+    const { version } = await row(tripId);
+    expect((await owner.tripCommand(tripId, "reservation/dispatch-now", { expectedVersion: version - 1, reason: "check" })).body).toMatchObject({ code: "version_mismatch", projection: { version } });
+    expect((await row(tripId)).version).toBe(version);
+  });
+
+  it("he taps Go online and his account is on hold: the version of his own row, as it is stored", async () => {
+    await keptForTomorrow();
+    await sim.db.updateTable("drivers").set({ account_status: "on_hold" }).where("driver_id", "=", a.id).execute();
+    let expectedVersion = (await driverRow()).version;
+    for (const press of ["first press", "second press"]) {
+      const refused = await a.post("/driver/availability", { expectedVersion, onlineStatus: "online" });
+      expect([refused.status, refused.body], press).toMatchObject([409, { code: "invalid_transition", reason: "account_not_active" }]);
+      expectedVersion = refused.body.projection.version;
+      expect(expectedVersion, press).toBe((await driverRow()).version);
+    }
+  });
+});
+
 describe("a timer of a kept ride is the first to touch a current trip marked as kept", () => {
   for (const [kind, notice] of [["resv_go_online", "reservation_go_online"], ["resv_driver_reminder", "reservation_reminder"]] as const) {
     it(`${kind}: nothing is sent, and it is his current trip`, async () => {
